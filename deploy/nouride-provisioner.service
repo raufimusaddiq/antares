@@ -17,6 +17,8 @@ EnvironmentFile=/opt/antares/provisioner.env
 # Bind to the docker bridge gateway so the antares container (host.docker.internal) can reach it
 # and the edge cannot: never 0.0.0.0, never a public address.
 Environment=PROVISIONER_ADDR=172.17.0.1:8750
+# Default tenant directory; if overridden in provisioner.env, update ReadWritePaths below to match.
+Environment=PROVISIONER_TENANTS_DIR=/opt/data/nouride-tenants
 ExecStart=/opt/antares/bin/nouride-provisioner
 Restart=on-failure
 RestartSec=5

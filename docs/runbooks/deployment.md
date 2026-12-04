@@ -86,6 +86,7 @@ Per-user vanilla Nouride containers are created by `tools/nouride-provisioner/`,
   `127.0.0.1:8750`; change `PROVISIONER_ADDR` for the container bridge) and never expose it at the edge.
 - **User:** a normal host user in the `docker` group; nothing more.
 - **Scope:** it refuses `default` and any slug not matching `^u_[a-z0-9]{8,32}$`.
+- **Lifecycle:** account suspension automatically pauses scheduled jobs and calls `POST /stop` so the suspended user's container is halted while preserving its volume for reactivation (`POST /rotate`). Full deletion (`POST /deprovision`, which removes the container, tenant directory, and Media MCP bucket) is operator-manual for real accounts (or driven by `scripts/smoke_fixtures.py` for synthetic smoke fixtures).
 - Returned tokens are stored sealed by Antares in its secret store; the helper logs none.
 
 ### Deploying the helper (every deploy)

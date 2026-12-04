@@ -195,6 +195,13 @@ func NewManager(cfg Config, r Runner, hc *http.Client) (*Manager, error) {
 	if err := os.MkdirAll(cfg.TenantsDir, 0o750); err != nil {
 		return nil, err
 	}
+	probe, err := os.CreateTemp(cfg.TenantsDir, ".write-probe-*")
+	if err != nil {
+		return nil, fmt.Errorf("PROVISIONER_TENANTS_DIR is not writable (check systemd ReadWritePaths): %w", err)
+	}
+	probeName := probe.Name()
+	_ = probe.Close()
+	_ = os.Remove(probeName)
 	return &Manager{cfg: cfg, runner: r, httpClient: hc}, nil
 }
 
@@ -283,9 +290,6 @@ func (m *Manager) Rotate(ctx context.Context, slug string, pol ResolvedPolicy) (
 		return Credential{}, err
 	}
 
-	_ = m.stopContainer(ctx, slug)
-	_ = m.forceRemoveContainer(ctx, slug)
-
 	key, err := newHexKey()
 	if err != nil {
 		return Credential{}, errors.New("key generation failed")
@@ -300,6 +304,8 @@ func (m *Manager) Rotate(ctx context.Context, slug string, pol ResolvedPolicy) (
 			return Credential{}, fmt.Errorf("update tenant config: %w", err)
 		}
 	}
+	_ = m.stopContainer(ctx, slug)
+	_ = m.forceRemoveContainer(ctx, slug)
 	if err := m.startContainer(ctx, slug, pol); err != nil {
 		return Credential{}, err
 	}

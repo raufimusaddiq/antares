@@ -11,7 +11,7 @@ go run ./cmd/antares-smoke --url https://antares.example.com --json smoke-result
 ```
 
 Run it from any machine that can reach the deployment over HTTPS. It needs no access to the host, Docker, the
-database or Hermes: it is a client of Antares' public API and never calls Hermes.
+database or Nouride: it is a client of Antares' public API and never calls Nouride.
 
 | Exit | Verdict | Meaning |
 |---|---|---|
@@ -40,7 +40,7 @@ host); a mismatch makes every mutation answer `403 Cross-origin request refused`
 refused unless `--allow-http`, because the cookies would cross the network in clear.
 
 Use four Google accounts that exist only for this. A, B and the pending account become real tenants/users on the
-deployment (each approved account gets a Hermes profile); say so to whoever owns the Hermes host.
+deployment (each approved account gets a dedicated Nouride container); say so to whoever owns the provisioner host.
 
 Other flags: `--run-timeout` (default 2m: message sent → terminal phase), `--tenant-timeout` (5m: approval → `READY`,
 and a re-verification), `--timeout` (20m, the whole run), `--prompt`, `--json <file|->` (`-` writes JSON to stdout and
@@ -65,10 +65,10 @@ never `pass`. Every string in the output goes through a redactor (the supplied s
    terminal is enabled)`.
 7. `tenant.verify.a|b` — asks Antares to rotate, store the new key and verify (`tenant-verify`). The account first goes back
    to `CONFIGURING` (the step fails if it does not, since a stale `READY` would prove nothing); `READY` afterwards means
-   Antares re-ran its six checks with **the tenant's own credential** against the Hermes it is deployed with:
+   Antares re-ran its six checks with **the tenant's own credential** against the Nouride container it is deployed with:
    `endpoint`, `profile_identity`, `credential_isolation`, `session_ownership`, `toolset_policy`, `memory_boundary`.
-   `toolset_policy` reads the profile's effective toolsets and fails if a boundary-crossing toolset is enabled or
-   anything outside the allow-list is, which is how `agent.disabled_toolsets` not being applied shows up.
+   `toolset_policy` reads the agent's effective enabled tools and fails if `exec`, `everyTool`, or any tool outside
+   the allow-list is enabled.
 8. `chat.a.reply`, `chat.b.reply` — `POST /api/chats`, `POST …/messages`, follow `…/events` to a terminal phase within
    `--run-timeout`, confirm the run row says `COMPLETED` (the stream is a view; the row is the authority), then read the
    transcript and require a **non-empty assistant reply after the prompt**. `FAILED`, `CANCELLED`, `TIMED_OUT`, no
@@ -89,7 +89,7 @@ never `pass`. Every string in the output goes through a redactor (the supplied s
 | `/opt/antares` `700`, service crash-looping `203/EXEC` | `reach.health` (nothing answers) | connection error or non-200; every later step `skip`, `blockedBy: reach.health` |
 | Tenant setup remains `FAILED`; retryable failures back off, while deterministic stops or exhausted budgets require admin requeue | `tenant.ready.a|b`, or `admin.active` for the admin | `tenant A is FAILED after N attempt(s): <Antares' detail>` |
 
-`internal/smoke/scenario_test.go` reproduces the first and third against a real in-process Antares (fake Hermes and
+`internal/smoke/scenario_test.go` reproduces the first and third against a real in-process Antares (fake Nouride and
 provisioner behind real HTTP) and asserts the failing step and its text; the second is asserted by `cmd/antares-smoke/main_test.go`
 (a target that does not answer healthy fails `reach.health` and everything after it is skipped; a refused connection
 fails the same step). The negative checks are proven the other way as well: tests plant the defect
@@ -117,20 +117,17 @@ for that.
 ## Synthetic fixtures with guaranteed cleanup (`scripts/smoke_fixtures.py`, #144)
 
 A smoke that mints accounts must remove them, every time. The owner's rule: **no manual post-smoke steps**. When the four
-sessions are synthetic accounts (not real Google sign-ins), run the smoke through the checked-in wrapper, on the Antares
-host, as the user that may write the database and `docker exec -u hermes` into Hermes (python3 stdlib only):
+sessions are synthetic accounts (not real Google sign-ins), run the smoke through the checked-in wrapper, with write
+access to the Antares SQLite database and access to `nouride-provisioner` (`ANTARES_PROVISIONER_TOKEN` in env, python3 stdlib only):
 
 ```
 python3 -I scripts/smoke_fixtures.py run --db /path/to/antares.sqlite --workdir /var/backups/antares/smoke-fixtures \
-  --timeout 1500 -- ./antares-smoke --url https://antares.example.com --json smoke-result.json
+  --provisioner-url http://127.0.0.1:8750 --timeout 1500 -- ./antares-smoke --url https://antares.example.com --json smoke-result.json
 ```
 
-`--workdir` must be a private directory (the script creates it `0700`). The Hermes CLI is reached with
-`--hermes-cmd` (default `docker exec -u hermes hermes hermes`: the `hermes` user, never root; the same
-`profile list|delete|purge-identity` the provisioner's `/deprovision` runs). After removing profiles it also runs
-`hermes gateway restart` through the same prefix: the gateway keeps a deleted profile's `state.db` open until it
-restarts, and logs "state.db was replaced underneath the gateway" every few seconds once enough have piled up. The
-smoke command gets
+`--workdir` must be a private directory (the script creates it `0700`). Tenant containers are inspected and removed
+through `nouride-provisioner` (`POST /exists` and `POST /deprovision` at `--provisioner-url` using
+`ANTARES_PROVISIONER_TOKEN` or `PROVISIONER_TOKEN`). The smoke command gets
 `ANTARES_SMOKE_COOKIE_ADMIN|A|B|PENDING` in its environment only.
 
 **Only exit `0` means "smoke passed and nothing was left behind".** `1` smoke failed or timed out (cleanup was clean),
@@ -165,11 +162,8 @@ What it guarantees, and how:
    transaction makes the exit `4` and prints counts and short ids only, plus the command to retry. Reports never contain
    cookies, emails, profile names or user content.
 
-Not covered, honestly: the tests drive a fake `hermes` CLI and a fake smoke against a database built from the real
-migrations; the real `hermes profile list` output is parsed the way the provisioner parses it, but this wrapper has not been
-run against the production Hermes or database. It does not delete the Hermes `.deleted` tombstone files (Hermes-managed;
-owner decision). Accounts created by real Google sign-ins are never touched. Phase 0 is still FAIL: this is cleanup
-tooling for a trusted-user deployment, not a claim of multi-user isolation.
+Not covered, honestly: the tests drive a fake local `nouride-provisioner` HTTP server and a fake smoke against a
+database built from the real migrations; accounts created by real Google sign-ins are never touched.
 
 ## Test-identity login (not implemented, and why)
 
@@ -186,20 +180,18 @@ in-process tests do complete a full OIDC Authorization Code + PKCE flow against 
 
 - **Google's side of login.** The sessions are supplied; the tool cannot drive a Google sign-in. Session issuance
   against real Google is exercised only when you create the sessions by hand.
-- **Phase 0 isolation.** It checks the API-visible boundary (Antares' ownership, the tenant's own route and credential,
-  the toolset policy). It does not prove that one Hermes profile cannot read another's files or memory through a
-  toolset; that Phase 0 result stands (`docs/hermes/PHASE0-FINDINGS.md`, `docs/runbooks/memory-scoping.md`).
+- **Phase 0 isolation.** It checks the API-visible boundary (Antares' ownership, the tenant's own container and credential,
+  the toolset policy). Deep wire isolation and SSRF checks are documented in [`docs/nouride/PHASE0-FINDINGS.md`](../nouride/PHASE0-FINDINGS.md).
 - **`agent.disabled_toolsets` in the file.** It sees the profile's effective toolsets through Antares' verifier, not
   `config.yaml`. A toolset that is effectively off passes even if the file is empty for another reason.
 - **A real model answering well.** It requires a non-empty reply, not a correct one.
 - **Streams open at the moment of a suspension.** Only the next request is tested; the open-stream close is covered by
-  `TestPhase1Gate/4` with a fake Hermes.
+  `TestPhase1Gate/4` with a fake Nouride container.
 - **Browsers and the UI**, load, backups, Caddy buffering of SSE beyond "events arrived through the edge you pointed
   it at", and anything behind `501 CAPABILITY_UNAVAILABLE` (assets, jobs, models, skills, toolsets routes are not built).
-- **Cleanup of Hermes profiles for real-session runs.** `antares-smoke` itself creates and removes nothing. Approved
-  accounts keep their tenant profiles (Antares cannot delete them; admin is blind to profile names by design, and `AGENTS.md`
-  limits who may delete a profile). Synthetic fixtures are cleaned by `scripts/smoke_fixtures.py` (above); real accounts are
-  removed only through the helper when the owner says to.
+- **Cleanup of tenant containers for real-session runs.** `antares-smoke` itself creates and removes nothing. Approved
+  accounts keep their tenant containers (suspended accounts are halted via `/stop`, and full deletion `/deprovision` is
+  operator-manual for real accounts). Synthetic fixtures are cleaned by `scripts/smoke_fixtures.py` (above).
 - **Production data.** It creates chats on the target. Point it at production only with the owner's say-so
   (`docs/runbooks/deployment.md`).
 

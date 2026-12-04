@@ -101,6 +101,9 @@ func TestDeployDocsAndUnitDoNotDrift(t *testing.T) {
 	// The installer must hand its health URL to the verifier, and both default to the unit's address.
 	unitAddr := unitValue(t, unit, "Environment=PROVISIONER_ADDR")
 	def := "http://" + unitAddr + "/health"
+	if gotTenants, gotRW := unitValue(t, unit, "Environment=PROVISIONER_TENANTS_DIR"), unitValue(t, unit, "ReadWritePaths"); gotTenants != gotRW {
+		t.Errorf("unit PROVISIONER_TENANTS_DIR=%q disagrees with ReadWritePaths=%q", gotTenants, gotRW)
+	}
 	if !strings.Contains(installer, `"$sha" "$health_url"`) ||
 		!strings.Contains(installer, "PROVISIONER_HEALTH_URL:-"+def) ||
 		!strings.Contains(verify, "url=${2:-"+def+"}") {

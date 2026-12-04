@@ -18,7 +18,7 @@ discarded unread. Endpoints are fixed constants, not environment-configurable.
 
 Identity is `(google_issuer, google_sub)`; email is refreshed on each login and never used to find or
 authorize an account. A new identity becomes `USER / PENDING / UNPROVISIONED` and nothing else: no
-tenant binding, no key, no Hermes call. A login never changes role or status of an existing user.
+tenant binding, no key, no Nouride call. A login never changes role or status of an existing user.
 
 ## Sessions
 
@@ -67,7 +67,7 @@ field or upstream key (`web/src/Settings.test.tsx`).
 session-id query parameters and headers. `Admin` = valid session ∧ `ADMIN` ∧ the same eligibility as `Active` (`APPROVED`, tenant `READY`, ready binding; PRD §3.1 "Admin (active and mapped)"). An approved admin with an unprovisioned or failed tenant gets 409 `TENANT_NOT_READY`; the admin's own workspace is provisioned out of band first. Routes are
 listed in `auth.ChatRoutes`; a test parses the PRD §9 and §9A.7 tables and fails if a listed route
 is not guarded. Until the slice that implements a route lands, an eligible user gets 501
-`CAPABILITY_UNAVAILABLE` from it. The live Hermes health check joins the gate in the tenant slice.
+`CAPABILITY_UNAVAILABLE` from it. The live Nouride health check joins the gate in the tenant slice.
 
 ## Screens
 

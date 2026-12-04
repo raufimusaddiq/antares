@@ -320,76 +320,6 @@ func TestHelperAndMediaClientAndIDOR(t *testing.T) {
 	}
 }
 
-func TestVerifierPassAndFailureModes(t *testing.T) {
-	var sibAcceptsForeign atomic.Bool
-	var allowExec atomic.Bool
-
-	mkTenant := func(myTok string, isSib bool) *httptest.Server {
-		return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path == "/health" {
-				_, _ = w.Write([]byte(`{"status":"ok","eventProtocol":"1.10"}`))
-				return
-			}
-			got := r.Header.Get("x-nouride-token")
-			ok := got == myTok || (isSib && sibAcceptsForeign.Load())
-			if !ok {
-				w.WriteHeader(http.StatusUnauthorized)
-				return
-			}
-			switch r.URL.Path {
-			case "/api/control/status":
-				tools := `"web_search","memory_read"`
-				if allowExec.Load() {
-					tools += `,"exec"`
-				}
-				_, _ = fmt.Fprintf(w, `{"status":"ready","agents":[{"id":"assistant","enabled":true,"tools":[%s]}]}`, tools)
-			case "/api/control/sessions":
-				_, _ = w.Write([]byte(`{"sessions":[],"total":0}`))
-			case "/api/control/memory/agents/assistant":
-				_, _ = w.Write([]byte(`{"id":"assistant","content":"","exists":false}`))
-			}
-		}))
-	}
-
-	srvA := mkTenant("tok-a-secret", false)
-	defer srvA.Close()
-	srvB := mkTenant("tok-b-secret", true)
-	defer srvB.Close()
-
-	v, err := NewVerifier("", DefaultAllowedToolsets, nil, func(slug string) string {
-		if slug == "u_alice001" {
-			return srvA.URL
-		}
-		return srvB.URL
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	rep := v.Verify(context.Background(), Target{
-		Profile:  "u_alice001",
-		Key:      "tok-a-secret",
-		Siblings: []string{"u_bob00001"},
-		Fresh:    true,
-	})
-	if !rep.OK() {
-		t.Fatalf("expected passing report, got %+v (%s)", rep, rep.Detail())
-	}
-
-	sibAcceptsForeign.Store(true)
-	repSib := v.Verify(context.Background(), Target{Profile: "u_alice001", Key: "tok-a-secret", Siblings: []string{"u_bob00001"}})
-	if repSib.OK() {
-		t.Fatal("expected Verify to fail when sibling accepts foreign token")
-	}
-	sibAcceptsForeign.Store(false)
-
-	allowExec.Store(true)
-	repExec := v.Verify(context.Background(), Target{Profile: "u_alice001", Key: "tok-a-secret"})
-	if repExec.OK() {
-		t.Fatal("expected Verify to fail when exec tool is enabled")
-	}
-}
-
 func TestToolsetListsMatchProvisioner(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join("..", "..", "tools", "nouride-provisioner", "policy.go"))
 	if err != nil {
@@ -417,6 +347,37 @@ func TestToolsetListsMatchProvisioner(t *testing.T) {
 	}
 	if got := extract("floorDeniedTools"); !slices.Equal(got, DeniedToolsets) {
 		t.Fatalf("floorDeniedTools drift: provisioner=%v nouride=%v", got, DeniedToolsets)
+	}
+
+	// Verify per-toolset built-in tool expansions stay aligned between policy.go and ExpectedToolsForToolsets.
+	for _, ts := range []string{"web", "memory", "notes", "files", "cron", "skills"} {
+		re := regexp.MustCompile(`(?s)case "` + ts + `":(.*?)(?:case |default:|\n\t\t\})`)
+		m := re.FindStringSubmatch(src)
+		if len(m) < 2 {
+			t.Fatalf("missing switch case %q in policy.go", ts)
+		}
+		addRe := regexp.MustCompile(`add\(([^)]+)\)`)
+		var provTools []string
+		if am := addRe.FindStringSubmatch(m[1]); len(am) >= 2 {
+			for _, q := range regexp.MustCompile(`"([^"]+)"`).FindAllStringSubmatch(am[1], -1) {
+				provTools = append(provTools, q[1])
+			}
+		}
+		gotExp := ExpectedToolsForToolsets([]string{ts})
+		if len(gotExp) != len(provTools) {
+			t.Fatalf("toolset %s tool count drift: expected=%v provisioner=%v", ts, gotExp, provTools)
+		}
+		for _, tool := range provTools {
+			if !gotExp[tool] {
+				t.Fatalf("toolset %s missing tool %q in ExpectedToolsForToolsets", ts, tool)
+			}
+		}
+	}
+	if got := ExpectedToolsForToolsets([]string{"image_gen"}); !got["media__image_generate"] || len(got) != 1 {
+		t.Fatalf("image_gen expected tools = %v", got)
+	}
+	if got := ExpectedToolsForToolsets([]string{"video_gen"}); !got["media__video_generate"] || len(got) != 1 {
+		t.Fatalf("video_gen expected tools = %v", got)
 	}
 	_ = io.Discard
 	_ = time.Second

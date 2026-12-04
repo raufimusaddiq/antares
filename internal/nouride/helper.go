@@ -66,6 +66,29 @@ var (
 	DefaultAllowedToolsets = []string{"web", "memory", "skills", "image_gen", "video_gen", "notes"}
 )
 
+var toolsetTools = map[string][]string{
+	"web":       {"web_search", "web_fetch"},
+	"memory":    {"memory_read", "memory_write", "person_record", "person_notes"},
+	"notes":     {"notes"},
+	"files":     {"read", "write", "edit"},
+	"cron":      {"schedule"},
+	"image_gen": {"media__image_generate"},
+	"video_gen": {"media__video_generate"},
+	"skills":    nil,
+}
+
+// ExpectedToolsForToolsets returns the exact allow-list of assistant tools
+// permitted when allowed is granted.
+func ExpectedToolsForToolsets(allowed []string) map[string]bool {
+	out := make(map[string]bool)
+	for _, ts := range allowed {
+		for _, tool := range toolsetTools[ts] {
+			out[tool] = true
+		}
+	}
+	return out
+}
+
 func ValidateOfferedToolsets(names []string) error {
 	if len(names) == 0 {
 		return errors.New("allowed toolsets must not be empty")

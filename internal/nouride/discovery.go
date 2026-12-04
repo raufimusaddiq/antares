@@ -71,11 +71,12 @@ type Inventory struct {
 type statusDoc struct {
 	Status string `json:"status"`
 	Agents []struct {
-		ID       string   `json:"id"`
-		Enabled  bool     `json:"enabled"`
-		Provider string   `json:"provider"`
-		Model    string   `json:"model"`
-		Tools    []string `json:"tools"`
+		ID        string   `json:"id"`
+		Enabled   bool     `json:"enabled"`
+		EveryTool bool     `json:"everyTool"`
+		Provider  string   `json:"provider"`
+		Model     string   `json:"model"`
+		Tools     []string `json:"tools"`
 	} `json:"agents"`
 }
 

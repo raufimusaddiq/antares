@@ -67,9 +67,9 @@ type Target struct {
 // Verifier runs pre-READY isolation and policy checks against a tenant's
 // dedicated Nouride container.
 type Verifier struct {
-	originFor func(slug string) string
-	client    *http.Client
-	allowed   map[string]bool
+	originFor   func(slug string) string
+	client      *http.Client
+	allowedList []string
 }
 
 func NewVerifier(containerPrefix string, allowed []string, client *http.Client, originFor ...func(string) string) (*Verifier, error) {
@@ -90,11 +90,7 @@ func NewVerifier(containerPrefix string, allowed []string, client *http.Client, 
 	}
 	c := *client
 	c.CheckRedirect = noRedirect
-	set := make(map[string]bool, len(allowed))
-	for _, n := range allowed {
-		set[n] = true
-	}
-	return &Verifier{originFor: origFn, client: &c, allowed: set}, nil
+	return &Verifier{originFor: origFn, client: &c, allowedList: slices.Clone(allowed)}, nil
 }
 
 func (v *Verifier) Verify(ctx context.Context, t Target) Report {
@@ -129,10 +125,12 @@ func (v *Verifier) Verify(ctx context.Context, t Target) Report {
 		return rep
 	}
 	agentEnabled := false
+	everyTool := false
 	var enabledTools []string
 	for _, a := range status.Agents {
 		if a.ID == defaultAgentID {
 			agentEnabled = a.Enabled
+			everyTool = a.EveryTool
 			enabledTools = a.Tools
 			break
 		}
@@ -185,21 +183,29 @@ func (v *Verifier) Verify(ctx context.Context, t Target) Report {
 	}
 	appendRes(Result{Check: CheckSessions, Passed: true})
 
-	// 5. Toolset policy
-	if slices.Contains(enabledTools, "exec") {
-		appendRes(Result{Check: CheckToolsets, Passed: false, Reason: "exec tool is enabled on tenant container", Remediation: ReapplyToolsetPolicy})
+	// 5. Toolset policy (fail closed on wildcard, denied tools, or any tool outside allowed allow-list)
+	if everyTool {
+		appendRes(Result{Check: CheckToolsets, Passed: false, Reason: "everyTool wildcard is enabled on tenant container", Remediation: ReapplyToolsetPolicy})
 		return rep
 	}
-	allowedSet := v.allowed
+	allowedNames := v.allowedList
 	if len(t.Allowed) > 0 {
-		allowedSet = make(map[string]bool, len(t.Allowed))
-		for _, n := range t.Allowed {
-			allowedSet[n] = true
+		if err := ValidateAllowedToolsets(t.Allowed); err != nil {
+			appendRes(Result{Check: CheckToolsets, Passed: false, Reason: err.Error(), Remediation: ReapplyToolsetPolicy})
+			return rep
 		}
+		allowedNames = t.Allowed
 	}
-	if !allowedSet["files"] && (slices.Contains(enabledTools, "write") || slices.Contains(enabledTools, "edit") || slices.Contains(enabledTools, "read")) {
-		appendRes(Result{Check: CheckToolsets, Passed: false, Reason: "file tools enabled without files policy", Remediation: ReapplyToolsetPolicy})
-		return rep
+	expected := ExpectedToolsForToolsets(allowedNames)
+	for _, tool := range enabledTools {
+		if slices.Contains(DeniedToolsets, tool) {
+			appendRes(Result{Check: CheckToolsets, Passed: false, Reason: "denied tool " + safeName(tool) + " is enabled on tenant container", Remediation: ReapplyToolsetPolicy})
+			return rep
+		}
+		if !expected[tool] {
+			appendRes(Result{Check: CheckToolsets, Passed: false, Reason: "tool " + safeName(tool) + " is enabled outside allowed policy", Remediation: ReapplyToolsetPolicy})
+			return rep
+		}
 	}
 	appendRes(Result{Check: CheckToolsets, Passed: true})
 

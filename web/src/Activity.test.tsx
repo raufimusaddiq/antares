@@ -105,7 +105,7 @@ describe("the activity group", () => {
     expect(screen.getByText(/Web search: running/)).toBeTruthy();
   });
 
-  it("names what a tool was asked, and says nothing about a duration Hermes never timed", () => {
+  it("names what a tool was asked, and says nothing about a duration the assistant never timed", () => {
     const s = play([ev("tool.started", { toolCallId: "a", label: "web_search", detail: "best ramen" }), ended("a", { durationMs: null })]);
     render(<RunView run={s} onCancel={noop} onRetry={noop} onReconnect={noop} />);
     expect(screen.getByText(/web_search/).closest("li")!.textContent).toBe("web_search “best ramen”: done");

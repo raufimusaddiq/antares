@@ -1,19 +1,21 @@
 # Product Requirements Document (PRD)
 
-# Hermes Chat UI — Google Login, Admin Approval, Private Memory & OpenUI
+> **Backend Architecture Addendum (v2.5 — 2026-12-04):** Antares migrated outright from the shared Hermes Agent container to **1 vanilla Nouride container (`ghcr.io/nouverse/nouride`) per approved user**, managed on the host by [`tools/nouride-provisioner/`](../tools/nouride-provisioner/) and backed by an isolated Go Streamable HTTP Media MCP service ([`tools/media-mcp/`](../tools/media-mcp/)). See [`AGENTS.md`](../AGENTS.md), [`docs/nouride/PHASE0-FINDINGS.md`](nouride/PHASE0-FINDINGS.md), and [`docs/runbooks/deployment.md`](runbooks/deployment.md). In historical sections below, read "Hermes" / "Hermes profile" as the user's dedicated Nouride container binding unless otherwise noted; all security invariants, API routes (§9, §9A.7), and UI behaviors remain normative.
+
+# Antares Chat UI — Google Login, Admin Approval, Private Memory & OpenUI
 
 | Metadata | Value |
 |---|---|
 | Document | **Chat application requirements only** |
-| Version | **2.4** — mature Aixell-class Chat UX parity, PWA/push, search, voice, editor, turn controls, export, budgets and tests |
-| Date | 21 October 2026 |
-| Status | **Ready for implementation planning; security gates block production until verified** |
+| Version | **2.5** — baseline v2.4 (OpenUI, PWA/push, search, voice, editor, turn controls, export, budgets, tests) updated for vanilla 1-Nouride-per-user + isolated `media-mcp` |
+| Date | 21 October 2026 (backend addendum 4 December 2026) |
+| Status | **Normative baseline + Nouride backend cutover** |
 | Target | Self-hosted, responsive browser application |
 | Stack | **Go backend + React 19 / TypeScript frontend + OpenUI Lang** |
-| Deployment | **Two existing/intended Docker services:** `hermes` (already deployed) and `chatui` (new), on the same edge / reachable private Docker network |
-| AI authority | **Hermes only**: models, agent reasoning, memory, tools, skills, runs, tool approvals |
-| Scope | **Chat UI application and its required integration contract**; no Hermes rebuild or new agent runtime |
-| Product topology | One logical assistant in the UI; independently scoped per-user Hermes execution/state |
+| Deployment | **Antares Go/SQLite container + isolated `antares-media-mcp` container + host `nouride-provisioner` spawning per-user `antares-nouride-<slug>` containers on `nouride_edge`** |
+| AI authority | **Vanilla Nouride containers only**: models, agent reasoning, memory, tools, skills, runs, tool approvals |
+| Scope | **Antares front-end application, isolated Media MCP, and host provisioner**; zero modifications to vanilla Nouride source |
+| Product topology | One logical assistant in the UI; 1-container-per-user Nouride isolation |
 
 > **Critical security constraint:** Logging in to Google and passing different chat IDs does **not** provide private Hermes memory. Each approved user MUST be mapped to a dedicated Hermes profile (or demonstrably equivalent independently isolated state), and tools must not be able to read another user's profile. `X-Hermes-Session-Key` helps long-term memory providers scope their recall but is not a substitute for profile isolation. If the existing Hermes deployment does not satisfy these preconditions, the app MUST refuse to enable chat for affected users rather than silently using the default/shared profile.
 >

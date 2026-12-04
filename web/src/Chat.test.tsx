@@ -137,7 +137,7 @@ describe("run state tells the truth", () => {
     expect(s.text).toBe("abcd");
   });
 
-  it("a cancel Hermes did not confirm says the run may still be going", () => {
+  it("a cancel the assistant did not confirm says the run may still be going", () => {
     const c = { ...play([ev("run.cancelled")]), maybeStillRunning: true };
     expect(runNotice(c)).toMatch(/may still be working/);
   });

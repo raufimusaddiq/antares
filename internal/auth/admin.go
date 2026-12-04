@@ -255,8 +255,12 @@ func (a *Auth) adminDecide(action string) http.HandlerFunc {
 			a.tenants.Kick(id)
 		}
 		if action == store.ActionSuspend {
+			// Pause scheduled jobs before stopping the container so the cron pause
+			// request can still reach the running Nouride instance.
+			if pending := a.pauseJobs(r.Context(), actor.ID, id); !pending {
+				a.stopTenant(r.Context(), actor.ID, id)
+			}
 			// Re-read either way: the view shows the pending mark, or that it was cleared.
-			a.pauseJobs(r.Context(), actor.ID, id)
 			if again, err := store.GetAdminUser(r.Context(), a.db, id); err == nil {
 				u = again
 			}
@@ -294,6 +298,32 @@ func (a *Auth) pauseJobs(ctx context.Context, actor, id string) (pending bool) {
 		log.Printf("auth: audit write failed: %v", err)
 	}
 	return pending
+}
+
+// tenantStopper halts a suspended account's container while preserving its data
+// volume for reactivation via Rotate.
+type tenantStopper interface {
+	Stop(ctx context.Context, userID string) error
+}
+
+func (a *Auth) stopTenant(ctx context.Context, actor, id string) {
+	stopper, ok := a.tenants.(tenantStopper)
+	if !ok {
+		return
+	}
+	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	err := stopper.Stop(sctx, id)
+	cancel()
+	outcome := "ok"
+	if err != nil {
+		outcome = "failed"
+		log.Printf("auth: user %s: failed to stop tenant container: %v", id, err)
+	}
+	rctx, rcancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer rcancel()
+	if aerr := store.Audit(rctx, a.db, actor, "admin.suspend_stop", "user", id, outcome, newRequestID(), a.now()); aerr != nil {
+		log.Printf("auth: audit write failed: %v", aerr)
+	}
 }
 
 // adminRevokeSessions signs the user out everywhere (#113): every session ends, devices stop getting alerts, open run

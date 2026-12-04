@@ -39,7 +39,7 @@ const chat = (id: string, title: string, extra: Partial<ChatSummary> = {}): Chat
 const ok = <T,>(value: T) => ({ ok: true as const, value });
 const fail = (code: string, status = 409) => ({ ok: false as const, code, status });
 const inventory = (deleteAvailable: boolean): Inventory => ({
-  capabilities: [{ id: "chat_delete", label: "Delete conversations", available: deleteAvailable, reason: deleteAvailable ? "" : "Hermes does not advertise a session delete route" }],
+  capabilities: [{ id: "chat_delete", label: "Delete conversations", available: deleteAvailable, reason: deleteAvailable ? "" : "The assistant does not advertise a session delete route" }],
   toolsets: [],
   providers: [],
   skills: [],
@@ -295,7 +295,7 @@ describe("delete", () => {
     const item = within(menu).getByRole("menuitem", { name: "Delete…" });
     expect(item.getAttribute("aria-disabled")).toBe("true");
     const reason = document.getElementById(item.getAttribute("aria-describedby")!);
-    expect(reason?.textContent).toBe("Hermes does not advertise a session delete route");
+    expect(reason?.textContent).toBe("The assistant does not advertise a session delete route");
     fireEvent.click(item);
     expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(api.deleteChat).not.toHaveBeenCalled();

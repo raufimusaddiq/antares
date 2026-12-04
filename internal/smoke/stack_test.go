@@ -162,6 +162,7 @@ type fakeNouride struct {
 	origins   map[string]string
 	keys      map[string]string // profile -> x-nouride-token
 	staleFor  map[string]bool   // profile -> exec enabled
+	stopped   map[string]bool   // profile -> container stopped
 	sessions  map[string]string // chatID -> profile
 	msgs      map[string][]map[string]any
 	runs      map[string]*fakeRun // nr.<chatID>.<since> -> run
@@ -186,6 +187,7 @@ func newFakeNouride(t *testing.T) *fakeNouride {
 		origins:   map[string]string{},
 		keys:      map[string]string{},
 		staleFor:  map[string]bool{},
+		stopped:   map[string]bool{},
 		sessions:  map[string]string{},
 		msgs:      map[string][]map[string]any{},
 		runs:      map[string]*fakeRun{},
@@ -223,6 +225,13 @@ func (f *fakeNouride) closeAll() {
 
 func (f *fakeNouride) serve(profile string, w http.ResponseWriter, r *http.Request) {
 	path := r.URL.Path
+	f.mu.Lock()
+	stopped := f.stopped[profile]
+	f.mu.Unlock()
+	if stopped {
+		http.Error(w, "container stopped", http.StatusServiceUnavailable)
+		return
+	}
 	if r.Method == http.MethodGet && path == "/health" {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, `{"status":"ok","eventProtocol":"1.10"}`)
@@ -246,7 +255,7 @@ func (f *fakeNouride) serve(profile string, w http.ResponseWriter, r *http.Reque
 	body, _ := io.ReadAll(r.Body)
 	switch {
 	case r.Method == http.MethodGet && path == "/api/control/status":
-		tools := []string{"web_search", "memory", "notes", "files", "skills", "cron"}
+		tools := []string{"web_search", "web_fetch", "memory_read", "memory_write", "person_record", "person_notes", "notes"}
 		if stale {
 			tools = append(tools, "exec")
 		}
@@ -428,6 +437,13 @@ func (f *fakeNouride) provisioner(t *testing.T) *httptest.Server {
 		}
 		var in struct{ Slug string }
 		_ = json.NewDecoder(r.Body).Decode(&in)
+		if r.URL.Path == "/stop" {
+			f.mu.Lock()
+			f.stopped[in.Slug] = true
+			f.mu.Unlock()
+			_ = json.NewEncoder(w).Encode(map[string]string{"profile": in.Slug, "status": "stopped"})
+			return
+		}
 		raw := make([]byte, 24)
 		_, _ = rand.Read(raw)
 		f.mu.Lock()
@@ -440,6 +456,7 @@ func (f *fakeNouride) provisioner(t *testing.T) *httptest.Server {
 		key := hex.EncodeToString(raw)
 		f.keys[in.Slug] = key
 		f.staleFor[in.Slug] = f.stale
+		delete(f.stopped, in.Slug)
 		srv, hasSrv := f.servers[in.Slug]
 		f.mu.Unlock()
 

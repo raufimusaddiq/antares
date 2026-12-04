@@ -321,3 +321,93 @@ func TestRefusesUnmanagedContainer(t *testing.T) {
 		}
 	}
 }
+
+func TestSkillsOnlyPolicyAndProvisionerHardening(t *testing.T) {
+	// 1. Granting only "skills" enables no built-in tools (never leaks memory_read).
+	pol, err := ResolvePolicy([]string{"skills"})
+	if err != nil {
+		t.Fatalf("ResolvePolicy(skills): %v", err)
+	}
+	if len(pol.NourideTools) != 0 {
+		t.Fatalf("skills-only NourideTools = %v, want empty", pol.NourideTools)
+	}
+	fr := newFakeRunner()
+	srv, tenantsDir := newTestServer(t, fr, "")
+	agentTOML := string((&Manager{cfg: Config{DefaultModel: "gpt-oss-20b"}}).renderAgentConfig(pol))
+	if !strings.Contains(agentTOML, "enabled = []") || strings.Contains(agentTOML, "memory_read") {
+		t.Fatalf("skills-only agent config unexpected:\n%s", agentTOML)
+	}
+
+	// 2. NewManager fails fast when TenantsDir is not writable.
+	roDir := filepath.Join(t.TempDir(), "ro-tenants")
+	if err := os.MkdirAll(roDir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(roDir, 0o755) })
+	roCfg := Config{
+		Image:            DefaultNourideImage,
+		Network:          "antares_edge",
+		TenantsDir:       roDir,
+		ContainerPrefix:  DefaultContainerPref,
+		MemoryLimit:      "256m",
+		PidsLimit:        "256",
+		InferenceBaseURL: "https://kenari.id/v1",
+		InferenceAPIKey:  testInferenceKey,
+		DefaultModel:     "gpt-oss-20b",
+		ApprovalsLevel:   "careful",
+		Policy:           pol,
+	}
+	if _, err := NewManager(roCfg, fr, nil); err == nil || !strings.Contains(err.Error(), "ReadWritePaths") {
+		t.Fatalf("NewManager on read-only TenantsDir = %v, want ReadWritePaths hint", err)
+	}
+
+	// 3. POST /exists reports absent before provision, present after, and absent after deprovision.
+	h := srv.routes()
+	if rec := doReq(t, h, http.MethodPost, "/exists", "", `{"slug":"u_alice001"}`); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("/exists without auth = %d, want 401", rec.Code)
+	}
+	recEx0 := doReq(t, h, http.MethodPost, "/exists", testProvToken, `{"slug":"u_alice001"}`)
+	if recEx0.Code != http.StatusOK || !strings.Contains(recEx0.Body.String(), `"exists":false`) {
+		t.Fatalf("/exists before provision = %d %s", recEx0.Code, recEx0.Body.String())
+	}
+	if rec := doReq(t, h, http.MethodPost, "/provision", testProvToken, `{"slug":"u_alice001"}`); rec.Code != http.StatusOK {
+		t.Fatalf("provision: %d %s", rec.Code, rec.Body.String())
+	}
+	recEx1 := doReq(t, h, http.MethodPost, "/exists", testProvToken, `{"slug":"u_alice001"}`)
+	if recEx1.Code != http.StatusOK || !strings.Contains(recEx1.Body.String(), `"exists":true`) {
+		t.Fatalf("/exists after provision = %d %s", recEx1.Code, recEx1.Body.String())
+	}
+
+	// 4. Rotate seeds config BEFORE stopping/removing the existing container, so a seed error leaves it running.
+	fr.mu.Lock()
+	fr.calls = nil
+	fr.mu.Unlock()
+	fr.handlers["inspect"] = func(args []string) (string, string, error) {
+		if slices.Contains(args, "{{.State.Status}}") {
+			return "running\n", "", nil
+		}
+		return "true|u_alice001\n", "", nil
+	}
+	fr.handlers["run"] = func(args []string) (string, string, error) {
+		return "", "reclaim denied", errors.New("reclaim failed")
+	}
+	aliceData := filepath.Join(tenantsDir, "u_alice001", "data")
+	if err := os.Chmod(aliceData, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(aliceData, 0o750) })
+
+	recRotFail := doReq(t, h, http.MethodPost, "/rotate", testProvToken, `{"slug":"u_alice001"}`)
+	if recRotFail.Code != http.StatusBadGateway {
+		t.Fatalf("rotate on unseedable dir = %d, want 502", recRotFail.Code)
+	}
+	fr.mu.Lock()
+	calls := slices.Clone(fr.calls)
+	fr.mu.Unlock()
+	for _, c := range calls {
+		if c[0] == "stop" || c[0] == "rm" {
+			t.Fatalf("Rotate tore down container before seeding succeeded: saw %v", c)
+		}
+	}
+	_ = os.Chmod(aliceData, 0o750)
+}

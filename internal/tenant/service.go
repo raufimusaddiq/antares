@@ -25,8 +25,8 @@ const (
 	DefaultMaxAttempts = 5
 	DefaultBaseBackoff = 15 * time.Second
 	maxBackoff         = 10 * time.Minute
-	// A run is a helper call (hermes.HelperTimeout) plus a verification
-	// (hermes.MaxVerifyProbes requests of hermes.ProbeTimeout). obtainCredential
+	// A run is a helper call (nouride.HelperTimeout) plus a verification
+	// (nouride.MaxVerifyProbes requests of nouride.ProbeTimeout). obtainCredential
 	// can make a second helper call: Rotate after ErrKeyExists, or Provision
 	// after Rotate reports a missing profile or key. Each recovery is bounded
 	// to two calls; a further conflict waits for the next run. The first error comes
@@ -57,6 +57,7 @@ const (
 type Helper interface {
 	Provision(ctx context.Context, slug string, p nouride.Policy) (nouride.Credential, error)
 	Rotate(ctx context.Context, slug string, p nouride.Policy) (nouride.Credential, error)
+	Stop(ctx context.Context, slug string) error
 }
 
 // ToolPolicy reads the admin's tenant toolset policy and its version (store.TenantToolPolicy). nil names mean
@@ -378,6 +379,16 @@ func helperFailure(err error) error {
 		return fail(f.Detail, errors.Is(f.Class, nouride.ErrPermanent))
 	}
 	return fail("provisioning helper failed", false)
+}
+
+// Stop halts the user's provisioned tenant container (while keeping its data)
+// when an account is suspended. Unprovisioned accounts are a no-op.
+func (s *Service) Stop(ctx context.Context, userID string) error {
+	slug, err := store.TenantProfile(ctx, s.db, userID)
+	if err != nil || slug == "" {
+		return err
+	}
+	return s.helper.Stop(ctx, slug)
 }
 
 // verify checks the stored binding against Nouride and, if it passes, returns nil.

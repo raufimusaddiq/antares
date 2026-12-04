@@ -55,7 +55,7 @@ func ResolvePolicy(allowed []string) (ResolvedPolicy, error) {
 		}
 	}
 
-	var tools []string
+	tools := []string{}
 	var mediaOn, cronOn bool
 	add := func(names ...string) {
 		for _, n := range names {
@@ -82,9 +82,6 @@ func ResolvePolicy(allowed []string) (ResolvedPolicy, error) {
 		case "skills":
 			// Pooled skills are governed by Nouride's skill loader and skills.toml.
 		}
-	}
-	if len(tools) == 0 {
-		tools = []string{"memory_read"}
 	}
 	return ResolvedPolicy{
 		AllowedToolsets: slices.Clone(allowed),

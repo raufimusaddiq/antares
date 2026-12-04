@@ -37,6 +37,7 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("POST /rotate", s.auth(s.rotate))
 	mux.HandleFunc("POST /stop", s.auth(s.stop))
 	mux.HandleFunc("POST /deprovision", s.auth(s.deprovision))
+	mux.HandleFunc("POST /exists", s.auth(s.exists))
 	return mux
 }
 
@@ -186,6 +187,22 @@ func (s *server) deprovision(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"profile": slug, "status": "deprovisioned"})
+}
+
+func (s *server) exists(w http.ResponseWriter, r *http.Request) {
+	slug, _, ok := s.readRequest(w, r)
+	if !ok {
+		return
+	}
+	ctx, done := s.begin(w, r)
+	defer done()
+
+	present, err := s.mgr.Exists(ctx, slug)
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"profile": slug, "exists": present})
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {

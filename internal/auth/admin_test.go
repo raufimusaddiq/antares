@@ -639,6 +639,7 @@ func (f helperFunc) Provision(_ context.Context, s string, _ nouride.Policy) (no
 func (f helperFunc) Rotate(_ context.Context, s string, _ nouride.Policy) (nouride.Credential, error) {
 	return f(s)
 }
+func (f helperFunc) Stop(_ context.Context, _ string) error { return nil }
 
 type verifyFunc func(nouride.Target) nouride.Report
 
@@ -803,5 +804,47 @@ func TestAdminRevokeSessionsRollsBackWhenTheAuditFails(t *testing.T) {
 	}
 	if w := target.get("/api/chats"); w.Code != 401 {
 		t.Fatalf("after a good revoke: %d", w.Code)
+	}
+}
+
+type suspendStopTracker struct {
+	kickRecorder
+	mu      sync.Mutex
+	stopped []string
+}
+
+func (s *suspendStopTracker) Stop(_ context.Context, userID string) error {
+	s.mu.Lock()
+	s.stopped = append(s.stopped, userID)
+	s.mu.Unlock()
+	return nil
+}
+
+func TestSuspendStopsTenantContainerAndAuditsMetadata(t *testing.T) {
+	h := newHarness(t)
+	st := &suspendStopTracker{}
+	h.a.tenants = st
+	admin := h.userIn("the-admin", "APPROVED", "READY", "ADMIN", true)
+	h.userIn("alice", "APPROVED", "READY", "USER", true)
+	id := h.userID("alice")
+	if _, err := h.db.Exec(`UPDATE users SET tenant_profile = 'u_alicesecret1' WHERE id = ?`, id); err != nil {
+		t.Fatal(err)
+	}
+
+	if w := admin.act(id, "suspend", `{"reason":"policy violation"}`); w.Code != http.StatusOK {
+		t.Fatalf("suspend = %d %s", w.Code, w.Body.String())
+	}
+	st.mu.Lock()
+	stopped := append([]string(nil), st.stopped...)
+	st.mu.Unlock()
+	if len(stopped) != 1 || stopped[0] != id {
+		t.Fatalf("stopped user ids = %v, want [%s]", stopped, id)
+	}
+	var outcome string
+	if err := h.db.QueryRow(`SELECT outcome FROM audit_log WHERE action = 'admin.suspend_stop' AND target_id = ?`, id).Scan(&outcome); err != nil {
+		t.Fatalf("missing admin.suspend_stop audit row: %v", err)
+	}
+	if outcome != "ok" {
+		t.Fatalf("admin.suspend_stop outcome = %q, want ok", outcome)
 	}
 }

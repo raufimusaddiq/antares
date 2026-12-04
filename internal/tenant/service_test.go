@@ -41,13 +41,16 @@ func (c *clock) Add(d time.Duration) {
 }
 
 type fakeHelper struct {
-	mu        sync.Mutex
-	provision func(slug string, call int) (nouride.Credential, error)
-	rotate    func(slug string) (nouride.Credential, error)
-	provCalls int
-	rotCalls  int
-	slugs     []string
-	toolsets  [][]string // the tool policy each call carried
+	mu           sync.Mutex
+	provision    func(slug string, call int) (nouride.Credential, error)
+	rotate       func(slug string) (nouride.Credential, error)
+	stop         func(slug string) error
+	provCalls    int
+	rotCalls     int
+	stopCalls    int
+	slugs        []string
+	stoppedSlugs []string
+	toolsets     [][]string // the tool policy each call carried
 }
 
 func (f *fakeHelper) Provision(ctx context.Context, slug string, p nouride.Policy) (nouride.Credential, error) {
@@ -71,6 +74,18 @@ func (f *fakeHelper) Rotate(ctx context.Context, slug string, p nouride.Policy) 
 		return nouride.Credential{}, errors.New("unexpected rotate")
 	}
 	return fn(slug)
+}
+
+func (f *fakeHelper) Stop(_ context.Context, slug string) error {
+	f.mu.Lock()
+	f.stopCalls++
+	f.stoppedSlugs = append(f.stoppedSlugs, slug)
+	fn := f.stop
+	f.mu.Unlock()
+	if fn != nil {
+		return fn(slug)
+	}
+	return nil
 }
 
 func (f *fakeHelper) counts() (int, int) {
@@ -1073,5 +1088,32 @@ func TestTenantToolPolicyReachesTheHelperAndVerifierAndRequeuesReadyAccounts(t *
 	}
 	if got := r.view(u); got.TenantStatus != "READY" || strings.Join(r.h.toolsets[len(r.h.toolsets)-1], ",") != "web,memory" {
 		t.Fatalf("after the retry: %s %v", got.TenantStatus, r.h.toolsets[len(r.h.toolsets)-1])
+	}
+}
+
+func TestStopCallsHelperWithUserSlugAndSkipsUnprovisioned(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	unprov := r.approved("u-unprov")
+	if err := r.svc.Stop(ctx, unprov); err != nil {
+		t.Fatalf("Stop unprovisioned: %v", err)
+	}
+	if r.h.stopCalls != 0 {
+		t.Fatalf("Stop unprovisioned called helper %d times, want 0", r.h.stopCalls)
+	}
+
+	ready := r.approved("u-ready")
+	if err := r.svc.Process(ctx, ready); err != nil {
+		t.Fatal(err)
+	}
+	cred, err := store.BindingCredential(ctx, r.db, ready)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.svc.Stop(ctx, ready); err != nil {
+		t.Fatalf("Stop provisioned: %v", err)
+	}
+	if r.h.stopCalls != 1 || len(r.h.stoppedSlugs) != 1 || r.h.stoppedSlugs[0] != cred.Profile {
+		t.Fatalf("stopCalls=%d slugs=%v, want [%s]", r.h.stopCalls, r.h.stoppedSlugs, cred.Profile)
 	}
 }

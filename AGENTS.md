@@ -118,12 +118,11 @@ A test earns its place by guarding one behaviour that nothing else guards. Lean,
 
 ## What you must not do
 
-- Do not add Docker socket access to Antares, and do not let it modify Hermes' data directories.
+- Do not add Docker socket access to Antares or `media-mcp`, do not let Antares directly modify tenant Nouride data directories, and keep Nouride source vanilla (`tools/nouride-provisioner` is the only Docker-talking component).
 - Do not deploy, restart a service, or touch production without the owner's explicit approval.
 - Do not post, message or publish anything outside this machine.
 - Do not rewrite git history, delete branches or tags, or force-push.
 - Do not merge your own PR. The lead does that.
-- Do not add Docker socket access to Antares or `media-mcp`, and keep Nouride source vanilla (`tools/nouride-provisioner` is the only Docker-talking component).
 
 ## Reporting
 
