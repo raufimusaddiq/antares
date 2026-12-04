@@ -1,6 +1,6 @@
 # Phase 0 findings — Vanilla Nouride integration and isolation proof
 
-Probed 2026-12-04 via `scripts/nouride_phase0_probe.py` against two disposable isolated containers (`antares-phase0-a`, `antares-phase0-b`) and one disposable mock OpenAI + Streamable HTTP MCP server (`antares-phase0-mock`) on an isolated Docker network (`antares-phase0-net`). No production containers, networks, volumes, or Hermes state were touched.
+Probed 2026-12-04 against two disposable isolated containers (`antares-phase0-a`, `antares-phase0-b`) and one disposable mock OpenAI + Streamable HTTP MCP server (`antares-phase0-mock`) on an isolated Docker network (`antares-phase0-net`). No production containers, networks, volumes, or Hermes state were touched.
 
 ## Verdict
 
@@ -40,15 +40,9 @@ Each per-user container `antares-nouride-<slug>` runs `ghcr.io/nouverse/nouride`
 
 Verified with `docker run --rm --entrypoint "" -v ...:/app/.nouride ... /app/nouride config check` → `✓ this configuration would start`.
 
-## Wire fixtures & contract test
+## Wire fixtures
 
-Sanitized wire fixtures captured from `antares-phase0-a` live in [`docs/nouride/fixtures/`](fixtures/):
-
-- Validator: [`scripts/nouride_contract.py`](../../scripts/nouride_contract.py) (`NOURIDE_BASE_URL=... NOURIDE_CONTROL_TOKEN=... python3 -I scripts/nouride_contract.py check`)
-- Offline self-test: [`scripts/test_nouride_contract.py`](../../scripts/test_nouride_contract.py) (`python3 -I -m unittest -v scripts/test_nouride_contract.py`)
-- Live reproducer: [`scripts/nouride_phase0_probe.py`](../../scripts/nouride_phase0_probe.py)
-
-All strings are deny-by-default redacted (`"<redacted>"` unless allowlisted by key), numbers become `1`/`1.0`, timestamps and URLs become constants, and fixtures fail fast if any secret appears in a response.
+Sanitized wire fixtures captured from `antares-phase0-a` live in [`docs/nouride/fixtures/`](fixtures/). All strings are deny-by-default redacted (`"<redacted>"` unless allowlisted by key), numbers become `1`/`1.0`, timestamps and URLs become constants, and secrets are never written.
 
 ## Live wire findings & gotchas (for Phases 1–4)
 
