@@ -1,0 +1,423 @@
+package nouride
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+func TestBindingAndCredentialRedaction(t *testing.T) {
+	b := Binding{Profile: "u_alice001", Key: "super-secret-control-token"}
+	for _, s := range []string{fmt.Sprint(b), fmt.Sprintf("%+v", b), fmt.Sprintf("%#v", b), fmt.Sprintf("%s", b)} {
+		if strings.Contains(s, "super-secret") || strings.Contains(s, "u_alice001") {
+			t.Fatalf("Binding leaked field: %q", s)
+		}
+	}
+	cr := Credential{Profile: "u_alice001", Key: "super-secret-key", Endpoint: "http://antares-nouride-u_alice001:18254"}
+	for _, s := range []string{fmt.Sprint(cr), fmt.Sprintf("%+v", cr), fmt.Sprintf("%#v", cr), fmt.Sprintf("%s", cr)} {
+		if strings.Contains(s, "super-secret") || strings.Contains(s, "u_alice001") {
+			t.Fatalf("Credential leaked field: %q", s)
+		}
+	}
+}
+
+func TestTwoTenantIsolationRoutingAndChatLifecycle(t *testing.T) {
+	var soulWrites atomic.Int32
+	var approvalsPolls atomic.Int32
+	var uploaded atomic.Int32
+
+	makeMux := func(expectedTok, tag string) http.Handler {
+		mux := http.NewServeMux()
+		requireTok := func(next http.HandlerFunc) http.HandlerFunc {
+			return func(w http.ResponseWriter, r *http.Request) {
+				if r.Header.Get("x-nouride-token") != expectedTok {
+					w.WriteHeader(http.StatusUnauthorized)
+					_, _ = w.Write([]byte(`{"error":"unauthorized"}`))
+					return
+				}
+				next(w, r)
+			}
+		}
+		mux.HandleFunc("GET /api/control/status", requireTok(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte(`{"status":"ready","agents":[{"id":"assistant","enabled":true,"provider":"kenari","model":"m1","tools":["web_search","memory_read"]}]}`))
+		}))
+		mux.HandleFunc("GET /api/control/approvals", requireTok(func(w http.ResponseWriter, r *http.Request) {
+			approvalsPolls.Add(1)
+			_, _ = w.Write([]byte(`{"pending":[]}`))
+		}))
+		mux.HandleFunc("POST /api/control/approvals/{id}/{decision}", requireTok(func(w http.ResponseWriter, r *http.Request) {
+			if r.PathValue("id") == "stale_1" {
+				w.WriteHeader(http.StatusConflict)
+				return
+			}
+			_, _ = w.Write([]byte(`{"ok":true}`))
+		}))
+		mux.HandleFunc("POST /api/control/agents/assistant/files/SOUL.md", requireTok(func(w http.ResponseWriter, r *http.Request) {
+			soulWrites.Add(1)
+			_, _ = w.Write([]byte(`{"ok":true,"reloaded":true}`))
+		}))
+		mux.HandleFunc("GET /api/control/mcp", requireTok(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte(`{"servers":[{"server":"media","connected":true,"tools":2}]}`))
+		}))
+		mux.HandleFunc("POST /api/control/chat/upload", requireTok(func(w http.ResponseWriter, r *http.Request) {
+			uploaded.Add(1)
+			_, _ = w.Write([]byte(`{"files":[{"path":"/app/.nouride/uploads/up1.png","name":"upload_1.png","mimeType":"image/png"}]}`))
+		}))
+		mux.HandleFunc("GET /api/control/events", requireTok(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte(`{"latest":41,"events":[]}`))
+		}))
+		mux.HandleFunc("POST /api/control/chat/send", requireTok(func(w http.ResponseWriter, r *http.Request) {
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			chatID, _ := body["chatId"].(string)
+			_, _ = fmt.Fprintf(w, `{"sessionId":"ses_assistant:web:dashboard:%s","chatId":%q,"messageId":"m1","agentId":"assistant"}`, chatID, chatID)
+		}))
+		mux.HandleFunc("GET /api/control/events/stream", requireTok(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			fl, _ := w.(http.Flusher)
+			_, _ = fmt.Fprintf(w, "event: thinking\ndata: {\"turnId\":\"t1\",\"text\":\"thinking\"}\n\n")
+			_, _ = fmt.Fprintf(w, "id: 42\ndata: {\"seq\":42,\"kind\":\"reply\",\"data\":{\"from\":0,\"text\":\"hello from %s\"}}\n\n", tag)
+			_, _ = fmt.Fprintf(w, "id: 43\ndata: {\"seq\":43,\"kind\":\"waiting\",\"data\":{\"approvalId\":\"appr_1\",\"name\":\"exec\",\"text\":\"run thing\"}}\n\n")
+			_, _ = fmt.Fprintf(w, "id: 44\ndata: {\"seq\":44,\"kind\":\"turn\",\"data\":{\"phase\":\"end\",\"status\":\"done\",\"reply\":\"hello from %s\",\"inputTokens\":12,\"outputTokens\":8,\"model\":\"m1\"}}\n\n", tag)
+			if fl != nil {
+				fl.Flush()
+			}
+		}))
+		mux.HandleFunc("GET /api/control/sessions/{id}/live", requireTok(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte(`{"jobs":[],"turn":null}`))
+		}))
+		mux.HandleFunc("GET /api/control/sessions/{id}/turns", requireTok(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = fmt.Fprintf(w, `{"turns":[{"status":"done","reply":"hello from %s","model":"m1","inputTokens":12,"outputTokens":8}]}`, tag)
+		}))
+		mux.HandleFunc("POST /api/control/stop", requireTok(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte(`{"stopped":1}`))
+		}))
+		mux.HandleFunc("DELETE /api/control/sessions/{id}", requireTok(func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasSuffix(r.PathValue("id"), "missing") {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			_, _ = w.Write([]byte(`{"ok":true,"turns":1,"stopped":0}`))
+		}))
+		return mux
+	}
+
+	srvA := httptest.NewServer(makeMux("tok-a-secret-value-1234567890", "tenant-A"))
+	defer srvA.Close()
+	srvB := httptest.NewServer(makeMux("tok-b-secret-value-1234567890", "tenant-B"))
+	defer srvB.Close()
+
+	c := NewClient(ClientOptions{
+		OriginFor: func(slug string) string {
+			if slug == "u_alice001" {
+				return srvA.URL
+			}
+			return srvB.URL
+		},
+	})
+	bindA := Binding{Profile: "u_alice001", Key: "tok-a-secret-value-1234567890"}
+	bindB := Binding{Profile: "u_bob00001", Key: "tok-b-secret-value-1234567890"}
+
+	ctx := context.Background()
+	sessA, err := c.CreateSession(ctx, bindA)
+	if err != nil || !strings.HasPrefix(sessA, "ant_") {
+		t.Fatalf("CreateSession A: %q %v", sessA, err)
+	}
+
+	runA, err := c.CreateRun(ctx, bindA, RunRequest{
+		SessionID:    sessA,
+		Input:        "hi",
+		Instructions: "Use OpenUI.",
+		Images:       []Image{{MediaType: "image/png", Data: []byte{1, 2, 3}}},
+		Model:        "m1",
+		Reasoning:    "high",
+	})
+	if err != nil || !strings.HasPrefix(runA, "nr."+sessA+".41") {
+		t.Fatalf("CreateRun A: %q %v", runA, err)
+	}
+	// Second run with same instructions must skip SOUL.md write (hash cached).
+	if _, err := c.CreateRun(ctx, bindA, RunRequest{SessionID: sessA, Input: "hi2", Instructions: "Use OpenUI."}); err != nil {
+		t.Fatalf("CreateRun A2: %v", err)
+	}
+	if soulWrites.Load() != 1 {
+		t.Fatalf("soulWrites=%d want 1", soulWrites.Load())
+	}
+	if uploaded.Load() != 1 || approvalsPolls.Load() < 2 {
+		t.Fatalf("uploaded=%d approvalsPolls=%d", uploaded.Load(), approvalsPolls.Load())
+	}
+
+	var gotDelta, gotApproval, gotTerminal string
+	if err := c.StreamEvents(ctx, bindA, runA, func(ev Event) error {
+		n := Normalize(ev)
+		switch n.Kind {
+		case KindDelta:
+			gotDelta = n.Text
+		case KindApproval:
+			gotApproval = n.PromptID
+		case KindTerminal:
+			gotTerminal = n.Output
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("StreamEvents A: %v", err)
+	}
+	if gotDelta != "hello from tenant-A" || gotApproval != "appr_1" || gotTerminal != "hello from tenant-A" {
+		t.Fatalf("unexpected stream values: delta=%q appr=%q term=%q", gotDelta, gotApproval, gotTerminal)
+	}
+
+	// Tenant B must talk to srvB, never srvA.
+	sessB, _ := c.CreateSession(ctx, bindB)
+	runB, _ := c.CreateRun(ctx, bindB, RunRequest{SessionID: sessB, Input: "hi"})
+	stB, err := c.GetRun(ctx, bindB, runB)
+	if err != nil || stB.Output != "hello from tenant-B" || stB.Usage == nil || stB.Usage.Input != 12 {
+		t.Fatalf("GetRun B: %+v err=%v", stB, err)
+	}
+
+	// Steer on non-running turn -> CodeSteerRefused.
+	if err := c.SteerRun(ctx, bindA, runA, "faster"); CodeOf(err) != CodeSteerRefused {
+		t.Fatalf("SteerRun finished expected CodeSteerRefused, got %v", err)
+	}
+
+	// Approvals: allow-once succeeds, conflict -> CodePromptStale.
+	if err := c.RespondApproval(ctx, bindA, runA, "appr_1", nil, "once"); err != nil {
+		t.Fatalf("RespondApproval: %v", err)
+	}
+	if err := c.RespondApproval(ctx, bindA, runA, "stale_1", nil, "deny"); CodeOf(err) != CodePromptStale {
+		t.Fatalf("stale approval expected CodePromptStale, got %v", err)
+	}
+
+	// Stop & DeleteSession
+	if err := c.StopRun(ctx, bindA, runA); err != nil {
+		t.Fatalf("StopRun: %v", err)
+	}
+	if err := c.DeleteSession(ctx, bindA, sessA); err != nil {
+		t.Fatalf("DeleteSession: %v", err)
+	}
+	if err := c.DeleteSession(ctx, bindA, "missing"); !errors.Is(err, ErrSessionGone) {
+		t.Fatalf("DeleteSession missing expected ErrSessionGone, got %v", err)
+	}
+}
+
+func TestJobsLifecycle(t *testing.T) {
+	paused := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/control/cron":
+			_, _ = fmt.Fprintf(w, `{"jobs":[{"id":"cron_1234","agentId":"assistant","name":"daily","enabled":%t,"trigger":{"kind":"cron","expr":"0 9 * * *"},"payload":{"kind":"agentTurn","message":"hi"},"describes":"09:00 UTC"}],"timezone":"UTC"}`, !paused)
+		case r.Method == http.MethodPost && r.URL.Path == "/api/control/cron":
+			_, _ = w.Write([]byte(`{"job":{"id":"cron_1234","agentId":"assistant","name":"daily","enabled":true,"trigger":{"kind":"cron","expr":"0 9 * * *"},"payload":{"kind":"agentTurn","message":"hi"},"describes":"09:00 UTC"}}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/api/control/cron/cron_1234/pause":
+			paused = true
+			_, _ = w.Write([]byte(`{"job":{"id":"cron_1234","agentId":"assistant","name":"daily","enabled":false,"trigger":{"kind":"cron","expr":"0 9 * * *"},"payload":{"kind":"agentTurn","message":"hi"},"describes":"09:00 UTC"}}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/control/cron/cron_1234":
+			_, _ = w.Write([]byte(`{"job":{"id":"cron_1234","agentId":"assistant","name":"daily","enabled":false,"trigger":{"kind":"cron","expr":"0 9 * * *"},"payload":{"kind":"agentTurn","message":"hi"},"describes":"09:00 UTC"}}`))
+		case r.Method == http.MethodDelete && r.URL.Path == "/api/control/cron/cron_1234":
+			_, _ = w.Write([]byte(`{"ok":true,"id":"cron_1234"}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"error":"no such job"}`))
+		}
+	}))
+	defer srv.Close()
+
+	c := NewClient(ClientOptions{OriginFor: func(string) string { return srv.URL }})
+	b := Binding{Profile: "u_alice001", Key: "tok-alice"}
+	ctx := context.Background()
+
+	j, err := c.CreateJob(ctx, b, "daily", "0 9 * * *", "hi")
+	if err != nil || j.ID != "cron_1234" || j.Enabled {
+		t.Fatalf("CreateJob: %+v err=%v", j, err)
+	}
+	list, err := c.ListJobs(ctx, b)
+	if err != nil || len(list) != 1 || list[0].Schedule.Expr != "0 9 * * *" {
+		t.Fatalf("ListJobs: %+v err=%v", list, err)
+	}
+	if err := c.DeleteJob(ctx, b, "cron_1234"); err != nil {
+		t.Fatalf("DeleteJob: %v", err)
+	}
+	if _, err := c.GetJob(ctx, b, "cron_missing"); !errors.Is(err, ErrJobGone) {
+		t.Fatalf("GetJob missing expected ErrJobGone, got %v", err)
+	}
+}
+
+func TestHelperAndMediaClientAndIDOR(t *testing.T) {
+	provSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/provision":
+			_, _ = w.Write([]byte(`{"profile":"u_alice001","key":"0123456789abcdef0123456789abcdef","endpoint":"http://antares-nouride-u_alice001:18254"}`))
+		case "/rotate":
+			w.WriteHeader(http.StatusNotFound)
+		case "/stop", "/deprovision":
+			_, _ = w.Write([]byte(`{"profile":"u_alice001","status":"ok"}`))
+		}
+	}))
+	defer provSrv.Close()
+
+	h, err := NewHelper(provSrv.URL, strings.Repeat("t", 32), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cred, err := h.Provision(context.Background(), "u_alice001", Policy{Toolsets: []string{"web", "memory"}})
+	if err != nil || cred.Profile != "u_alice001" || cred.Endpoint == "" {
+		t.Fatalf("Provision: %+v err=%v", cred, err)
+	}
+	if _, err := h.Rotate(context.Background(), "u_alice001", Policy{}); !errors.Is(err, ErrNotProvisioned) {
+		t.Fatalf("Rotate expected ErrNotProvisioned, got %v", err)
+	}
+	if err := h.Stop(context.Background(), "u_alice001"); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+	if err := h.Deprovision(context.Background(), "u_alice001"); err != nil {
+		t.Fatalf("Deprovision: %v", err)
+	}
+
+	var mediaCalls atomic.Int32
+	mediaSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mediaCalls.Add(1)
+		if r.URL.Path == "/internal/media/u_alice001/0123456789abcdef0123456789abcdef.png" {
+			w.Header().Set("Content-Type", "image/png")
+			_, _ = w.Write([]byte("PNGDATA"))
+			return
+		}
+		if r.URL.Path == "/internal/config/models" {
+			_, _ = w.Write([]byte(`{"imageModel":"img1","videoModel":"vid1","effectiveImageModel":"img1","effectiveVideoModel":"vid1","defaultImageModel":"d1","defaultVideoModel":"d2"}`))
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer mediaSrv.Close()
+
+	mc, err := NewMediaClient(mediaSrv.URL, strings.Repeat("m", 32), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Cross-tenant path must be refused WITHOUT making any HTTP call.
+	if _, _, err := mc.Media(context.Background(), "u_alice001", "/u_bob00001/0123456789abcdef0123456789abcdef.png"); !errors.Is(err, ErrMediaNotFound) {
+		t.Fatalf("cross-tenant Media expected ErrMediaNotFound, got %v", err)
+	}
+	if mediaCalls.Load() != 0 {
+		t.Fatalf("cross-tenant Media made %d HTTP calls, want 0", mediaCalls.Load())
+	}
+	data, mt, err := mc.Media(context.Background(), "u_alice001", "/u_alice001/0123456789abcdef0123456789abcdef.png")
+	if err != nil || string(data) != "PNGDATA" || mt != "image/png" {
+		t.Fatalf("Media happy path failed: %q %q %v", data, mt, err)
+	}
+	mv, err := mc.SetModels(context.Background(), "img1", "vid1")
+	if err != nil || mv.ImageModel != "img1" {
+		t.Fatalf("SetModels: %+v err=%v", mv, err)
+	}
+}
+
+func TestVerifierPassAndFailureModes(t *testing.T) {
+	var sibAcceptsForeign atomic.Bool
+	var allowExec atomic.Bool
+
+	mkTenant := func(myTok string, isSib bool) *httptest.Server {
+		return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/health" {
+				_, _ = w.Write([]byte(`{"status":"ok","eventProtocol":"1.10"}`))
+				return
+			}
+			got := r.Header.Get("x-nouride-token")
+			ok := got == myTok || (isSib && sibAcceptsForeign.Load())
+			if !ok {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			switch r.URL.Path {
+			case "/api/control/status":
+				tools := `"web_search","memory_read"`
+				if allowExec.Load() {
+					tools += `,"exec"`
+				}
+				_, _ = fmt.Fprintf(w, `{"status":"ready","agents":[{"id":"assistant","enabled":true,"tools":[%s]}]}`, tools)
+			case "/api/control/sessions":
+				_, _ = w.Write([]byte(`{"sessions":[],"total":0}`))
+			case "/api/control/memory/agents/assistant":
+				_, _ = w.Write([]byte(`{"id":"assistant","content":"","exists":false}`))
+			}
+		}))
+	}
+
+	srvA := mkTenant("tok-a-secret", false)
+	defer srvA.Close()
+	srvB := mkTenant("tok-b-secret", true)
+	defer srvB.Close()
+
+	v, err := NewVerifier("", DefaultAllowedToolsets, nil, func(slug string) string {
+		if slug == "u_alice001" {
+			return srvA.URL
+		}
+		return srvB.URL
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	rep := v.Verify(context.Background(), Target{
+		Profile:  "u_alice001",
+		Key:      "tok-a-secret",
+		Siblings: []string{"u_bob00001"},
+		Fresh:    true,
+	})
+	if !rep.OK() {
+		t.Fatalf("expected passing report, got %+v (%s)", rep, rep.Detail())
+	}
+
+	sibAcceptsForeign.Store(true)
+	repSib := v.Verify(context.Background(), Target{Profile: "u_alice001", Key: "tok-a-secret", Siblings: []string{"u_bob00001"}})
+	if repSib.OK() {
+		t.Fatal("expected Verify to fail when sibling accepts foreign token")
+	}
+	sibAcceptsForeign.Store(false)
+
+	allowExec.Store(true)
+	repExec := v.Verify(context.Background(), Target{Profile: "u_alice001", Key: "tok-a-secret"})
+	if repExec.OK() {
+		t.Fatal("expected Verify to fail when exec tool is enabled")
+	}
+}
+
+func TestToolsetListsMatchProvisioner(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "tools", "nouride-provisioner", "policy.go"))
+	if err != nil {
+		t.Fatalf("read policy.go: %v", err)
+	}
+	src := string(raw)
+	extract := func(varName string) []string {
+		re := regexp.MustCompile(`(?s)var ` + varName + `\s*=\s*\[\]string\{(.*?)\}`)
+		m := re.FindStringSubmatch(src)
+		if len(m) < 2 {
+			t.Fatalf("missing %s in policy.go", varName)
+		}
+		qre := regexp.MustCompile(`"([^"]+)"`)
+		var out []string
+		for _, q := range qre.FindAllStringSubmatch(m[1], -1) {
+			out = append(out, q[1])
+		}
+		return out
+	}
+	if got := extract("offeredToolsets"); !slices.Equal(got, OfferedToolsets) {
+		t.Fatalf("offeredToolsets drift: provisioner=%v nouride=%v", got, OfferedToolsets)
+	}
+	if got := extract("defaultAllowedToolsets"); !slices.Equal(got, DefaultAllowedToolsets) {
+		t.Fatalf("defaultAllowedToolsets drift: provisioner=%v nouride=%v", got, DefaultAllowedToolsets)
+	}
+	if got := extract("floorDeniedTools"); !slices.Equal(got, DeniedToolsets) {
+		t.Fatalf("floorDeniedTools drift: provisioner=%v nouride=%v", got, DeniedToolsets)
+	}
+	_ = io.Discard
+	_ = time.Second
+}
