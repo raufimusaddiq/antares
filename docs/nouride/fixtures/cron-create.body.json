@@ -1,0 +1,33 @@
+{
+  "job": {
+    "id": "<redacted>",
+    "agentId": "assistant",
+    "name": "<redacted>",
+    "enabled": true,
+    "trigger": {
+      "kind": "every",
+      "everyMs": 1
+    },
+    "payload": {
+      "kind": "agentTurn",
+      "message": "<redacted>"
+    },
+    "delivery": {
+      "mode": "announce"
+    },
+    "target": {
+      "gatewayId": "<redacted>",
+      "chatId": "<redacted>"
+    },
+    "session": "fresh",
+    "keepAfterRun": false,
+    "createdBy": "<redacted>",
+    "createdAt": 1,
+    "nextRunAt": 1,
+    "runCount": 1,
+    "failCount": 1,
+    "failStreak": 1,
+    "describes": "<redacted>",
+    "changeable": true
+  }
+}

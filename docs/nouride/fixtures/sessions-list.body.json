@@ -1,0 +1,21 @@
+{
+  "sessions": [
+    {
+      "id": "<redacted>",
+      "agentId": "assistant",
+      "chatId": "<redacted>",
+      "gatewayId": "web:dashboard",
+      "sessionType": "main",
+      "status": "active",
+      "contextTokenCount": 1,
+      "createdAt": 1,
+      "startedAt": 1,
+      "updatedAt": 1,
+      "openedBy": "<redacted>",
+      "kind": "private",
+      "running": false,
+      "title": "<redacted>"
+    }
+  ],
+  "total": 1
+}

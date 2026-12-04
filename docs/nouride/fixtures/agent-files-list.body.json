@@ -1,0 +1,44 @@
+{
+  "files": [
+    {
+      "name": "IDENTITY.md",
+      "label": "<redacted>",
+      "description": "<redacted>",
+      "exists": true,
+      "bytes": 1,
+      "modifiedAt": 1.0
+    },
+    {
+      "name": "SOUL.md",
+      "label": "<redacted>",
+      "description": "<redacted>",
+      "exists": true,
+      "bytes": 1,
+      "modifiedAt": 1.0
+    },
+    {
+      "name": "AGENTS.md",
+      "label": "<redacted>",
+      "description": "<redacted>",
+      "exists": false,
+      "bytes": 1,
+      "modifiedAt": null
+    },
+    {
+      "name": "MEMORY.md",
+      "label": "<redacted>",
+      "description": "<redacted>",
+      "exists": false,
+      "bytes": 1,
+      "modifiedAt": null
+    },
+    {
+      "name": "config.toml",
+      "label": "<redacted>",
+      "description": "<redacted>",
+      "exists": true,
+      "bytes": 1,
+      "modifiedAt": 1.0
+    }
+  ]
+}

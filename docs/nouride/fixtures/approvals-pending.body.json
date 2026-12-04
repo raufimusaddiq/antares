@@ -1,0 +1,26 @@
+{
+  "pending": [
+    {
+      "id": "<redacted>",
+      "agentId": "assistant",
+      "chatId": "<redacted>",
+      "gateway": "web:dashboard",
+      "tool": "exec",
+      "params": {
+        "command": "<redacted>"
+      },
+      "status": "pending",
+      "requestedAt": 1,
+      "grantable": true,
+      "autoCoverable": true,
+      "reason": "<redacted>",
+      "preview": {
+        "kind": "command",
+        "command": "<redacted>",
+        "clipped": false
+      },
+      "timeoutMs": 1,
+      "requestedBy": "<redacted>"
+    }
+  ]
+}

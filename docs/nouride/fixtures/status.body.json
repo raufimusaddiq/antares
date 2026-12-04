@@ -1,0 +1,155 @@
+{
+  "status": "ready",
+  "uptime": 1,
+  "durable": {
+    "inFlight": 1,
+    "waiting": 1
+  },
+  "supervisor": {
+    "kind": "docker",
+    "evidence": "<redacted>",
+    "restartsOnExit": true
+  },
+  "configSource": "<redacted>",
+  "dataDir": "<redacted>",
+  "orchestrator": null,
+  "agents": [
+    {
+      "id": "assistant",
+      "displayName": "Assistant",
+      "headline": "<redacted>",
+      "enabled": true,
+      "since": 1,
+      "state": "<redacted>",
+      "activity": {
+        "activity": "<redacted>",
+        "working": [],
+        "jobs": 1,
+        "missions": 1,
+        "missionsWaiting": 1,
+        "waiting": 1,
+        "unavailable": null
+      },
+      "provider": "mock",
+      "model": "mock-chat-v1",
+      "fallbacks": [],
+      "effort": null,
+      "effortDefault": null,
+      "tiers": {
+        "small": {
+          "own": null,
+          "inherits": "<redacted>"
+        },
+        "high": {
+          "own": null,
+          "inherits": "<redacted>"
+        }
+      },
+      "contextWindow": {
+        "tokens": 1,
+        "source": "<redacted>"
+      },
+      "maxToolIterations": null,
+      "maxTurnSeconds": null,
+      "jobQuietAfterMinutes": null,
+      "maxBackgroundHelpers": null,
+      "missionsPerAgent": null,
+      "tools": [
+        "<redacted>",
+        "<redacted>",
+        "<redacted>",
+        "<redacted>",
+        "<redacted>",
+        "<redacted>",
+        "<redacted>",
+        "<redacted>",
+        "<redacted>",
+        "<redacted>",
+        "<redacted>"
+      ],
+      "everyTool": false,
+      "approvals": "<redacted>",
+      "access": "<redacted>",
+      "open": {
+        "never": null,
+        "notes": false,
+        "connections": [],
+        "collections": [],
+        "limits": null
+      },
+      "sharedTools": true,
+      "secondLook": {
+        "own": null,
+        "install": "<redacted>"
+      },
+      "skills": [
+        "<redacted>",
+        "<redacted>",
+        "<redacted>",
+        "<redacted>",
+        "<redacted>",
+        "<redacted>",
+        "<redacted>",
+        "<redacted>",
+        "<redacted>",
+        "<redacted>",
+        "<redacted>",
+        "<redacted>",
+        "<redacted>",
+        "<redacted>",
+        "<redacted>",
+        "<redacted>",
+        "<redacted>",
+        "<redacted>"
+      ],
+      "workspaceRoots": []
+    }
+  ],
+  "failures": [],
+  "providers": [
+    {
+      "name": "mock",
+      "kind": "openai",
+      "baseUrl": "http://host.example:18254",
+      "hasCredential": true
+    },
+    {
+      "name": "nougate-openai",
+      "kind": "openai",
+      "baseUrl": "http://host.example:18254",
+      "hasCredential": false
+    },
+    {
+      "name": "nougate-anthropic",
+      "kind": "anthropic",
+      "baseUrl": "http://host.example:18254",
+      "hasCredential": false
+    }
+  ],
+  "gateways": [
+    {
+      "id": "web:dashboard",
+      "platform": "web",
+      "status": "connected"
+    }
+  ],
+  "queue": {
+    "keys": 1,
+    "waiting": 1,
+    "running": 1,
+    "completed": 1
+  },
+  "pendingApprovals": 1,
+  "helpers": [],
+  "atOnce": {
+    "machine": "<redacted>",
+    "helpers": {
+      "limit": 1,
+      "auto": true
+    },
+    "missions": {
+      "limit": 1,
+      "auto": true
+    }
+  }
+}

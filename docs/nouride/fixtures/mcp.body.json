@@ -1,0 +1,11 @@
+{
+  "servers": [
+    {
+      "agentId": "assistant",
+      "server": "media",
+      "connected": true,
+      "tools": 1,
+      "schemaBytes": 1
+    }
+  ]
+}

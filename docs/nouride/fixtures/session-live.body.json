@@ -1,0 +1,16 @@
+{
+  "jobs": [],
+  "turn": {
+    "id": "<redacted>",
+    "agentId": "assistant",
+    "chatId": "<redacted>",
+    "sessionId": "<redacted>",
+    "status": "running",
+    "prompt": "<redacted>",
+    "reply": "<redacted>",
+    "toolCalls": 1,
+    "startedAt": 1,
+    "steps": [],
+    "cursor": 1
+  }
+}

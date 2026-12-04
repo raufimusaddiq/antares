@@ -1,0 +1,19 @@
+{
+  "servers": [
+    {
+      "name": "media",
+      "transport": "streamable-http",
+      "url": "http://host.example:18254",
+      "hasCredential": true,
+      "envSecrets": [],
+      "on": true,
+      "credential": "<redacted>",
+      "loginAs": "<redacted>",
+      "needsLogin": false,
+      "connected": true,
+      "tools": 1,
+      "schemaBytes": 1,
+      "running": true
+    }
+  ]
+}

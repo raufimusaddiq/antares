@@ -1,0 +1,7 @@
+{
+  "ok": true,
+  "models": [
+    "mock-chat-fast",
+    "mock-chat-v1"
+  ]
+}

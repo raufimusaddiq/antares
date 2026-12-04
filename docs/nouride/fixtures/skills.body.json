@@ -1,0 +1,337 @@
+{
+  "agents": [
+    {
+      "agentId": "<redacted>",
+      "skills": [
+        {
+          "name": "browser-automation",
+          "description": "<redacted>",
+          "scope": "builtin",
+          "path": "<redacted>",
+          "requires": [
+            "node",
+            "npx"
+          ],
+          "missing": [],
+          "needsTools": [
+            "exec",
+            "read",
+            "write",
+            "send_file"
+          ],
+          "missingTools": [],
+          "lastUsedAt": null
+        },
+        {
+          "name": "carousel",
+          "description": "<redacted>",
+          "scope": "builtin",
+          "path": "<redacted>",
+          "requires": [
+            "node",
+            "npx"
+          ],
+          "missing": [],
+          "needsTools": [
+            "exec",
+            "read",
+            "write",
+            "send_file"
+          ],
+          "missingTools": [],
+          "lastUsedAt": null
+        },
+        {
+          "name": "coding-agents",
+          "description": "<redacted>",
+          "scope": "builtin",
+          "path": "<redacted>",
+          "requires": [
+            "git"
+          ],
+          "missing": [],
+          "needsTools": [
+            "exec",
+            "read"
+          ],
+          "missingTools": [],
+          "lastUsedAt": null
+        },
+        {
+          "name": "data-sheets",
+          "description": "<redacted>",
+          "scope": "builtin",
+          "path": "<redacted>",
+          "requires": [
+            "python3"
+          ],
+          "missing": [],
+          "needsTools": [
+            "exec",
+            "read",
+            "write",
+            "send_file"
+          ],
+          "missingTools": [],
+          "lastUsedAt": null
+        },
+        {
+          "name": "diagrams",
+          "description": "<redacted>",
+          "scope": "builtin",
+          "path": "<redacted>",
+          "requires": [
+            "dot",
+            "python3"
+          ],
+          "missing": [
+            "dot"
+          ],
+          "needsTools": [
+            "exec",
+            "read",
+            "write",
+            "send_file"
+          ],
+          "missingTools": [],
+          "lastUsedAt": null
+        },
+        {
+          "name": "document-authoring",
+          "description": "<redacted>",
+          "scope": "builtin",
+          "path": "<redacted>",
+          "requires": [
+            "tectonic",
+            "pandoc",
+            "python3"
+          ],
+          "missing": [
+            "tectonic",
+            "pandoc"
+          ],
+          "needsTools": [
+            "exec",
+            "read",
+            "write",
+            "send_file"
+          ],
+          "missingTools": [],
+          "lastUsedAt": null
+        },
+        {
+          "name": "document-reading",
+          "description": "<redacted>",
+          "scope": "builtin",
+          "path": "<redacted>",
+          "requires": [
+            "python3",
+            "pdftotext"
+          ],
+          "missing": [],
+          "needsTools": [
+            "exec",
+            "read",
+            "grep"
+          ],
+          "missingTools": [
+            "<redacted>"
+          ],
+          "lastUsedAt": null
+        },
+        {
+          "name": "home-assistant",
+          "description": "<redacted>",
+          "scope": "builtin",
+          "path": "<redacted>",
+          "requires": [
+            "python3"
+          ],
+          "missing": [],
+          "needsTools": [
+            "exec",
+            "read"
+          ],
+          "missingTools": [],
+          "lastUsedAt": null
+        },
+        {
+          "name": "homelab-ops",
+          "description": "<redacted>",
+          "scope": "builtin",
+          "path": "<redacted>",
+          "requires": [
+            "python3"
+          ],
+          "missing": [],
+          "needsTools": [
+            "exec",
+            "read"
+          ],
+          "missingTools": [],
+          "lastUsedAt": null
+        },
+        {
+          "name": "mail-calendar",
+          "description": "<redacted>",
+          "scope": "builtin",
+          "path": "<redacted>",
+          "requires": [
+            "python3"
+          ],
+          "missing": [],
+          "needsTools": [
+            "exec",
+            "read",
+            "write",
+            "send_file"
+          ],
+          "missingTools": [],
+          "lastUsedAt": null
+        },
+        {
+          "name": "mockup-design",
+          "description": "<redacted>",
+          "scope": "builtin",
+          "path": "<redacted>",
+          "requires": [
+            "node",
+            "npx"
+          ],
+          "missing": [],
+          "needsTools": [
+            "exec",
+            "read",
+            "write",
+            "send_file"
+          ],
+          "missingTools": [],
+          "lastUsedAt": null
+        },
+        {
+          "name": "motion-graphics",
+          "description": "<redacted>",
+          "scope": "builtin",
+          "path": "<redacted>",
+          "requires": [
+            "node",
+            "npx"
+          ],
+          "missing": [],
+          "needsTools": [
+            "exec",
+            "read",
+            "write",
+            "send_file"
+          ],
+          "missingTools": [],
+          "lastUsedAt": null
+        },
+        {
+          "name": "network-reach",
+          "description": "<redacted>",
+          "scope": "builtin",
+          "path": "<redacted>",
+          "requires": [],
+          "missing": [],
+          "needsTools": [
+            "exec"
+          ],
+          "missingTools": [],
+          "lastUsedAt": null
+        },
+        {
+          "name": "nouclip",
+          "description": "<redacted>",
+          "scope": "builtin",
+          "path": "<redacted>",
+          "requires": [
+            "nouclip",
+            "ffmpeg",
+            "yt-dlp"
+          ],
+          "missing": [
+            "nouclip",
+            "yt-dlp"
+          ],
+          "needsTools": [
+            "exec",
+            "read",
+            "write",
+            "send_file"
+          ],
+          "missingTools": [],
+          "lastUsedAt": null
+        },
+        {
+          "name": "nouride",
+          "description": "<redacted>",
+          "scope": "builtin",
+          "path": "<redacted>",
+          "requires": [],
+          "missing": [],
+          "needsTools": [
+            "nouride"
+          ],
+          "missingTools": [
+            "<redacted>"
+          ],
+          "lastUsedAt": null
+        },
+        {
+          "name": "research",
+          "description": "<redacted>",
+          "scope": "builtin",
+          "path": "<redacted>",
+          "requires": [
+            "python3"
+          ],
+          "missing": [],
+          "needsTools": [
+            "web_search",
+            "web_fetch",
+            "exec",
+            "read",
+            "write",
+            "send_file"
+          ],
+          "missingTools": [],
+          "lastUsedAt": null
+        },
+        {
+          "name": "share-preview",
+          "description": "<redacted>",
+          "scope": "builtin",
+          "path": "<redacted>",
+          "requires": [],
+          "missing": [],
+          "needsTools": [
+            "exec",
+            "read"
+          ],
+          "missingTools": [],
+          "lastUsedAt": null
+        },
+        {
+          "name": "slides",
+          "description": "<redacted>",
+          "scope": "builtin",
+          "path": "<redacted>",
+          "requires": [
+            "node",
+            "python3"
+          ],
+          "missing": [],
+          "needsTools": [
+            "exec",
+            "read",
+            "write",
+            "send_file"
+          ],
+          "missingTools": [],
+          "lastUsedAt": null
+        }
+      ]
+    }
+  ]
+}
