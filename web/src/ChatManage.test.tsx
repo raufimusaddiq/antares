@@ -139,7 +139,7 @@ describe("rename", () => {
 
   it("keeps the dialog and the old title when the server refuses, and says so", async () => {
     await mount([chat("c1", "Talk")]);
-    api.changeChat.mockResolvedValue(fail("HERMES_UNAVAILABLE", 503));
+    api.changeChat.mockResolvedValue(fail("BACKEND_UNAVAILABLE", 503));
     fireEvent.click(within(openMenu("Talk")).getByRole("menuitem", { name: "Rename…" }));
     const dlg = screen.getByRole("dialog");
     fireEvent.change(within(dlg).getByLabelText("Name"), { target: { value: "Other" } });
@@ -256,7 +256,7 @@ describe("delete", () => {
 
   it("keeps the chat, stays open and offers a retry when the delete fails", async () => {
     await mount([chat("c1", "Keep me")]);
-    api.deleteChat.mockResolvedValue(fail("HERMES_UNAVAILABLE", 503));
+    api.deleteChat.mockResolvedValue(fail("BACKEND_UNAVAILABLE", 503));
     fireEvent.click(within(openMenu("Keep me")).getByRole("menuitem", { name: "Delete…" }));
     fireEvent.click(screen.getByRole("button", { name: "Delete" }));
     const alert = await within(screen.getByRole("alertdialog")).findByRole("alert");
@@ -303,7 +303,7 @@ describe("delete", () => {
 
   it("is disabled while the assistant's abilities are unknown, and while a reply is in progress", async () => {
     api.listChats.mockResolvedValue(ok({ chats: [chat("c1", "Busy", { activeRunId: "r1" })], nextCursor: "" }));
-    api.getCapabilities.mockResolvedValue(fail("HERMES_UNAVAILABLE", 503));
+    api.getCapabilities.mockResolvedValue(fail("BACKEND_UNAVAILABLE", 503));
     api.getRun.mockResolvedValue(ok({ runId: "r1", status: "RUNNING" }));
     render(<Chat email={EMAIL} onSignOut={() => {}} />);
     await screen.findByRole("button", { name: "Actions for Busy" });
@@ -384,7 +384,7 @@ describe("Visualize and sending", () => {
       await waitFor(() => expect(screen.getByText(/still being saved/)).toBeTruthy());
       expect(api.sendMessage).not.toHaveBeenCalled();
       expect(box.value).toBe("chart it");
-      saved(outcome === "stored" ? ok(chat("c1", "One", { visualize: true })) : { ok: false, code: "HERMES_UNAVAILABLE", status: 503 });
+      saved(outcome === "stored" ? ok(chat("c1", "One", { visualize: true })) : { ok: false, code: "BACKEND_UNAVAILABLE", status: 503 });
       await waitFor(() => expect((screen.getByRole("checkbox", { name: /Visualize/ }) as HTMLInputElement).disabled).toBe(false));
       expect((screen.getByRole("checkbox", { name: /Visualize/ }) as HTMLInputElement).checked).toBe(outcome === "stored");
       fireEvent.click(screen.getByRole("button", { name: /^Send/ }));

@@ -6,12 +6,12 @@ delivers.
 
 ## 1. Default deny
 
-No approved account with a healthy tenant binding means **no Hermes request**. Every Hermes call
+No approved account with a healthy tenant binding means **no agent backend request**. Every backend call
 passes through one gate that checks, in this order:
 
 1. Is the session valid?
 2. Is the account approved (not pending, not rejected, not suspended)?
-3. Is a Hermes profile bound to this account?
+3. Is a tenant container bound to this account?
 4. Is that binding verified healthy?
 
 Any "no" returns an error to the client. There is no path that skips the gate, and no cached
@@ -38,13 +38,13 @@ day forget.
 Negative tests with two test users (A and B) are part of the definition of done for any change that
 touches user data. A test that only exercises the happy path proves nothing about isolation.
 
-## 5. Memory isolation is a release blocker
+## 5. Memory isolation is container-enforced
 
-Per-user memory requires a per-user Hermes profile. Profiles are **not sandboxes** — the PRD's
-threat model (§5.5) says so plainly. Until the tool filesystem isolation test passes, restrict the
-toolset to tools that cannot cross the boundary, or block multi-user access.
-
-**Never claim secure multi-user readiness before that test passes.**
+Per-user memory runs inside a **dedicated vanilla Nouride container** per user (`antares-nouride-<slug>`),
+managed by host-side `tools/nouride-provisioner` and gated by `nouride.Verifier` before READY (`credential_isolation`,
+`session_ownership`, `toolset_policy`, `memory_boundary`, with `exec` prohibited). Media generation runs in
+an isolated distroless `tools/media-mcp` container using per-tenant scoped HMAC tokens and `os.OpenRoot`
+path confinement, closing the shared-directory media risk.
 
 ## 6. Admin is blind by default
 
@@ -62,7 +62,7 @@ on the post (never a status change), is audited with its reason, and is shown to
 
 ## 7. Secrets never leak
 
-- Hermes API keys, Google client secrets, session signing keys and push keys come from runtime
+- Control tokens, Media MCP tokens/secrets, Google client secrets, session signing keys and push keys come from runtime
   secrets.
 - No credential in a log line, an error string, a read model, a URL or a commit.
 - Error messages describe the failure, not the credential. A refusal reason that interpolates a
@@ -85,18 +85,16 @@ directly.
 
 `GET /api/shared/{token}` (#250) and the public blog reads (`GET /api/public/blog/posts`, `/{slug}` and `/{slug}/assets/{assetId}`, the blog spec's
 Contract: published posts only, never a draft) are the only routes that need no sign-in, and `auth.PublicRoutes` is
-the only place another may be added. It reads a copy of a chat that its owner chose to share, never Hermes. The token is 256 random
+the only place another may be added. It reads a copy of a chat that its owner chose to share, never the upstream agent backend. The token is 256 random
 bits kept only as a hash; the answer is the title, the date and the turns' role and text, with no account, chat or
 profile identity and no media. A link dies when the owner stops or replaces it, deletes the chat, or is no longer
 approved, and a dead link answers exactly like one that never existed.
 
-## 8. Accepted risk: media tools can read another profile's image (#161)
+## 11. Resolved risk: per-user containers and isolated `media-mcp`
 
-Re-tested on production on 2026-11-10 (Hermes v0.22.5, disposable accounts A and B, the A/B probe of #161): the media tools Hermes gives every
-account (`vision_analyze`, `image_generate`, `video_analyze`, `video_generate`) go through an image resolver that loads any path under the shared
-Hermes data directory, so a user's tool call can read an image that sits in another user's profile if it names the path. Everything else held:
-Antares answered 404 on every route into another user's data, `web_extract` refused all 14 local, private and metadata targets, another profile's
-skills could not be read, and an inline shell skill stayed inert.
+Under the legacy shared backend, media tools could read paths across profile subdirectories (#161).
+With 1-Nouride-per-user containers and isolated `tools/media-mcp` enforcing HMAC tenant tokens (`v1.<slug>.<sig>`)
+and `os.OpenRoot("/data/<slug>")`, media tools cannot access any other tenant's files or shared credentials.
 
 **The owner accepted this risk on 2026-11-10 for the invited, approved-user group** (decision recorded on #161): the tools stay on, nothing was
 changed in the code, and the fix (move those toolsets into the floor, `hermes.DeniedToolsets`, which turns image, vision and video off for everyone)

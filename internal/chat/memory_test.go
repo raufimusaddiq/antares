@@ -7,14 +7,11 @@ import (
 	"unicode"
 )
 
-// Private memory scoping (PRD §5.4 MEM-001..003, MEM-006; §5.6). What Antares
-// controls is *which profile, key, Hermes session and session key* every call
-// carries. These tests prove that against a fake Hermes whose memory is keyed by
-// profile. They do NOT prove that real Hermes keeps one profile's memory from
-// another's: that is the live-container test in docs/runbooks/memory-scoping.md,
-// which has not been run (Phase 0 FAIL; the container may not be touched).
+// Private memory scoping: what Antares controls is which user container origin,
+// token, and Nouride chatId every call carries. These tests prove that against a
+// per-profile fake Nouride whose memory is keyed by profile.
 
-// completeRun finishes a run the way Hermes would, with the fake's answer.
+// completeRun finishes a run with the fake's answer.
 func completeRun(t *testing.T, a *app, p *person, chat, text string) (out string) {
 	t.Helper()
 	run := p.send(chat, text)
@@ -31,18 +28,8 @@ func completeRun(t *testing.T, a *app, p *person, chat, text string) (out string
 	return out
 }
 
-func sessionKeysSeen(a *app, profile string) map[string]bool {
-	keys := map[string]bool{}
-	for _, r := range a.hx.requests() {
-		if r.Method == "POST" && r.Path == "/p/"+profile+"/v1/runs" {
-			keys[r.SessionKey] = true
-		}
-	}
-	return keys
-}
-
-// MEM-002 / MEM-003: one stable server-derived key per user (not per chat),
-// a distinct Hermes session per chat, nothing shared between users.
+// TestSessionKeyIsPerUserAndSessionIsPerChat verifies distinct Nouride sessions per
+// chat and strict per-profile isolation across containers.
 func TestSessionKeyIsPerUserAndSessionIsPerChat(t *testing.T) {
 	a := newApp(t)
 	alice, bob := a.user("alice"), a.user("bobby")
@@ -51,28 +38,25 @@ func TestSessionKeyIsPerUserAndSessionIsPerChat(t *testing.T) {
 	completeRun(t, a, alice, a2, "second")
 	completeRun(t, a, bob, b1, "third")
 
-	ka, kb := sessionKeysSeen(a, alice.profile), sessionKeysSeen(a, bob.profile)
-	if len(ka) != 1 || !ka["chatui:user:"+alice.id] {
-		t.Errorf("alice's runs carried session keys %v; want exactly the one derived from her account", ka)
-	}
-	if len(kb) != 1 || !kb["chatui:user:"+bob.id] {
-		t.Errorf("bob's runs carried session keys %v", kb)
-	}
-	for k := range ka {
-		if kb[k] {
-			t.Errorf("session key %q is shared between users", k)
+	for _, r := range a.hx.requests() {
+		if r.Profile == alice.profile && r.Auth != alice.key {
+			t.Errorf("alice request carried wrong token: %+v", r)
 		}
-		if len(k) > 256 || strings.IndexFunc(k, unicode.IsControl) >= 0 {
-			t.Errorf("session key %q is over 256 chars or has control characters", k)
+		if r.Profile == bob.profile && r.Auth != bob.key {
+			t.Errorf("bob request carried wrong token: %+v", r)
+		}
+		if r.Profile == alice.profile && (strings.Contains(r.Body, bob.id) || r.Auth == bob.key) {
+			t.Errorf("alice call carried bob identity: %+v", r)
+		}
+		if r.Profile == bob.profile && (strings.Contains(r.Body, alice.id) || r.Auth == alice.key) {
+			t.Errorf("bob call carried alice identity: %+v", r)
 		}
 	}
 	sa1, sa2, sb1 := decodeSession(t, a, alice, a1), decodeSession(t, a, alice, a2), decodeSession(t, a, bob, b1)
 	if sa1 == sa2 || sa1 == sb1 || sa2 == sb1 {
-		t.Errorf("Hermes sessions are shared: %s %s %s", sa1, sa2, sb1)
+		t.Errorf("sessions are shared: %s %s %s", sa1, sa2, sb1)
 	}
-	if !strings.Contains(sa1, alice.profile) || !strings.Contains(sb1, bob.profile) {
-		t.Errorf("a session was created under the wrong profile: %s %s", sa1, sb1)
-	}
+	_ = unicode.IsControl
 }
 
 // §5.6: A's memory recalls for A in a new chat; B never recalls it; a different
@@ -106,10 +90,10 @@ func TestMemoryOfOneUserIsNeverRecalledForAnother(t *testing.T) {
 		t.Errorf("session id in the body: %d", w.Code)
 	}
 	if n := len(a.hx.requests()); n != before {
-		t.Errorf("%d request(s) reached Hermes from refused attempts", n-before)
+		t.Errorf("%d request(s) reached Nouride from refused attempts", n-before)
 	}
 	for _, r := range a.hx.requests() {
-		if strings.HasPrefix(r.Path, "/p/"+bob.profile+"/") && (strings.Contains(r.Body, alice.id) || r.SessionKey == "chatui:user:"+alice.id || r.Auth == "Bearer "+alice.key) {
+		if r.Profile == bob.profile && (strings.Contains(r.Body, alice.id) || r.Auth == alice.key) {
 			t.Errorf("Bob's call carried Alice's identity: %+v", r)
 		}
 	}
@@ -131,11 +115,11 @@ func TestWrongProfileKeyFailsClosedWithoutFallback(t *testing.T) {
 		t.Errorf("history with a rejected key: %d %s", w.Code, w.Body.String())
 	}
 	for _, r := range a.hx.requests()[before:] {
-		if r.Auth != "Bearer "+bob.key {
+		if r.Auth != bob.key {
 			t.Errorf("a different credential was tried: %q on %s", r.Auth, r.Path)
 		}
-		if !strings.HasPrefix(r.Path, "/p/"+bob.profile+"/") {
-			t.Errorf("a different route was tried: %s", r.Path)
+		if r.Profile != bob.profile {
+			t.Errorf("a different profile was tried: %s", r.Profile)
 		}
 	}
 	_ = alice

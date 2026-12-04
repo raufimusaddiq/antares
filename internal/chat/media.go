@@ -9,8 +9,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/raufimusaddiq/antares/internal/hermes"
 	"github.com/raufimusaddiq/antares/internal/kenari"
+	"github.com/raufimusaddiq/antares/internal/nouride"
 	"github.com/raufimusaddiq/antares/internal/store"
 )
 
@@ -49,7 +49,7 @@ type imageVerdict struct {
 
 // imageInput resolves the model the chat's next run would use (its saved choice, else the
 // profile default Hermes reports) and checks Kenari's published input modalities for that id.
-func (s *Service) imageInput(ctx context.Context, b hermes.Binding, uid, chatID string) imageVerdict {
+func (s *Service) imageInput(ctx context.Context, b nouride.Binding, uid, chatID string) imageVerdict {
 	v := imageVerdict{Source: "kenari"}
 	if s.kenari == nil {
 		v.Reason = reasonNoCatalogue
@@ -139,10 +139,10 @@ type turnImages struct {
 	provider, model string // the checked model, pinned so Hermes cannot run a different one
 }
 
-func (t *turnImages) hermesImages() []hermes.Image {
-	out := make([]hermes.Image, len(t.files))
+func (t *turnImages) nourideImages() []nouride.Image {
+	out := make([]nouride.Image, len(t.files))
 	for i, f := range t.files {
-		out[i] = hermes.Image{MediaType: f.MediaType, Data: f.Content}
+		out[i] = nouride.Image{MediaType: f.MediaType, Data: f.Content}
 	}
 	return out
 }
@@ -185,7 +185,7 @@ func stripImageMarkers(text string, n int) (string, bool) {
 // exactly as many image placeholders as images were sent. Runs that never reached Hermes are not
 // candidates; a turn that fails any check is left unlinked. Counting images or matching "[image]"
 // anywhere else never links anything.
-func linkRunImages(all []hermes.Message, userID string, runs []store.RunImageSet) {
+func linkRunImages(all []nouride.Message, userID string, runs []store.RunImageSet) {
 	var users []int
 	for i := range all {
 		if all[i].Role == "user" {
@@ -204,7 +204,7 @@ func linkRunImages(all []hermes.Message, userID string, runs []store.RunImageSet
 		m.Images = len(set.Images)
 		m.Attachments = nil
 		for _, im := range set.Images {
-			m.Attachments = append(m.Attachments, hermes.Attachment{AssetID: im.AssetID, MediaType: im.MediaType, Available: im.Live})
+			m.Attachments = append(m.Attachments, nouride.Attachment{AssetID: im.AssetID, MediaType: im.MediaType, Available: im.Live})
 		}
 	}
 }
@@ -212,7 +212,7 @@ func linkRunImages(all []hermes.Message, userID string, runs []store.RunImageSet
 // resolveImages turns the asset ids of a send into owner-resolved image bytes, or answers the
 // request. Ownership comes first (a foreign id is a 404 like an unknown one), then the budget,
 // then the model: an image is never dropped to let a text-only send through.
-func (s *Service) resolveImages(w http.ResponseWriter, r *http.Request, b hermes.Binding, uid, chatID string, ids []string) (*turnImages, bool) {
+func (s *Service) resolveImages(w http.ResponseWriter, r *http.Request, b nouride.Binding, uid, chatID string, ids []string) (*turnImages, bool) {
 	if len(ids) == 0 {
 		return nil, true
 	}

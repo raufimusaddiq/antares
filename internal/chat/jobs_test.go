@@ -16,10 +16,9 @@ import (
 	"github.com/raufimusaddiq/antares/internal/store"
 )
 
-// serveJobs models Hermes' per-profile job store (gateway/platforms/api_server.py _handle_*_job, cron/jobs.py):
-// each profile sees only its own jobs, an unknown id is 404 "Job not found", a job is created paused when asked,
-// and the schedule is parsed into once / interval / cron. It records deliver so a test can see what was sent.
-func (f *fakeHermes) serveJobs(w http.ResponseWriter, method, profile, path string, body []byte) {
+// serveJobs models Nouride's per-container cron store (/api/control/cron): each container
+// sees only its own jobs, an unknown id is 404 "no such job", and trigger/payload follow rawJob.
+func (f *fakeNouride) serveJobs(w http.ResponseWriter, method, profile, path string, body []byte) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.jobs == nil {
@@ -33,7 +32,7 @@ func (f *fakeHermes) serveJobs(w http.ResponseWriter, method, profile, path stri
 	var in map[string]any
 	_ = json.Unmarshal(body, &in)
 	out := func(v any) { _ = json.NewEncoder(w).Encode(v) }
-	if path == "/api/jobs" {
+	if path == "/api/control/cron" {
 		switch method {
 		case "GET":
 			if f.jobsList != "" {
@@ -42,7 +41,7 @@ func (f *fakeHermes) serveJobs(w http.ResponseWriter, method, profile, path stri
 			}
 			list := []map[string]any{}
 			for _, j := range mine {
-				c := map[string]any{"latest_execution": nil} // Hermes' list always sets it (null: never ran)
+				c := map[string]any{}
 				for k, v := range j {
 					c[k] = v
 				}
@@ -50,32 +49,36 @@ func (f *fakeHermes) serveJobs(w http.ResponseWriter, method, profile, path stri
 			}
 			out(map[string]any{"jobs": list})
 		case "POST":
-			sched, ok := parseFakeSchedule(fmt.Sprint(in["schedule"]))
+			trig, desc, ok := parseFakeTrigger(in)
 			if !ok {
 				w.WriteHeader(http.StatusBadRequest)
 				out(map[string]any{"error": "Invalid schedule"})
 				return
 			}
 			f.n++
-			id := fmt.Sprintf("%012x", f.n)
-			paused := in["paused"] == true
-			state := "scheduled"
-			if paused {
-				state = "paused"
+			id := fmt.Sprintf("job_%012x", f.n)
+			mine[id] = map[string]any{
+				"id":        id,
+				"agentId":   "assistant",
+				"name":      in["name"],
+				"enabled":   true,
+				"trigger":   trig,
+				"payload":   in["payload"],
+				"target":    in["target"],
+				"describes": desc,
+				"workdir":   "/data/cron", // must never leak in API view
+				"model":     "secret-model",
 			}
-			mine[id] = map[string]any{"id": id, "name": in["name"], "prompt": in["prompt"], "schedule": sched, "schedule_display": sched["display"],
-				"enabled": !paused, "state": state, "deliver": in["deliver"], "next_run_at": nil, "last_run_at": nil, "last_status": nil,
-				"model": "secret-model", "workdir": "/opt/data/profiles/" + profile}
 			out(map[string]any{"job": mine[id]})
 		}
 		return
 	}
-	rest := strings.TrimPrefix(path, "/api/jobs/")
+	rest := strings.TrimPrefix(path, "/api/control/cron/")
 	id, action, _ := strings.Cut(rest, "/")
 	j := mine[id]
 	if j == nil {
 		w.WriteHeader(http.StatusNotFound)
-		out(map[string]any{"error": "Job not found"})
+		out(map[string]any{"error": "no such job"})
 		return
 	}
 	switch {
@@ -85,34 +88,38 @@ func (f *fakeHermes) serveJobs(w http.ResponseWriter, method, profile, path stri
 		out(map[string]any{"ok": true})
 		return
 	case action == "pause":
-		j["enabled"], j["state"] = false, "paused"
+		j["enabled"] = false
 	case action == "resume":
-		j["enabled"], j["state"] = true, "scheduled"
+		j["enabled"] = true
 	case action == "run":
-		j["last_status"], j["last_run_at"] = "ok", time.Now().UTC().Format(time.RFC3339Nano)
+		j["lastStatus"] = "completed"
+		j["lastRunAt"] = time.Now().UTC().UnixMilli()
 	}
 	out(map[string]any{"job": j})
 }
 
-func parseFakeSchedule(s string) (map[string]any, bool) {
-	if m := regexp.MustCompile(`^every (\d+)([mh])$`).FindStringSubmatch(s); m != nil {
-		var n int
-		fmt.Sscan(m[1], &n)
-		if m[2] == "h" {
-			n *= 60
+func parseFakeTrigger(in map[string]any) (map[string]any, string, bool) {
+	if s, ok := in["every"].(string); ok && s != "" {
+		if m := regexp.MustCompile(`^(\d+)([mh])$`).FindStringSubmatch(strings.TrimSpace(s)); m != nil {
+			var n int64
+			fmt.Sscan(m[1], &n)
+			if m[2] == "h" {
+				n *= 60
+			}
+			return map[string]any{"kind": "every", "everyMs": n * 60000}, fmt.Sprintf("every %dm", n), true
 		}
-		return map[string]any{"kind": "interval", "minutes": n, "display": fmt.Sprintf("every %dm", n)}, true
+		return nil, "", false
 	}
-	if len(strings.Fields(s)) >= 5 {
-		return map[string]any{"kind": "cron", "expr": s, "display": s}, true
+	if s, ok := in["cron"].(string); ok && len(strings.Fields(s)) >= 5 {
+		return map[string]any{"kind": "cron", "expr": s}, s, true
 	}
-	if strings.HasPrefix(s, "2026-") {
-		return map[string]any{"kind": "once", "run_at": s, "display": "once at " + s}, true
+	if s, ok := in["at"].(string); ok && strings.HasPrefix(s, "2026-") {
+		return map[string]any{"kind": "at", "at": 1}, "once at " + s, true
 	}
-	return nil, false
+	return nil, "", false
 }
 
-func (f *fakeHermes) jobsOf(profile string) map[string]map[string]any {
+func (f *fakeNouride) jobsOf(profile string) map[string]map[string]any {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	out := map[string]map[string]any{}
@@ -170,12 +177,12 @@ func TestJobsAreOwnerScoped(t *testing.T) {
 	if w := alice.get("/api/jobs/../../api/jobs"); w.Code == 200 {
 		t.Errorf("traversal: %d", w.Code)
 	}
-	if w := alice.get("/api/jobs/NOT-A-JOB"); w.Code != 404 || len(a.hx.reqs) != n {
+	if w := alice.get("/api/jobs/bad!id"); w.Code != 404 || len(a.hx.reqs) != n {
 		t.Errorf("malformed id: %d, %d upstream calls", w.Code, len(a.hx.reqs)-n)
 	}
 	// The owner can act on it, and the view carries none of the record's internals.
 	w := alice.get("/api/jobs/" + job.ID)
-	if w.Code != 200 || strings.Contains(w.Body.String(), "secret-model") || strings.Contains(w.Body.String(), "/opt/data") {
+	if w.Code != 200 || strings.Contains(w.Body.String(), "secret-model") || strings.Contains(w.Body.String(), "/data/cron") {
 		t.Errorf("alice's own job: %d %s", w.Code, w.Body.String())
 	}
 	if w := alice.do("POST", "/api/jobs/"+job.ID+"/pause", nil, map[string]any{}); w.Code != 200 || !decodeBody[jobAnswer](t, w).Paused {
@@ -194,8 +201,9 @@ func TestJobCreationRules(t *testing.T) {
 	for _, ok := range []string{"every 2h", "every 60m", "0 9 * * *", "2026-12-01T09:00:00"} {
 		j := createJob(t, alice, "ok "+ok, ok)
 		up := a.hx.jobsOf(alice.profile)[j.ID]
-		if up["deliver"] != "local" || up["enabled"] != true || j.Paused {
-			t.Errorf("%q upstream: deliver %v enabled %v; view paused %v", ok, up["deliver"], up["enabled"], j.Paused)
+		tgt, _ := up["target"].(map[string]any)
+		if (tgt != nil && tgt["chatId"] != "cron-local") || up["enabled"] != true || j.Paused {
+			t.Errorf("%q upstream: target %v enabled %v; view paused %v", ok, tgt, up["enabled"], j.Paused)
 		}
 	}
 	held := len(a.hx.jobsOf(alice.profile))
@@ -297,7 +305,7 @@ func TestSuspensionWithUnreachableJobsIsPendingThenRetried(t *testing.T) {
 	alice := a.user("alice")
 	createJob(t, alice, "one", "every 2h")
 	a.hx.mu.Lock()
-	a.hx.failNext["POST /api/jobs/"] = -503
+	a.hx.failNext["POST /api/control/cron/"] = -503
 	a.hx.mu.Unlock()
 	v := suspend(t, a, alice)
 	if v["tenantDetail"] != store.JobShutdownPending {
@@ -311,7 +319,7 @@ func TestSuspensionWithUnreachableJobsIsPendingThenRetried(t *testing.T) {
 		t.Fatalf("pending after a failed retry: %v", ids)
 	}
 	a.hx.mu.Lock()
-	delete(a.hx.failNext, "POST /api/jobs/")
+	delete(a.hx.failNext, "POST /api/control/cron/")
 	a.hx.mu.Unlock()
 	a.svc.retryJobShutdowns(context.Background())
 	for _, j := range a.hx.jobsOf(alice.profile) {
@@ -430,7 +438,7 @@ func TestATooFrequentTaskLeftBehindCannotBeResumed(t *testing.T) {
 	a := newApp(t)
 	alice := a.user("alice")
 	a.hx.mu.Lock()
-	a.hx.failNext["DELETE /api/jobs/"] = 500
+	a.hx.failNext["DELETE /api/control/cron/"] = 500
 	a.hx.mu.Unlock()
 	if w := alice.do("POST", "/api/jobs", nil, map[string]string{"name": "fast", "schedule": "every 5m", "prompt": "x"}); w.Code != 400 {
 		t.Fatalf("create: %d %s", w.Code, w.Body.String())
@@ -455,7 +463,7 @@ func TestATooFrequentTaskLeftBehindCannotBeResumed(t *testing.T) {
 	if w := alice.do("POST", "/api/jobs/"+left+"/run", nil, map[string]any{}); w.Code != 400 || !strings.Contains(w.Body.String(), "SCHEDULE_TOO_FREQUENT") {
 		t.Errorf("run now: %d %s", w.Code, w.Body.String())
 	}
-	if a.hx.jobsOf(alice.profile)[left]["last_run_at"] != nil {
+	if a.hx.jobsOf(alice.profile)[left]["lastRunAt"] != nil {
 		t.Error("the refused task was run")
 	}
 	if w := alice.do("DELETE", "/api/jobs/"+left, nil, nil); w.Code != 204 {
@@ -506,10 +514,36 @@ func TestJobsAreOffUnlessSwitchedOn(t *testing.T) {
 	}
 }
 
-func (f *fakeHermes) setJob(profile, id, key string, v any) {
+func (f *fakeNouride) setJob(profile, id, key string, v any) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.jobs[profile][id][key] = v
+	j := f.jobs[profile][id]
+	switch key {
+	case "last_run_at":
+		if ts, ok := v.(string); ok {
+			if parsed, err := time.Parse(time.RFC3339Nano, ts); err == nil {
+				j["lastRunAt"] = parsed.UnixMilli()
+				return
+			}
+		}
+		j["lastRunAt"] = v
+	case "next_run_at":
+		if ts, ok := v.(string); ok {
+			if parsed, err := time.Parse(time.RFC3339Nano, ts); err == nil {
+				j["nextRunAt"] = parsed.UnixMilli()
+				return
+			}
+		}
+		j["nextRunAt"] = v
+	case "latest_execution":
+		if m, ok := v.(map[string]any); ok {
+			j["lastStatus"] = m["status"]
+			return
+		}
+		j["lastStatus"] = nil
+	default:
+		j[key] = v
+	}
 }
 
 // #194 review: a manual run counts against the hourly bound, read from Hermes' own last_run_at, so a scheduled run
@@ -553,15 +587,14 @@ func TestMalformedJobListKeepsTheShutdownPending(t *testing.T) {
 	alice := a.user("alice")
 	createJob(t, alice, "one", "every 2h")
 	for _, body := range []string{`{}`, `{"jobs":null}`, `{"jobs":[{"id":"not-an-id"}]}`,
-		`{"jobs":[{"id":"000000000001","latest_execution":null}]}`, `{"jobs":[{"id":"000000000001","enabled":false}]}`,
-		`{"jobs":[{"id":"000000000001","enabled":null,"latest_execution":null}]}`, `{"jobs":[{"id":"000000000001","enabled":"false","latest_execution":null}]}`} {
+		`{"jobs":[{"id":"000000000001","enabled":null}]}`, `{"jobs":[{"id":"000000000001","enabled":"false"}]}`} {
 		a.hx.mu.Lock()
 		a.hx.jobsList = body
 		a.hx.mu.Unlock()
 		a.svc.retryJobShutdowns(context.Background())
 	}
 	a.hx.mu.Lock()
-	a.hx.jobsList = `{"jobs":[{"id":"000000000001","enabled":null,"latest_execution":null}]}` // enabled unknown: cannot be verified
+	a.hx.jobsList = `{"jobs":[{"id":"000000000001","enabled":null}]}` // enabled unknown: cannot be verified
 	a.hx.mu.Unlock()
 	if v := suspend(t, a, alice); v["tenantDetail"] != store.JobShutdownPending {
 		t.Fatalf("suspension with a malformed job list: detail %v", v["tenantDetail"])
@@ -610,7 +643,7 @@ func TestReactivationWaitsForTheJobShutdown(t *testing.T) {
 	alice := a.user("alice")
 	createJob(t, alice, "one", "every 2h")
 	a.hx.mu.Lock()
-	a.hx.failNext["POST /api/jobs/"] = -503
+	a.hx.failNext["POST /api/control/cron/"] = -503
 	a.hx.mu.Unlock()
 	suspend(t, a, alice)
 	admin := a.users["carol"]
@@ -618,7 +651,7 @@ func TestReactivationWaitsForTheJobShutdown(t *testing.T) {
 		t.Fatalf("reactivate with jobs still running: %d %s", w.Code, w.Body.String())
 	}
 	a.hx.mu.Lock()
-	delete(a.hx.failNext, "POST /api/jobs/")
+	delete(a.hx.failNext, "POST /api/control/cron/")
 	a.hx.mu.Unlock()
 	a.svc.retryJobShutdowns(context.Background())
 	if w := admin.do("POST", "/api/admin/users/"+alice.id+"/reactivate", nil, map[string]any{}); w.Code != 200 {

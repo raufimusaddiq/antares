@@ -98,7 +98,7 @@ func Normalize(ev Event) Normalized {
 			PromptID: pid,
 			Label:    name,
 			Text:     text,
-			Choices:  []string{"allow-once", "allow-always", "deny"},
+			Choices:  parseApprovalChoices(data),
 		}
 	case "turn":
 		phase, _ := data["phase"].(string)
@@ -142,4 +142,26 @@ func clip(s string, n int) string {
 		s = s[:n]
 	}
 	return strings.ToValidUTF8(s, "")
+}
+
+func parseApprovalChoices(d map[string]any) []string {
+	raw, ok := d["choices"].([]any)
+	if !ok || len(raw) == 0 {
+		return []string{"once", "deny"}
+	}
+	out := make([]string, 0, len(raw))
+	for _, item := range raw {
+		s, ok := item.(string)
+		if !ok {
+			continue
+		}
+		if s == "allow-once" {
+			s = "once"
+		}
+		out = append(out, s)
+	}
+	if len(out) == 0 {
+		return []string{"once", "deny"}
+	}
+	return out
 }

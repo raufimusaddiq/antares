@@ -46,13 +46,13 @@ type Service struct {
 	capCache map[string]capEntry
 }
 
-// Options configure New. Hermes and Box together turn the AI check on; without both it is reported unavailable.
+// Options configure New. Nouride and Box together turn the AI check on; without both it is reported unavailable.
 type Options struct {
-	DB     *sql.DB
-	Now    func() time.Time
-	Hermes Runner
-	Box    *secrets.Box
-	Spend  Spend // checks are refused while the author is over their daily hard limit; nil applies none
+	DB      *sql.DB
+	Now     func() time.Time
+	Nouride Runner
+	Box     *secrets.Box
+	Spend   Spend // checks are refused while the author is over their daily hard limit; nil applies none
 	// CheckMode is "on" (the default when empty), "smoke" (synthetic test accounts only) or "off"; a value that is none of them turns the check off (New logs it).
 	CheckMode string
 	// Catalogue, if set, lets the administrator's default model for the post check be validated against Kenari's list; nil trusts a default that is switched on.
@@ -73,7 +73,7 @@ func New(o Options) (*Service, error) {
 		log.Printf("blog: %v: the AI check is OFF until this is fixed", err)
 		mode = CheckOff
 	}
-	s := &Service{db: o.DB, now: o.Now, hx: o.Hermes, box: o.Box, spend: o.Spend, checkMode: mode, catalogue: o.Catalogue}
+	s := &Service{db: o.DB, now: o.Now, hx: o.Nouride, box: o.Box, spend: o.Spend, checkMode: mode, catalogue: o.Catalogue}
 	s.initChecks()
 	return s, nil
 }

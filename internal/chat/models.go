@@ -7,8 +7,8 @@ import (
 	"slices"
 	"time"
 
-	"github.com/raufimusaddiq/antares/internal/hermes"
 	"github.com/raufimusaddiq/antares/internal/kenari"
+	"github.com/raufimusaddiq/antares/internal/nouride"
 	"github.com/raufimusaddiq/antares/internal/store"
 )
 
@@ -87,10 +87,10 @@ type priceView struct {
 
 // transport is what Hermes contributes to a Kenari model: the provider the profile runs
 // through. It is usable only if Hermes lists it and marks it authenticated.
-func transport(inv hermes.ModelCatalog) (hermes.CatalogProvider, bool) {
-	i := slices.IndexFunc(inv.Providers, func(p hermes.CatalogProvider) bool { return p.Slug == inv.Provider })
+func transport(inv nouride.ModelCatalog) (nouride.CatalogProvider, bool) {
+	i := slices.IndexFunc(inv.Providers, func(p nouride.CatalogProvider) bool { return p.Slug == inv.Provider })
 	if inv.Provider == "" || i < 0 {
-		return hermes.CatalogProvider{}, false
+		return nouride.CatalogProvider{}, false
 	}
 	return inv.Providers[i], inv.Providers[i].Authenticated
 }
@@ -111,14 +111,14 @@ func efforts(m kenari.Model) []string {
 		return out
 	}
 	for _, l := range m.ReasoningLevels {
-		if slices.Contains(hermes.ReasoningEfforts, l) && !slices.Contains(out, l) {
+		if slices.Contains(nouride.ReasoningEfforts, l) && !slices.Contains(out, l) {
 			out = append(out, l)
 		}
 	}
 	return out
 }
 
-func buildModels(inv hermes.ModelCatalog, cat []kenari.Model, fetched time.Time, stale bool, hidden, blocked []string, now time.Time) modelsView {
+func buildModels(inv nouride.ModelCatalog, cat []kenari.Model, fetched time.Time, stale bool, hidden, blocked []string, now time.Time) modelsView {
 	v := modelsView{Source: catalogueSource, FetchedAt: fetched.UTC().Format(time.RFC3339), Stale: stale, Providers: []providerView{},
 		Unsupported: map[string]string{"serviceTier": tierUnsupported}}
 	if inv.Model != "" {
@@ -196,10 +196,10 @@ func (s *Service) listModels(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, buildModels(inv, cat, fetched, stale, hidden, blocked, s.now()))
 }
 
-func (s *Service) inventory(r *http.Request, uid string, refresh bool) (hermes.ModelCatalog, error) {
+func (s *Service) inventory(r *http.Request, uid string, refresh bool) (nouride.ModelCatalog, error) {
 	b, _, err := s.gate(r.Context(), uid)
 	if err != nil {
-		return hermes.ModelCatalog{}, err
+		return nouride.ModelCatalog{}, err
 	}
 	return s.hx.ModelOptions(r.Context(), b, refresh)
 }
@@ -291,7 +291,7 @@ func (s *Service) putChatModel(w http.ResponseWriter, r *http.Request) {
 // validateChoice checks a choice against Kenari's catalogue and the profile's transport. It
 // returns the Hermes provider to run through, or an error code and why not. Nothing is coerced:
 // an effort Kenari does not publish for the model, or any service tier, is refused.
-func validateChoice(inv hermes.ModelCatalog, cat []kenari.Model, blocked []string, b modelChoiceBody, now time.Time) (provider, code, msg string) {
+func validateChoice(inv nouride.ModelCatalog, cat []kenari.Model, blocked []string, b modelChoiceBody, now time.Time) (provider, code, msg string) {
 	if b.Model == "" {
 		return "", "MODEL_UNAVAILABLE", "Choose a model"
 	}

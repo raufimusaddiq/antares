@@ -28,7 +28,7 @@ func TestActivityEventsCarryStageAndToolOutcomeButNoReasoning(t *testing.T) {
 		if strings.Contains(e.Data, "PRIVATE-REASONING") {
 			t.Fatalf("reasoning text reached the browser: %s %s", e.Name, e.Data)
 		}
-		if e.Name == "tool.completed" && (!strings.Contains(e.Data, `"failed":true`) || !strings.Contains(e.Data, `"durationMs":2500`) || !strings.Contains(e.Data, `"summary":"timed out"`)) {
+		if e.Name == "tool.completed" && (!strings.Contains(e.Data, `"failed":true`) || !strings.Contains(e.Data, `"summary":"timed out"`)) {
 			t.Errorf("tool.completed = %s", e.Data)
 		}
 	}

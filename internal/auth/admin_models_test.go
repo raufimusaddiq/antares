@@ -1,12 +1,16 @@
 package auth
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/raufimusaddiq/antares/internal/kenari"
+	"github.com/raufimusaddiq/antares/internal/nouride"
+	"github.com/raufimusaddiq/antares/internal/store"
 )
 
 // Admin → Models (specs/004-admin-full-control): one read for the screen, defaults per purpose, switches that refuse to leave a
@@ -200,5 +204,38 @@ func TestADefaultThatStoppedWorkingIsWarnedAboutAndTheServiceDefaultIsInEffect(t
 	v = readModels(t, admin)
 	if v.Catalogue != "unavailable" || v.Purposes["chat"].Warning != "" || v.Purposes["chat"].Current != "deepseek" {
 		t.Errorf("catalogue down: %+v", v)
+	}
+}
+
+type fakeMediaSync struct {
+	img, vid string
+	err      error
+}
+
+func (f *fakeMediaSync) SetModels(_ context.Context, img, vid string) (nouride.MediaModelsView, error) {
+	if f.err != nil {
+		return nouride.MediaModelsView{}, f.err
+	}
+	f.img, f.vid = img, vid
+	return nouride.MediaModelsView{ImageModel: img, VideoModel: vid}, nil
+}
+
+func TestAdminSetMediaModelsSyncsWithMediaMCPAndFailsClosed(t *testing.T) {
+	h, admin, _ := modelsHarness(t)
+	sync := &fakeMediaSync{err: errors.New("media-mcp unreachable")}
+	h.a.mediaSync = sync
+
+	w := admin.send("PUT", "/api/admin/media-models", `{"image":"agnes-image-2-5-flash:free","video":"veo-3.1-lite"}`, sameOriginHdr)
+	if w.Code != 503 || !strings.Contains(w.Body.String(), "BACKEND_UNAVAILABLE") {
+		t.Fatalf("failed sync = %d %s", w.Code, w.Body.String())
+	}
+	if img, vid, err := store.TenantMediaModels(context.Background(), h.db); err != nil || img != "" || vid != "" {
+		t.Fatalf("failed sync mutated DB: (%q, %q, %v)", img, vid, err)
+	}
+
+	sync.err = nil
+	w = admin.send("PUT", "/api/admin/media-models", `{"image":"agnes-image-2-5-flash:free","video":"veo-3.1-lite"}`, sameOriginHdr)
+	if w.Code != 200 || sync.img != "agnes-image-2-5-flash:free" || sync.vid != "veo-3.1-lite" {
+		t.Fatalf("sync = %d %s (got img=%q vid=%q)", w.Code, w.Body.String(), sync.img, sync.vid)
 	}
 }

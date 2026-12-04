@@ -9,16 +9,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/raufimusaddiq/antares/internal/hermes"
+	"github.com/raufimusaddiq/antares/internal/nouride"
 	"github.com/raufimusaddiq/antares/internal/store"
 )
 
-// ---- fake Hermes: a run that is blocked on a decision ---------------------------------
-//
-// The routes and bodies follow the deployed Hermes 0.22.5 source (gateway/platforms/api_server_runs.py
-// _handle_run_approval / _handle_run_clarify, api_server_authority_runs.respond_run): an answer for a
-// request that is not pending is 409, and the tool only runs after the decision. The fake does the same:
-// it emits nothing past the prompt until the right answer arrives. All values are fabricated.
+// ---- fake Nouride: a run blocked on an approval decision ------------------------------
 
 type fakePrompt struct {
 	kind string
@@ -27,11 +22,11 @@ type fakePrompt struct {
 
 type fakePrompts struct {
 	pending map[string]fakePrompt // upstream request id -> what it waits for
-	got     []string              // the raw body of every answer Hermes accepted
+	got     []string              // every approval decision Nouride accepted ("reqID:decision")
 }
 
-// block makes the run wait for a decision with this upstream request id.
-func (f *fakeHermes) block(r *fakeRun, kind, reqID string, gen *int64) {
+// block makes the run wait for an approval decision with this upstream request id.
+func (f *fakeNouride) block(r *fakeRun, kind, reqID string, gen *int64) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if r.prompts == nil {
@@ -40,7 +35,7 @@ func (f *fakeHermes) block(r *fakeRun, kind, reqID string, gen *int64) {
 	r.prompts.pending[reqID] = fakePrompt{kind: kind, gen: gen}
 }
 
-func (f *fakeHermes) accepted(r *fakeRun) []string {
+func (f *fakeNouride) accepted(r *fakeRun) []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if r.prompts == nil {
@@ -49,77 +44,40 @@ func (f *fakeHermes) accepted(r *fakeRun) []string {
 	return append([]string(nil), r.prompts.got...)
 }
 
-func (f *fakeHermes) answerPrompt(w http.ResponseWriter, fr *fakeRun, route string, body []byte) {
-	var in map[string]any
-	_ = json.Unmarshal(body, &in)
-	reqID, _ := in["request_id"].(string)
+func (f *fakeNouride) answerApproval(w http.ResponseWriter, profile, reqID, decision string) {
 	f.mu.Lock()
-	var p fakePrompt
-	var ok bool
-	if fr.prompts != nil {
-		p, ok = fr.prompts.pending[reqID]
+	var matchedRun *fakeRun
+	for _, fr := range f.byChat {
+		if fr.profile == profile && fr.prompts != nil {
+			if _, ok := fr.prompts.pending[reqID]; ok {
+				matchedRun = fr
+				break
+			}
+		}
 	}
-	kindOK := ok && ((route == "approval" && p.kind == "approval") || (route == "clarify" && p.kind == "clarify"))
-	if !kindOK {
+	if matchedRun == nil {
 		f.mu.Unlock()
 		w.WriteHeader(http.StatusConflict)
-		fmt.Fprint(w, `{"error":{"code":"approval_not_pending"}}`)
+		_, _ = fmt.Fprint(w, `{"error":{"code":"approval_not_pending"}}`)
 		return
 	}
-	// Authority prompts take exactly {request_id, execution_generation, choice|answer}; the legacy
-	// approval takes {choice, request_id}.
-	field := map[string]string{"approval": "choice", "clarify": "answer"}[route]
-	want := 2
-	if p.gen != nil {
-		want = 3
-		if g, _ := in["execution_generation"].(float64); int64(g) != *p.gen {
-			f.mu.Unlock()
-			w.WriteHeader(http.StatusConflict)
-			fmt.Fprint(w, `{"error":{"code":"stale_generation"}}`)
-			return
-		}
-	}
-	answer, _ := in[field].(string)
-	if len(in) != want || answer == "" {
+	if decision != "allow-once" && decision != "allow-always" && decision != "deny" {
 		f.mu.Unlock()
 		w.WriteHeader(http.StatusBadRequest)
-		fmt.Fprint(w, `{"error":{"code":"invalid_params"}}`)
+		_, _ = fmt.Fprint(w, `{"error":{"code":"invalid_params"}}`)
 		return
 	}
-	delete(fr.prompts.pending, reqID)
-	fr.prompts.got = append(fr.prompts.got, string(body))
-	frames := fr.frames
+	delete(matchedRun.prompts.pending, reqID)
+	matchedRun.prompts.got = append(matchedRun.prompts.got, reqID+":"+decision)
 	f.mu.Unlock()
-	// The run resumes only now.
-	switch {
-	case route == "approval" && answer == "deny":
-		frames <- "event: run.completed\ndata: {\"output\":\"not run: denied\"}\n\n"
-	case route == "approval":
-		frames <- "event: tool.completed\ndata: {\"tool_call_id\":\"t1\",\"summary\":\"ran\"}\n\n"
-		frames <- "event: run.completed\ndata: {\"output\":\"ran after approval\"}\n\n"
-	default:
-		frames <- "event: run.completed\ndata: {\"output\":\"you chose " + answer + "\"}\n\n"
-	}
-	fmt.Fprintf(w, `{"object":"hermes.run.%s_response","resolved":1}`, route)
-}
 
-// serveRunControls makes /v1/capabilities advertise the approval route, and the clarify route when asked.
-// The base is the real captured document, which advertises approvals and not clarification.
-func serveRunControls(t *testing.T, a *app, clarify bool) {
-	t.Helper()
-	caps := readFixture(t, "../../docs/hermes/fixtures/capabilities.body.json")
-	if clarify {
-		var d map[string]any
-		if err := json.Unmarshal([]byte(caps), &d); err != nil {
-			t.Fatal(err)
-		}
-		d["endpoints"].(map[string]any)["run_clarify"] = map[string]string{"method": "POST", "path": "/v1/runs/{run_id}/clarify"}
-		b, _ := json.Marshal(d)
-		caps = string(b)
+	if decision == "deny" {
+		f.push(matchedRun, "run.completed", `{"output":"not run: denied"}`)
+	} else {
+		f.push(matchedRun, "tool.completed", `{"tool_call_id":"t1","summary":"ran"}`)
+		f.push(matchedRun, "run.completed", `{"output":"ran after approval"}`)
 	}
-	a.hx.mu.Lock()
-	a.hx.canned["/v1/capabilities"] = caps
-	a.hx.mu.Unlock()
+	_, _ = fmt.Fprint(w, `{"ok":true}`)
 }
 
 // promptRun starts a run, opens its stream and waits for the upstream subscription.
@@ -149,16 +107,12 @@ func getPrompts(t *testing.T, u *person, run string) runPrompts {
 	return decodeBody[runPrompts](t, w)
 }
 
-const approvalFrame = `{"request_id":"req-1","command":"rm -rf /tmp/scratch","description":"delete scratch dir","choices":["once","session","always","deny"]}`
+const approvalFrame = `{"request_id":"req-1","command":"rm -rf /tmp/scratch","description":"delete scratch dir","choices":["allow-once","allow-always","deny"]}`
 
 func respondCalls(a *app) int {
 	n := 0
 	for _, r := range a.hx.requests() {
-		// The clarify route probe asks about a run that cannot exist (hermes.Client.proven): not an answer.
-		if strings.Contains(r.Path, "/run_0000000000000000antaresprobe/") {
-			continue
-		}
-		if r.Method == "POST" && (strings.HasSuffix(r.Path, "/approval") || strings.HasSuffix(r.Path, "/clarify")) {
+		if r.Method == "POST" && strings.HasPrefix(r.Path, "/api/control/approvals/") {
 			n++
 		}
 	}
@@ -168,7 +122,6 @@ func respondCalls(a *app) int {
 // A run that needs a decision is surfaced, stays blocked, and proceeds only after the user approves.
 func TestRunNeedingApprovalDoesNotProceedUntilApproved(t *testing.T) {
 	a := newApp(t)
-	serveRunControls(t, a, false)
 	u := a.user("alice")
 	run, fr, s := promptRun(t, a, u, "clean up scratch")
 	a.hx.block(fr, "approval", "req-1", nil)
@@ -197,7 +150,7 @@ func TestRunNeedingApprovalDoesNotProceedUntilApproved(t *testing.T) {
 		t.Fatalf("status %s", st)
 	}
 
-	// The pending decision lives in the database: a lost stream and a lost journal do not lose it.
+	// The pending decision lives in the database: a lost stream and a lost live entry do not lose it.
 	s.close()
 	a.svc.mu.Lock()
 	delete(a.svc.live, run)
@@ -212,8 +165,8 @@ func TestRunNeedingApprovalDoesNotProceedUntilApproved(t *testing.T) {
 	}
 	eventually(t, func() bool { return u.runStatus(run) == store.RunCompleted }, "COMPLETED after approval")
 	acc := a.hx.accepted(fr)
-	if len(acc) != 1 || !strings.Contains(acc[0], `"choice":"once"`) || !strings.Contains(acc[0], `"request_id":"req-1"`) {
-		t.Errorf("Hermes was sent %v", acc)
+	if len(acc) != 1 || acc[0] != "req-1:allow-once" {
+		t.Errorf("Nouride was sent %v", acc)
 	}
 	if left := getPrompts(t, u, run); len(left.Prompts) != 0 {
 		t.Errorf("an answered prompt is still open: %+v", left.Prompts)
@@ -227,7 +180,6 @@ func TestRunNeedingApprovalDoesNotProceedUntilApproved(t *testing.T) {
 
 func TestDenyIsSentAndRunStillEndsHonestly(t *testing.T) {
 	a := newApp(t)
-	serveRunControls(t, a, false)
 	u := a.user("alice")
 	run, fr, s := promptRun(t, a, u, "wipe it")
 	a.hx.block(fr, "approval", "req-1", nil)
@@ -238,15 +190,14 @@ func TestDenyIsSentAndRunStillEndsHonestly(t *testing.T) {
 		t.Fatalf("deny: %d %s", w.Code, w.Body.String())
 	}
 	s.waitFor(t, "run.completed")
-	if acc := a.hx.accepted(fr); len(acc) != 1 || !strings.Contains(acc[0], `"choice":"deny"`) {
-		t.Errorf("Hermes was sent %v", acc)
+	if acc := a.hx.accepted(fr); len(acc) != 1 || acc[0] != "req-1:deny" {
+		t.Errorf("Nouride was sent %v", acc)
 	}
 }
 
 // "session" and "always" are standing grants: not offered, and refused if sent. The prompt stays open.
 func TestStandingGrantsAndBadBodiesAreRefusedAndLeavePromptOpen(t *testing.T) {
 	a := newApp(t)
-	serveRunControls(t, a, false)
 	u := a.user("alice")
 	run, fr, s := promptRun(t, a, u, "grant me")
 	a.hx.block(fr, "approval", "req-1", nil)
@@ -269,7 +220,7 @@ func TestStandingGrantsAndBadBodiesAreRefusedAndLeavePromptOpen(t *testing.T) {
 		}
 	}
 	if respondCalls(a) != 0 {
-		t.Fatalf("a refused body reached Hermes (%d calls)", respondCalls(a))
+		t.Fatalf("a refused body reached Nouride (%d calls)", respondCalls(a))
 	}
 	if still := getPrompts(t, u, run); len(still.Prompts) != 1 {
 		t.Fatalf("a refused answer closed the prompt: %+v", still.Prompts)
@@ -279,27 +230,16 @@ func TestStandingGrantsAndBadBodiesAreRefusedAndLeavePromptOpen(t *testing.T) {
 	}
 }
 
-// Acceptance: a foreign or unauthenticated caller can neither approve nor answer another user's run.
+// Acceptance: a foreign or unauthenticated caller cannot answer another user's prompt.
 func TestForeignAndUnauthenticatedCannotAnswerAnotherUsersPrompt(t *testing.T) {
 	a := newApp(t)
-	serveRunControls(t, a, true)
 	alice, bob := a.user("alice"), a.user("bobby")
 	admin := a.account("root", "ADMIN", "APPROVED", "READY")
 	run, fr, s := promptRun(t, a, alice, "alice work")
 	a.hx.block(fr, "approval", "req-1", nil)
-	var gen int64 = 4
-	a.hx.block(fr, "clarify", "ask-1", &gen)
 	a.hx.push(fr, "approval.request", approvalFrame)
-	a.hx.push(fr, "clarify.request", `{"prompt_id":"ask-1","execution_generation":4,"question":"which one?","choices":[]}`)
-	eventually(t, func() bool { return len(getPrompts(t, alice, run).Prompts) == 2 }, "both prompts")
-	var apr, clr string
-	for _, p := range getPrompts(t, alice, run).Prompts {
-		if p.Kind == "approval" {
-			apr = p.PromptID
-		} else {
-			clr = p.PromptID
-		}
-	}
+	s.waitFor(t, "run.prompt")
+	apr := getPrompts(t, alice, run).Prompts[0].PromptID
 
 	attackers := map[string]func(method, path string, body any) *httptest.ResponseRecorder{
 		"approved user B": func(m, p string, b any) *httptest.ResponseRecorder { return bob.do(m, p, nil, b) },
@@ -320,10 +260,9 @@ func TestForeignAndUnauthenticatedCannotAnswerAnotherUsersPrompt(t *testing.T) {
 		}{
 			{"/api/runs/" + run + "/approve", map[string]string{"promptId": apr, "choice": "once"}},
 			{"/api/runs/" + run + "/approve", map[string]string{"promptId": apr, "choice": "deny"}},
-			{"/api/runs/" + run + "/clarify", map[string]string{"promptId": clr, "answer": "the first"}},
+			{"/api/runs/" + run + "/clarify", map[string]string{"promptId": apr, "answer": "the first"}},
 		} {
 			w := do("POST", c.path, c.body)
-			// An admin has no chat workspace: the Active guard refuses it (409) before ownership is asked.
 			want := map[string]int{"approved user B": http.StatusNotFound, "admin": http.StatusConflict, "no session": http.StatusUnauthorized}[who]
 			if w.Code != want {
 				t.Errorf("%s %s: %d %s", who, c.path, w.Code, w.Body.String())
@@ -333,93 +272,47 @@ func TestForeignAndUnauthenticatedCannotAnswerAnotherUsersPrompt(t *testing.T) {
 			t.Errorf("%s read the prompt: %d %s", who, w.Code, w.Body.String())
 		}
 	}
-	// B answering with B's own run id and A's prompt id is just as foreign.
-	// Started (its stream open, so the run holds its Hermes id): an unstarted run answers 409 for any prompt id.
 	run2, _, _ := promptRun(t, a, bob, "bob work")
 	if w := bob.do("POST", "/api/runs/"+run2+"/approve", nil, map[string]string{"promptId": apr, "choice": "once"}); w.Code != 404 {
 		t.Errorf("cross-run prompt id: %d %s", w.Code, w.Body.String())
 	}
-	// An approval prompt is not answerable as a clarification, and the reverse.
 	if w := alice.do("POST", "/api/runs/"+run+"/clarify", nil, map[string]string{"promptId": apr, "answer": "x"}); w.Code != 404 {
 		t.Errorf("kind confusion: %d %s", w.Code, w.Body.String())
 	}
 	if respondCalls(a) != 0 || len(a.hx.accepted(fr)) != 0 {
-		t.Fatalf("an unauthorised answer reached Hermes (%d calls)", respondCalls(a))
+		t.Fatalf("an unauthorised answer reached Nouride (%d calls)", respondCalls(a))
 	}
-	if left := getPrompts(t, alice, run); len(left.Prompts) != 2 || s.has("run.completed") {
+	if left := getPrompts(t, alice, run); len(left.Prompts) != 1 || s.has("run.completed") {
 		t.Fatalf("the owner's prompts were disturbed: %+v", left.Prompts)
 	}
-	// The owner still can.
 	if w := alice.do("POST", "/api/runs/"+run+"/approve", nil, map[string]string{"promptId": apr, "choice": "once"}); w.Code != 200 {
 		t.Errorf("owner: %d %s", w.Code, w.Body.String())
 	}
 }
 
-// Acceptance: ask, answer, resume.
-func TestClarificationRoundTrip(t *testing.T) {
+// Vanilla Nouride exposes no clarification route, so clarify operations fail closed.
+func TestClarificationFailsClosedWhenUnsupported(t *testing.T) {
 	a := newApp(t)
-	serveRunControls(t, a, true)
 	u := a.user("alice")
-	run, fr, s := promptRun(t, a, u, "pick a file")
-	var gen int64 = 7
-	a.hx.block(fr, "clarify", "ask-1", &gen)
-	a.hx.push(fr, "clarify.request", `{"event":"clarify.request","kind":"clarify","prompt_id":"ask-1","execution_generation":7,"question":"Which file should I use?","choices":["a.txt","b.txt"],"multi_select":false}`)
-	s.waitFor(t, "run.prompt")
-
-	got := getPrompts(t, u, run)
-	if len(got.Prompts) != 1 || got.Prompts[0].Kind != "clarify" || got.Prompts[0].Text != "Which file should I use?" || strings.Join(got.Prompts[0].Choices, ",") != "a.txt,b.txt" {
-		t.Fatalf("asked: %+v", got)
+	if ok, err := a.svc.hx.Advertises(t.Context(), nouride.Binding{Profile: u.profile, Key: u.key}, "run_clarify"); err != nil || ok {
+		t.Fatalf("Advertises(run_clarify) = %v, %v; want false, nil", ok, err)
 	}
-	time.Sleep(100 * time.Millisecond)
-	if s.has("run.completed") || got.Status != store.RunRunning {
-		t.Fatal("the run moved on before the question was answered")
-	}
-
-	w := u.do("POST", "/api/runs/"+run+"/clarify", nil, map[string]string{"promptId": got.Prompts[0].PromptID, "answer": "b.txt"})
-	if w.Code != 200 {
-		t.Fatalf("answer: %d %s", w.Code, w.Body.String())
-	}
-	acc := a.hx.accepted(fr)
-	if len(acc) != 1 {
-		t.Fatalf("Hermes was sent %v", acc)
-	}
-	var sent map[string]any
-	_ = json.Unmarshal([]byte(acc[0]), &sent)
-	if len(sent) != 3 || sent["request_id"] != "ask-1" || sent["execution_generation"] != float64(7) || sent["answer"] != "b.txt" {
-		t.Errorf("clarify body: %v", sent)
-	}
-	s.waitFor(t, "run.completed")
-	if !strings.Contains(strings.Join(s.names(), " "), "run.prompt.settled") {
-		t.Errorf("events %v", s.names())
-	}
-	if st := u.runStatus(run); st != store.RunCompleted {
-		t.Errorf("status %s", st)
-	}
-	if left := getPrompts(t, u, run); len(left.Prompts) != 0 {
-		t.Errorf("answered question still open: %+v", left.Prompts)
-	}
-	// The answer text is not kept anywhere in Antares' database.
-	var n int
-	if err := a.db.QueryRow(`SELECT COUNT(*) FROM run_prompts WHERE text || detail || decision LIKE '%b.txt%' AND decision != ''`).Scan(&n); err != nil || n != 0 {
-		t.Errorf("the answer was stored (%d, %v)", n, err)
+	if err := a.svc.hx.RespondClarify(t.Context(), nouride.Binding{Profile: u.profile, Key: u.key}, "nr.c1.0", "ask-1", nil, "yes"); nouride.CodeOf(err) != nouride.CodeCapabilityNA {
+		t.Fatalf("RespondClarify = %v; want %s", err, nouride.CodeCapabilityNA)
 	}
 }
 
-// What Antares cannot safely collect still fails closed: nothing is approved on the user's behalf.
+// What Antares cannot safely collect fails closed: nothing is approved on the user's behalf.
 func TestPromptsItCannotCollectFailClosed(t *testing.T) {
 	cases := map[string]struct {
-		clarifyRoute bool
 		event, frame string
 	}{
-		"clarify route not advertised":   {false, "clarify.request", `{"prompt_id":"ask-1","execution_generation":1,"question":"q"}`},
-		"clarify without a generation":   {true, "clarify.request", `{"prompt_id":"ask-1","question":"q"}`},
-		"approval without a request id":  {true, "approval.request", `{"command":"x","choices":["once","deny"]}`},
-		"approval that cannot be denied": {true, "approval.request", `{"request_id":"r1","command":"x","choices":["once"]}`},
+		"approval without a request id":  {"approval.request", `{"command":"x","choices":["once","deny"]}`},
+		"approval that cannot be denied": {"approval.request", `{"request_id":"r1","command":"x","choices":["once"]}`},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
 			a := newApp(t)
-			serveRunControls(t, a, c.clarifyRoute)
 			u := a.user("alice")
 			run, fr, s := promptRun(t, a, u, "do it")
 			a.hx.push(fr, c.event, c.frame)
@@ -430,20 +323,19 @@ func TestPromptsItCannotCollectFailClosed(t *testing.T) {
 			if got := getPrompts(t, u, run); len(got.Prompts) != 0 {
 				t.Errorf("an unanswerable prompt was offered: %+v", got.Prompts)
 			}
-			if code := decodeBody[struct{ ErrorCode string }](t, u.get("/api/runs/"+run)).ErrorCode; code != hermes.CodeCapabilityNA {
+			if code := decodeBody[struct{ ErrorCode string }](t, u.get("/api/runs/"+run)).ErrorCode; code != nouride.CodeCapabilityNA {
 				t.Errorf("error code %q", code)
 			}
 		})
 	}
 }
 
-// A decision Hermes no longer holds, a finished run and a cancelled run are stale, never "approved".
+// A decision Nouride no longer holds, a finished run and a cancelled run are stale, never "approved".
 func TestStalePromptsAreRefusedAndNeverReportedAsAnswered(t *testing.T) {
 	a := newApp(t)
-	serveRunControls(t, a, false)
 	u := a.user("alice")
 
-	// Hermes forgot the request (its own timeout, a restart): 409 upstream -> PROMPT_STALE, prompt settled.
+	// Nouride forgot the request (its own timeout, a restart): 409 upstream -> PROMPT_STALE, prompt settled.
 	run, fr, s := promptRun(t, a, u, "stale one")
 	a.hx.push(fr, "approval.request", approvalFrame) // not registered with the fake: it will say 409
 	s.waitFor(t, "run.prompt")
@@ -453,7 +345,7 @@ func TestStalePromptsAreRefusedAndNeverReportedAsAnswered(t *testing.T) {
 		t.Fatalf("upstream-stale: %d %s", w.Code, w.Body.String())
 	}
 	if got := getPrompts(t, u, run); len(got.Prompts) != 0 {
-		t.Errorf("a prompt Hermes no longer holds is still offered: %+v", got.Prompts)
+		t.Errorf("a prompt Nouride no longer holds is still offered: %+v", got.Prompts)
 	}
 
 	// Cancelling the run settles what it was waiting for.
@@ -479,7 +371,6 @@ func TestStalePromptsAreRefusedAndNeverReportedAsAnswered(t *testing.T) {
 // A suspended account loses the ability to decide immediately, and nothing is sent.
 func TestSuspendedAccountCannotApprove(t *testing.T) {
 	a := newApp(t)
-	serveRunControls(t, a, false)
 	u := a.user("alice")
 	run, fr, s := promptRun(t, a, u, "suspend me")
 	a.hx.block(fr, "approval", "req-1", nil)
@@ -498,16 +389,14 @@ func TestSuspendedAccountCannotApprove(t *testing.T) {
 // A delivery failure leaves the prompt open so the user can retry; it is never reported answered.
 func TestUndeliveredAnswerLeavesPromptOpen(t *testing.T) {
 	a := newApp(t)
-	serveRunControls(t, a, false)
 	u := a.user("alice")
 	run, fr, s := promptRun(t, a, u, "flaky")
 	a.hx.block(fr, "approval", "req-1", nil)
 	a.hx.push(fr, "approval.request", approvalFrame)
 	s.waitFor(t, "run.prompt")
 	p := getPrompts(t, u, run).Prompts[0]
-	hid := a.hx.hidFor(fr)
 	a.hx.mu.Lock()
-	a.hx.failNext["POST /v1/runs/"+hid+"/approval"] = 503
+	a.hx.failNext["POST /api/control/approvals/"] = 503
 	a.hx.mu.Unlock()
 	if w := u.do("POST", "/api/runs/"+run+"/approve", nil, map[string]string{"promptId": p.PromptID, "choice": "once"}); w.Code != http.StatusServiceUnavailable {
 		t.Fatalf("undelivered: %d %s", w.Code, w.Body.String())
@@ -520,27 +409,15 @@ func TestUndeliveredAnswerLeavesPromptOpen(t *testing.T) {
 	}
 }
 
-func (f *fakeHermes) runStopped(r *fakeRun) bool {
+func (f *fakeNouride) runStopped(r *fakeRun) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return r.stopped
 }
 
-func (f *fakeHermes) hidFor(r *fakeRun) string {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	for id, x := range f.runs {
-		if x == r {
-			return id
-		}
-	}
-	return ""
-}
-
-// A person may take longer than the stall limit to decide: Hermes is waiting, not stalled (T-153).
+// A person may take longer than the stall limit to decide: Nouride is waiting, not stalled (T-153).
 func TestOpenPromptIsNotAStall(t *testing.T) {
 	a := newApp(t, appOpts{stall: 200 * time.Millisecond})
-	serveRunControls(t, a, false)
 	u := a.user("alice")
 	run, fr, s := promptRun(t, a, u, "clean up scratch")
 	a.hx.block(fr, "approval", "req-1", nil)

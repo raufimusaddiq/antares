@@ -57,7 +57,7 @@ type rawJob struct {
 	ID      string `json:"id"`
 	AgentID string `json:"agentId"`
 	Name    string `json:"name"`
-	Enabled bool   `json:"enabled"`
+	Enabled *bool  `json:"enabled"`
 	Trigger struct {
 		Kind    string `json:"kind"`
 		EveryMs int64  `json:"everyMs"`
@@ -76,18 +76,19 @@ type rawJob struct {
 }
 
 func (rj rawJob) toJob() Job {
+	enabled := rj.Enabled != nil && *rj.Enabled
 	j := Job{
 		ID:              rj.ID,
 		Name:            rj.Name,
 		Prompt:          rj.Payload.Message,
-		Enabled:         rj.Enabled,
+		Enabled:         enabled,
 		ScheduleDisplay: rj.Describes,
 		Deliver:         "local",
 	}
 	if j.Prompt == "" {
 		j.Prompt = rj.Payload.Text
 	}
-	if rj.Enabled {
+	if enabled {
 		j.State = "enabled"
 	} else {
 		j.State = "paused"
@@ -127,9 +128,12 @@ func (c *Client) ListJobs(ctx context.Context, b Binding) ([]Job, error) {
 	if err := c.jobCall(ctx, b, http.MethodGet, "/api/control/cron?all=1", nil, &out); err != nil {
 		return nil, err
 	}
+	if out.Jobs == nil {
+		return nil, fail(CodeBackendUnavailable)
+	}
 	jobs := make([]Job, 0, len(out.Jobs))
 	for _, rj := range out.Jobs {
-		if !ValidJobID(rj.ID) {
+		if !ValidJobID(rj.ID) || rj.Enabled == nil {
 			return nil, fail(CodeBackendUnavailable)
 		}
 		jobs = append(jobs, rj.toJob())
@@ -224,7 +228,7 @@ func (c *Client) jobOne(ctx context.Context, b Binding, method, path string, bod
 	if err := c.jobCall(ctx, b, method, path, body, &out); err != nil {
 		return Job{}, err
 	}
-	if !ValidJobID(out.Job.ID) {
+	if !ValidJobID(out.Job.ID) || out.Job.Enabled == nil {
 		return Job{}, fail(CodeBackendUnavailable)
 	}
 	return out.Job.toJob(), nil

@@ -20,18 +20,22 @@ func ownInstructions(t *testing.T, body map[string]any) string {
 	return strings.TrimPrefix(strings.TrimPrefix(instr, rules), "\n\n")
 }
 
-// runBodyFor is the POST /v1/runs body Hermes received for the run with this input.
+// runBodyFor returns the POST /api/control/chat/send body Nouride received for this input,
+// enriched with "instructions" from the synced SOUL.md for that profile.
 func runBodyFor(t *testing.T, a *app, input string) map[string]any {
 	t.Helper()
 	a.hx.runWithInput(t, input)
 	a.hx.mu.Lock()
 	defer a.hx.mu.Unlock()
 	for _, r := range a.hx.reqs {
-		if r.Method == "POST" && strings.HasSuffix(r.Path, "/v1/runs") && strings.Contains(r.Body, input) {
+		if r.Method == "POST" && r.Path == "/api/control/chat/send" && strings.Contains(r.Body, input) {
 			var b map[string]any
 			if err := json.Unmarshal([]byte(r.Body), &b); err != nil {
 				t.Fatal(err)
 			}
+			soul := a.hx.souls[r.Profile]
+			instr := strings.TrimSuffix(strings.TrimPrefix(soul, "# SOUL\n\n"), "\n")
+			b["instructions"] = instr
 			return b
 		}
 	}

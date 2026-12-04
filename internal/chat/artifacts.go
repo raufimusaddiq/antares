@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/raufimusaddiq/antares/internal/hermes"
+	"github.com/raufimusaddiq/antares/internal/nouride"
 	"github.com/raufimusaddiq/antares/internal/store"
 )
 
@@ -83,7 +83,7 @@ func (s *Service) artifactFor(w http.ResponseWriter, r *http.Request) (artifact,
 
 // turnFor finds the caller's assistant turn named by {chatId}, {seq} and ?ref in their own transcript: the transcript and
 // the turn's index, or false with the refusal written. Someone else's chat, a stale seq or a wrong ref is the same 404.
-func (s *Service) turnFor(w http.ResponseWriter, r *http.Request) ([]hermes.Message, int, bool) {
+func (s *Service) turnFor(w http.ResponseWriter, r *http.Request) ([]nouride.Message, int, bool) {
 	uid, _ := user(r)
 	id, ok := pathID(r, "chatId")
 	seq, err := strconv.Atoi(r.PathValue("seq"))

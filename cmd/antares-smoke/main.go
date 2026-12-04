@@ -46,7 +46,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 	tenantTO := fs.Duration("tenant-timeout", 5*time.Minute, "bound on a tenant reaching READY, and on a re-verification")
 	total := fs.Duration("timeout", 20*time.Minute, "bound on the whole run")
 	prompt := fs.String("prompt", "", "message to send (default: a short fixed sentence)")
-	eventsOut := fs.String("events-out", "", "write the chat runs' events (as Antares sends them to a browser) to this file, mode 0600; for recording what Hermes does, with the synthetic test accounts only")
+	eventsOut := fs.String("events-out", "", "write the chat runs' events (as Antares sends them to a browser) to this file, mode 0600; for recording upstream output, with the synthetic test accounts only")
 	skipCheck := fs.Bool("skip-blog-check", false, "do not run blog.check (for a deployment that does not offer the AI check; otherwise it is skipped, and a skip is INCOMPLETE)")
 	checkTO := fs.Duration("check-timeout", 5*time.Minute, "bound on the AI check: started → finished")
 	allowHTTP := fs.Bool("allow-http", false, "permit a non-loopback http:// target (session cookies then cross the network in clear)")

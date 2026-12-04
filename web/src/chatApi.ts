@@ -51,7 +51,7 @@ const CODES = [
   "NOT_FOUND",
   "CAPABILITY_UNAVAILABLE",
   "RATE_LIMITED",
-  "HERMES_UNAVAILABLE",
+  "BACKEND_UNAVAILABLE",
   "RUN_CONFLICT",
   "UPSTREAM_TIMEOUT",
   "INVALID_REQUEST",
@@ -88,7 +88,7 @@ export function describeCode(code: string): string {
       return "The assistant does not support this.";
     case "RATE_LIMITED":
       return "Too many requests. Wait a moment and try again.";
-    case "HERMES_UNAVAILABLE":
+    case "BACKEND_UNAVAILABLE":
       return "The assistant is unavailable. Try again shortly.";
     case "UPSTREAM_TIMEOUT":
       return "The assistant did not answer in time.";
@@ -150,11 +150,11 @@ async function call<T>(method: string, path: string, parse: (b: unknown) => T | 
       purgeUserState();
       purgeDrafts(); // the session ended mid-use: unsent text leaves the device too (#172)
     }
-    return { ok: false, code: code ?? "HERMES_UNAVAILABLE", status: res.status };
+    return { ok: false, code: code ?? "BACKEND_UNAVAILABLE", status: res.status };
   }
   const value = parse(json);
   // A success we cannot read is a failure, never a guessed value.
-  return value === null ? { ok: false, code: "HERMES_UNAVAILABLE", status: res.status } : { ok: true, value };
+  return value === null ? { ok: false, code: "BACKEND_UNAVAILABLE", status: res.status } : { ok: true, value };
 }
 
 function codeOf(json: unknown): string | null {

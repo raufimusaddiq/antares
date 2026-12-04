@@ -14,7 +14,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/raufimusaddiq/antares/internal/hermes"
+	"github.com/raufimusaddiq/antares/internal/nouride"
 	"github.com/raufimusaddiq/antares/internal/store"
 )
 
@@ -217,7 +217,7 @@ func clipRunes(s string, n int) string {
 // indexTranscript writes the owner's transcript into the owner's index. read is
 // when the transcript was fetched, so an invalidation that happened after it
 // keeps the chat stale.
-func (s *Service) indexTranscript(ctx context.Context, userID string, chat store.Chat, msgs []hermes.Message, read time.Time) {
+func (s *Service) indexTranscript(ctx context.Context, userID string, chat store.Chat, msgs []nouride.Message, read time.Time) {
 	began := time.Now()
 	docs := make([]store.IndexDoc, 0, len(msgs))
 	bytes := 0
@@ -237,7 +237,7 @@ func (s *Service) indexTranscript(ctx context.Context, userID string, chat store
 // refreshIndex reads up to limit stale chats (all, or just onlyChat) from Hermes
 // into the index, newest activity first. It stops at the deadline. Chats it
 // cannot read stay stale and are reported as pending.
-func (s *Service) refreshIndex(ctx context.Context, userID, onlyChat string, b hermes.Binding, limit int) {
+func (s *Service) refreshIndex(ctx context.Context, userID, onlyChat string, b nouride.Binding, limit int) {
 	ctx, cancel := context.WithTimeout(ctx, backfillBudget)
 	defer cancel()
 	stale, err := store.StaleChats(ctx, s.db, userID, onlyChat, limit, s.now().Add(-indexRetryAfter))
@@ -249,7 +249,7 @@ func (s *Service) refreshIndex(ctx context.Context, userID, onlyChat string, b h
 		read := s.now()
 		msgs, err := s.hx.Transcript(ctx, b, c.HermesSessionID)
 		if err != nil {
-			log.Printf("chat: search index: transcript read failed: %s", hermes.CodeOf(err))
+			log.Printf("chat: search index: transcript read failed: %s", nouride.CodeOf(err))
 			if ctx.Err() != nil {
 				return
 			}

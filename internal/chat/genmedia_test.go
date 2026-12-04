@@ -11,7 +11,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/raufimusaddiq/antares/internal/hermes"
+	"github.com/raufimusaddiq/antares/internal/nouride"
 )
 
 // fakeMedia stands in for the provisioning helper: it serves one file of one profile, and records who asked.
@@ -31,7 +31,7 @@ func (f *fakeMedia) Media(_ context.Context, slug, path string) ([]byte, string,
 		return nil, "", errors.New("helper down")
 	}
 	if slug != f.owner || path != f.path {
-		return nil, "", hermes.ErrMediaNotFound
+		return nil, "", nouride.ErrMediaNotFound
 	}
 	return []byte("\x89PNG-0123456789"), "image/png", nil
 }
@@ -41,7 +41,7 @@ var sealedTag = regexp.MustCompile(`MEDIA:(image-[A-Za-z0-9_-]+)`)
 func TestMediaTagsAreSealedAndNeverCarryThePath(t *testing.T) {
 	a := newApp(t)
 	alice := a.user("alice")
-	path := "/opt/data/profiles/" + alice.profile + "/cache/generated/images/a.png"
+	path := "/u_aliceprofile/0123456789abcdef0123456789abcdef.png"
 	// A tag the assistant wrote inside an OpenUI string keeps the closing quote and bracket as text, not as part of the file.
 	if in := a.svc.sealMediaTags(alice.id, `t = TextContent("MEDIA:`+path+`")`); !regexp.MustCompile(`^t = TextContent\("MEDIA:image-[A-Za-z0-9_-]+"\)$`).MatchString(in) {
 		t.Errorf("a tag inside an OpenUI string: %q", in)
@@ -58,7 +58,7 @@ func TestMediaTagsAreSealedAndNeverCarryThePath(t *testing.T) {
 func TestGeneratedMediaIsServedOnlyToTheUserItWasIssuedTo(t *testing.T) {
 	a := newApp(t)
 	alice, bob := a.user("alice"), a.user("bob")
-	path := "/opt/data/profiles/" + alice.profile + "/cache/generated/images/a.png"
+	path := "/u_aliceprofile/0123456789abcdef0123456789abcdef.png"
 	m := &fakeMedia{owner: alice.profile, path: path}
 	a.svc.media = m
 	id := sealedTag.FindStringSubmatch(a.svc.sealMediaTags(alice.id, "MEDIA:"+path))[1]
@@ -146,7 +146,7 @@ func TestRunStreamNeverCarriesAGeneratedFilesPath(t *testing.T) {
 	_, fr := a.hx.runWithInput(t, "draw it")
 	st := alice.open(run, "")
 	recv(t, fr.opens, "upstream stream")
-	path := "/opt/data/profiles/" + alice.profile + "/cache/generated/images/a.png"
+	path := "/u_aliceprofile/0123456789abcdef0123456789abcdef.png"
 	for _, piece := range []string{"Done: ME", "DIA:" + path[:20], path[20:], " enjoy"} {
 		frame, _ := json.Marshal(map[string]string{"delta": piece})
 		a.hx.push(fr, "assistant.delta", string(frame))

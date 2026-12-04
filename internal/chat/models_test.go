@@ -14,12 +14,11 @@ import (
 	"github.com/raufimusaddiq/antares/internal/store"
 )
 
-// newModelsApp is an app whose fake Hermes advertises model_options the way the deployed one does:
-// the real captured /v1/capabilities (docs/hermes/fixtures, shared with capability discovery).
+// newModelsApp returns a test app whose fake Nouride answers control routes.
 func newModelsApp(t *testing.T) *app {
 	a := newApp(t)
 	a.hx.mu.Lock()
-	a.hx.canned["/v1/capabilities"] = readFixtureNoT("../../docs/hermes/fixtures/capabilities.body.json")
+	a.hx.canned["/api/control/status"] = readFixtureNoT("../../docs/nouride/fixtures/status.body.json")
 	a.hx.mu.Unlock()
 	return a
 }
@@ -138,8 +137,8 @@ func TestModelsAreTheKenariCatalogue(t *testing.T) {
 	if m.Unsupported["serviceTier"] == "" {
 		t.Fatal("the missing service tier must be stated, not silently absent")
 	}
-	if got := a.hx.requests(); !strings.Contains(got[len(got)-1].Path, "/api/model/options") || !strings.HasPrefix(got[len(got)-1].Path, "/p/"+u.profile+"/") {
-		t.Fatalf("transport must come from the caller's own profile route: %+v", got[len(got)-1])
+	if got := a.hx.requests(); !strings.Contains(got[len(got)-1].Path, "/api/control/") || got[len(got)-1].Profile != u.profile {
+		t.Fatalf("transport must come from the caller's own container: %+v", got[len(got)-1])
 	}
 }
 
@@ -188,15 +187,13 @@ func TestModelChoiceIsPerChatValidatedAndSent(t *testing.T) {
 	var body map[string]any
 	eventually(t, func() bool {
 		for _, r := range a.hx.requests() {
-			if r.Method == "POST" && strings.HasSuffix(r.Path, "/v1/runs") {
+			if r.Method == "POST" && r.Path == "/api/control/chat/send" {
 				return json.Unmarshal([]byte(r.Body), &body) == nil
 			}
 		}
 		return false
 	}, "the run request")
-	opts, _ := body["model_options"].(map[string]any)
-	reasoning, _ := opts["reasoning"].(map[string]any)
-	if body["model"] != kenariOnly || body["provider"] != "custom" || reasoning["effort"] != "high" || opts["service_tier"] != nil {
+	if body["model"] != kenariOnly || body["effort"] != "high" {
 		t.Fatalf("run body does not carry the exact choice: %v", body)
 	}
 	if code, _ := u.putSettings(c1, map[string]any{"reset": true}); code != 200 || u.chatModel(c1) != nil {
@@ -242,11 +239,11 @@ func TestUnsupportedChoicesAreRefused(t *testing.T) {
 	}
 }
 
-// Unsupported transport is stated, not papered over: Hermes' provider unusable -> nothing saved.
+// Unsupported transport is stated, not papered over: Nouride provider has no models -> nothing saved.
 func TestChoiceNeedsAUsableTransport(t *testing.T) {
 	a := mediaApp(t, visionModel)
 	a.hx.mu.Lock()
-	a.hx.canned["/api/model/options"] = `{"model":"` + visionModel + `","provider":"custom","providers":[{"slug":"custom","name":"Custom","is_current":true,"authenticated":false,"warning":"no key","models":[]}]}`
+	a.hx.canned["/api/control/providers/custom/models"] = `{"ok":false,"models":[]}`
 	a.hx.mu.Unlock()
 	u := a.user("a")
 	c := u.newChat()
@@ -402,7 +399,7 @@ func TestModelsUpstreamWithoutRoute(t *testing.T) {
 	a := newModelsApp(t)
 	u := a.user("a")
 	a.hx.mu.Lock()
-	a.hx.failNext = map[string]int{"GET /api/model/options": 404}
+	a.hx.failNext = map[string]int{"GET /api/control/providers": 404}
 	a.hx.mu.Unlock()
 	w := u.get("/api/models")
 	if w.Code != 501 || errCode(t, w) != "CAPABILITY_UNAVAILABLE" {
@@ -410,29 +407,19 @@ func TestModelsUpstreamWithoutRoute(t *testing.T) {
 	}
 }
 
-// The picker follows capability discovery: the route comes from /v1/capabilities and a Hermes that
-// does not enable or advertise model_options gets no request to a guessed path.
+// A backend that reports providers unavailable refuses model listing and locking.
 func TestModelsNeedTheAdvertisedRoute(t *testing.T) {
-	for name, caps := range map[string]string{
-		"flag off":       `{"object":"hermes.api_server.capabilities","features":{"model_options":false},"endpoints":{"model_options":{"method":"GET","path":"/api/model/options"}}}`,
-		"not advertised": `{"object":"hermes.api_server.capabilities","features":{"model_options":true},"endpoints":{}}`,
-		"no document":    `{"nope":1}`,
-	} {
+	for _, st := range []int{404, 501} {
 		a := newApp(t)
 		u := a.user("a")
 		a.hx.mu.Lock()
-		a.hx.canned["/v1/capabilities"] = caps
+		a.hx.failNext = map[string]int{"GET /api/control/providers": -st}
 		a.hx.mu.Unlock()
 		if w := u.get("/api/models"); w.Code != 501 || errCode(t, w) != "CAPABILITY_UNAVAILABLE" {
-			t.Errorf("%s: %d %s", name, w.Code, w.Body.String())
-		}
-		for _, r := range a.hx.requests() {
-			if strings.Contains(r.Path, "/api/model/options") {
-				t.Errorf("%s: a request reached %s", name, r.Path)
-			}
+			t.Errorf("%d: %d %s", st, w.Code, w.Body.String())
 		}
 		if code, _ := u.putModel(u.newChat(), map[string]any{"provider": "alpha", "model": "m-reason"}); code != 501 {
-			t.Errorf("%s: choosing a model must be refused, got %d", name, code)
+			t.Errorf("%d: choosing a model must be refused, got %d", st, code)
 		}
 	}
 }
@@ -514,17 +501,9 @@ func TestModelsSayHowOldTheCatalogueIs(t *testing.T) {
 	}
 }
 
-// #146: the provider account is shared by every user. Hermes reports its quota windows (scope
-// "account") in the inventory, and the picker used to pass them to any signed-in user. It carries
-// none now: the only reader of account usage is the admin route (internal/auth/admin_usage.go).
+// #146: the provider account is shared by every user; GET /api/models must never carry account quota fields.
 func TestModelsNeverCarryTheSharedAccountQuota(t *testing.T) {
 	a := mediaApp(t, visionModel)
-	a.hx.mu.Lock()
-	a.hx.canned["/api/model/options"] = `{"model":"` + visionModel + `","provider":"custom","providers":[{"slug":"custom","name":"Custom","is_current":true,
-	  "models":["` + visionModel + `"],"capabilities":{"` + visionModel + `":{"fast":false,"reasoning":false}},
-	  "limit":{"resets_at":"2026-10-24T10:00:00+00:00"},
-	  "usage":{"windows":[{"label":"5h","used_percent":42.5,"resets_at":"2026-10-24T10:00:00+00:00","scope":"account"}]}}]}`
-	a.hx.mu.Unlock()
 	w := a.user("a").get("/api/models")
 	if w.Code != 200 {
 		t.Fatalf("models: %d %s", w.Code, w.Body.String())

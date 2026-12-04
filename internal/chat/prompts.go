@@ -6,7 +6,7 @@ import (
 	"log"
 	"slices"
 
-	"github.com/raufimusaddiq/antares/internal/hermes"
+	"github.com/raufimusaddiq/antares/internal/nouride"
 	"github.com/raufimusaddiq/antares/internal/store"
 )
 
@@ -32,11 +32,11 @@ const maxAnswer = 16 << 10 // Hermes refuses a longer clarification answer
 
 // holdPrompt records a prompt Hermes raised and announces it. It returns false when the prompt cannot be
 // answered safely, and the caller then stops the run.
-func (s *Service) holdPrompt(ctx context.Context, l *liveRun, userID, runID string, b hermes.Binding, n hermes.Normalized) bool {
+func (s *Service) holdPrompt(ctx context.Context, l *liveRun, userID, runID string, b nouride.Binding, n nouride.Normalized) bool {
 	p := store.Prompt{UserID: userID, RunID: runID, Kind: store.PromptApproval, HermesID: n.PromptID, Generation: n.Gen,
 		Text: n.Text, Detail: n.Detail, Choices: n.Choices}
 	endpoint := "run_approval"
-	if n.Kind == hermes.KindClarify {
+	if n.Kind == nouride.KindClarify {
 		p.Kind, endpoint = store.PromptClarify, "run_clarify"
 	}
 	if p.HermesID == "" || (p.Kind == store.PromptClarify && p.Generation == nil) {
@@ -101,7 +101,7 @@ func (s *Service) Respond(ctx context.Context, userID, runID, promptID, kind, va
 		err = s.hx.RespondClarify(ctx, b, run.HermesRunID, p.HermesID, p.Generation, value)
 	}
 	switch {
-	case hermes.CodeOf(err) == hermes.CodePromptStale && err != nil:
+	case nouride.CodeOf(err) == nouride.CodePromptStale && err != nil:
 		release(store.PromptSettled, "")
 		return ErrPromptStale
 	case err != nil:

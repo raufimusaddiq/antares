@@ -421,3 +421,36 @@ func TestToolsetListsMatchProvisioner(t *testing.T) {
 	_ = io.Discard
 	_ = time.Second
 }
+
+func TestAdvertisesAndRespondClarify(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("x-nouride-token") != "tok-alice-secret" {
+			http.Error(w, `{"error":"unauthorized"}`, http.StatusUnauthorized)
+			return
+		}
+		if r.URL.Path == "/api/control/status" {
+			_, _ = w.Write([]byte(`{"status":"ok","agents":[]}`))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+
+	c := NewClient(ClientOptions{OriginFor: func(string) string { return srv.URL }})
+	b := Binding{Profile: "u_alice001", Key: "tok-alice-secret"}
+
+	ok, err := c.Advertises(context.Background(), b, "run_approval")
+	if err != nil || !ok {
+		t.Fatalf("run_approval = (%v, %v), want (true, nil)", ok, err)
+	}
+	ok, err = c.Advertises(context.Background(), b, "run_clarify")
+	if err != nil || ok {
+		t.Fatalf("run_clarify = (%v, %v), want (false, nil)", ok, err)
+	}
+	if _, err := c.Advertises(context.Background(), Binding{Profile: "u_alice001", Key: "wrong"}, "run_approval"); CodeOf(err) != CodeTenantNotReady {
+		t.Fatalf("bad token code = %q, want %s", CodeOf(err), CodeTenantNotReady)
+	}
+	if err := c.RespondClarify(context.Background(), b, "nr.chat1.0", "ask-1", nil, "yes"); CodeOf(err) != CodeCapabilityNA {
+		t.Fatalf("RespondClarify code = %q, want %s", CodeOf(err), CodeCapabilityNA)
+	}
+}

@@ -178,7 +178,7 @@ describe("New chat", () => {
     api.createChat.mockResolvedValue(ok(chat("c2")));
     api.deleteChat.mockResolvedValue({ ok: false, code: "NETWORK", status: 0 });
     fireEvent.click(newChatButton());
-    api.sendMessage.mockResolvedValueOnce({ ok: false, code: "HERMES_UNAVAILABLE", status: 400 });
+    api.sendMessage.mockResolvedValueOnce({ ok: false, code: "BACKEND_UNAVAILABLE", status: 400 });
     fireEvent.change(document.getElementById("composer-input")!, { target: { value: "first" } });
     fireEvent.submit(document.querySelector("form.composer")!);
     await waitFor(() => expect(api.deleteChat).toHaveBeenCalledWith("c2"));
@@ -187,8 +187,8 @@ describe("New chat", () => {
 
   it.each([
     ["NETWORK", 0],
-    ["HERMES_UNAVAILABLE", 200],
-    ["HERMES_UNAVAILABLE", 503],
+    ["BACKEND_UNAVAILABLE", 200],
+    ["BACKEND_UNAVAILABLE", 503],
   ])("an unsure first send (%s, status %i) keeps the row and sends again with the same key", async (code, status) => {
     await mount([]);
     api.createChat.mockResolvedValue(ok(chat("c2")));

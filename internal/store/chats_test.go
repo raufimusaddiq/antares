@@ -126,7 +126,7 @@ func TestOneActiveRunPerChatAndIdempotentReplay(t *testing.T) {
 	if _, _, err := AdmitRun(ctx, db, u.a, u.chatA.ID, "idem-key-3", t0); !errors.Is(err, ErrRunActive) {
 		t.Errorf("disconnected run did not hold the chat: %v", err)
 	}
-	if ok, _ := MoveRun(ctx, db, u.a, r1.ID, []string{RunDisconnected}, RunFailed, "", "HERMES_UNAVAILABLE", t0); !ok {
+	if ok, _ := MoveRun(ctx, db, u.a, r1.ID, []string{RunDisconnected}, RunFailed, "", "BACKEND_UNAVAILABLE", t0); !ok {
 		t.Fatal("could not fail")
 	}
 	if _, created, err := AdmitRun(ctx, db, u.a, u.chatA.ID, "idem-key-3", t0); err != nil || !created {
@@ -196,7 +196,7 @@ func TestRecoverRunsNeverReportsCompletionOrReplays(t *testing.T) {
 	if r, _ := GetRun(ctx, d.DB, u.a, running.ID); r.Status != RunDisconnected || r.HermesRunID != "hrun-1" {
 		t.Errorf("running -> %+v", r)
 	}
-	if r, _ := GetRun(ctx, d.DB, u.b, pending.ID); r.Status != RunFailed || r.ErrorCode != "HERMES_UNAVAILABLE" {
+	if r, _ := GetRun(ctx, d.DB, u.b, pending.ID); r.Status != RunFailed || r.ErrorCode != "BACKEND_UNAVAILABLE" {
 		t.Errorf("pending -> %+v", r)
 	}
 }

@@ -65,7 +65,7 @@ func TestAFreshCheckShowsItsStepFromTheEventsOfTheRun(t *testing.T) {
 	fh := newFake()
 	st, script := newStepScript()
 	fh.script = script
-	a := newAppWithHermes(t, fh)
+	a := newAppWithBackend(t, fh)
 	u := a.active("alice")
 	post := u.draftToCheck("Steps")
 	started := u.startCheck(post)
@@ -105,7 +105,7 @@ func TestSignsOfLifeAreWrittenAtMostOnceEveryTwoSeconds(t *testing.T) {
 	fh := newFake()
 	st, script := newStepScript()
 	fh.script = script
-	a := newAppWithHermes(t, fh)
+	a := newAppWithBackend(t, fh)
 	u := a.active("alice")
 	post := u.draftToCheck("Burst")
 	u.startCheck(post)
@@ -126,7 +126,7 @@ func TestACancelledCheckKeepsItsElapsedTimeAndAnotherAuthorCannotReadIt(t *testi
 	fh := newFake()
 	st, script := newStepScript()
 	fh.script = script
-	a := newAppWithHermes(t, fh)
+	a := newAppWithBackend(t, fh)
 	u, other := a.active("alice"), a.active("bobby")
 	post := u.draftToCheck("Cancelled")
 	started := u.startCheck(post)

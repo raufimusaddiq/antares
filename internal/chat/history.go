@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/raufimusaddiq/antares/internal/hermes"
+	"github.com/raufimusaddiq/antares/internal/nouride"
 	"github.com/raufimusaddiq/antares/internal/store"
 )
 
@@ -41,7 +41,7 @@ const (
 // CodeHistoryChanged is the API code for a cursor that no longer matches.
 const CodeHistoryChanged = "HISTORY_CHANGED"
 
-func turnHash(chatID string, m hermes.Message) string {
+func turnHash(chatID string, m nouride.Message) string {
 	h := sha256.New()
 	for _, part := range []string{chatID, m.Role, m.ID, m.CreatedAt, m.Text} {
 		h.Write([]byte(part))
@@ -50,7 +50,7 @@ func turnHash(chatID string, m hermes.Message) string {
 	return hex.EncodeToString(h.Sum(nil))[:16]
 }
 
-func encodeHistoryCursor(chatID string, before int, boundary hermes.Message) string {
+func encodeHistoryCursor(chatID string, before int, boundary nouride.Message) string {
 	raw := "v1." + strconv.Itoa(before) + "." + turnHash(chatID, boundary)
 	return base64.RawURLEncoding.EncodeToString([]byte(raw))
 }
@@ -93,7 +93,7 @@ func historyLimit(q url.Values) (int, bool) {
 }
 
 // pageHistory cuts one page out of the transcript. before < 0 means "newest".
-func pageHistory(chatID string, all []hermes.Message, before, limit int, hash string) (page []hermes.Message, next string, err error) {
+func pageHistory(chatID string, all []nouride.Message, before, limit int, hash string) (page []nouride.Message, next string, err error) {
 	end := len(all)
 	if before >= 0 {
 		if before >= len(all) || turnHash(chatID, all[before]) != hash {
@@ -165,9 +165,9 @@ func (s *Service) getMessages(w http.ResponseWriter, r *http.Request) {
 	}
 	page, next, err := pageHistory(c.ID, all, before, limit, hash)
 	if err == nil {
-		page = append([]hermes.Message(nil), page...) // stamp a copy, not the transcript
+		page = append([]nouride.Message(nil), page...) // stamp a copy, not the transcript
 		for i := range page {
-			page[i].Ref = turnHash(c.ID, page[i]) // over Hermes' own text, before the media paths are sealed
+			page[i].Ref = turnHash(c.ID, page[i]) // over upstream text, before the media paths are sealed
 			if page[i].Role == "assistant" {
 				page[i].Text = s.sealMediaTags(uid, page[i].Text)
 			}
@@ -178,7 +178,7 @@ func (s *Service) getMessages(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if page == nil {
-		page = []hermes.Message{}
+		page = []nouride.Message{}
 	}
 	// Latency telemetry (#171): every page reads the whole transcript, so its cost is the fetch, not the page.
 	// Counts and durations only; no id, title or text.

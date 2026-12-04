@@ -29,7 +29,12 @@ func TestSummaryOfATurnForAPicture(t *testing.T) {
 	a.hx.msgs[c.HermesSessionID] = []map[string]any{{"role": "user", "content": "cheapest .dev?"}, {"role": "assistant", "content": "a long answer"}}
 	a.hx.mu.Unlock()
 	ref := ""
-	for _, m := range decodeBody[struct{ Messages []hermesMsg }](t, alice.get("/api/chats/"+id+"/messages")).Messages {
+	for _, m := range decodeBody[struct {
+		Messages []struct {
+			Seq int
+			Ref string
+		}
+	}](t, alice.get("/api/chats/"+id+"/messages")).Messages {
 		if m.Seq == 1 {
 			ref = m.Ref
 		}

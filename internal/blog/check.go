@@ -13,8 +13,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/raufimusaddiq/antares/internal/hermes"
 	"github.com/raufimusaddiq/antares/internal/modelpolicy"
+	"github.com/raufimusaddiq/antares/internal/nouride"
 	"github.com/raufimusaddiq/antares/internal/store"
 	"github.com/raufimusaddiq/antares/internal/writing"
 )
@@ -46,16 +46,16 @@ var (
 	ErrNoReadyCheck = errors.New("blog: there is no finished check of this version")
 )
 
-// Runner is the part of the Hermes client a check uses.
+// Runner is the part of the Nouride client a check uses.
 type Runner interface {
-	CreateSession(ctx context.Context, b hermes.Binding) (string, error)
-	CreateRun(ctx context.Context, b hermes.Binding, r hermes.RunRequest) (string, error)
-	StreamEvents(ctx context.Context, b hermes.Binding, runID string, fn func(hermes.Event) error) error
-	GetRun(ctx context.Context, b hermes.Binding, runID string) (hermes.RunStatus, error)
-	StopRun(ctx context.Context, b hermes.Binding, runID string) error
-	Discover(ctx context.Context, b hermes.Binding) (hermes.Inventory, error)
-	DeleteSession(ctx context.Context, b hermes.Binding, sessionID string) error
-	ModelOptions(ctx context.Context, b hermes.Binding, refresh bool) (hermes.ModelCatalog, error)
+	CreateSession(ctx context.Context, b nouride.Binding) (string, error)
+	CreateRun(ctx context.Context, b nouride.Binding, r nouride.RunRequest) (string, error)
+	StreamEvents(ctx context.Context, b nouride.Binding, runID string, fn func(nouride.Event) error) error
+	GetRun(ctx context.Context, b nouride.Binding, runID string) (nouride.RunStatus, error)
+	StopRun(ctx context.Context, b nouride.Binding, runID string) error
+	Discover(ctx context.Context, b nouride.Binding) (nouride.Inventory, error)
+	DeleteSession(ctx context.Context, b nouride.Binding, sessionID string) error
+	ModelOptions(ctx context.Context, b nouride.Binding, refresh bool) (nouride.ModelCatalog, error)
 }
 
 // Spend is the account's spending rule, which a check is subject to like any run.
@@ -159,12 +159,12 @@ type progressState struct {
 
 // noteProgress records what an upstream event says about the step. A step change (or a new lookup) is written at once; anything else only
 // refreshes the last sign of life, at most once every progressWriteGap.
-func (s *Service) noteProgress(ctx context.Context, id, author string, st *progressState, kind hermes.Kind) {
+func (s *Service) noteProgress(ctx context.Context, id, author string, st *progressState, kind nouride.Kind) {
 	next, count := st.stage, st.lookups
 	switch kind {
-	case hermes.KindToolStarted:
+	case nouride.KindToolStarted:
 		next, count = "searching", count+1
-	case hermes.KindDelta:
+	case nouride.KindDelta:
 		next = "writing"
 	}
 	changed := next != st.stage || count != st.lookups
@@ -266,19 +266,19 @@ func ParseCheckMode(raw string) (string, error) {
 }
 
 // binding is the author's own credential, read from the database now: no cache, and no account that is not eligible.
-func (s *Service) binding(ctx context.Context, author string) (hermes.Binding, error) {
+func (s *Service) binding(ctx context.Context, author string) (nouride.Binding, error) {
 	if !s.checksConfigured() {
-		return hermes.Binding{}, ErrUnavailable
+		return nouride.Binding{}, ErrUnavailable
 	}
 	cred, err := store.ActiveBinding(ctx, s.db, author)
 	if err != nil {
-		return hermes.Binding{}, ErrUnavailable
+		return nouride.Binding{}, ErrUnavailable
 	}
 	key, err := s.box.Open(cred.Ciphertext, cred.BindingID)
 	if err != nil {
-		return hermes.Binding{}, ErrUnavailable
+		return nouride.Binding{}, ErrUnavailable
 	}
-	return hermes.Binding{Profile: cred.Profile, Key: key}, nil
+	return nouride.Binding{Profile: cred.Profile, Key: key}, nil
 }
 
 // Capabilities says what this author may do right now. Checking needs the assistant to be able to search the web, and it is
@@ -331,7 +331,7 @@ func (s *Service) probeWebSearch(ctx context.Context, author string) bool {
 		return false
 	}
 	for _, t := range inv.Toolsets {
-		if t.Name == "web" && t.Status == hermes.StatusAvailable {
+		if t.Status == nouride.StatusAvailable && (t.Name == "web" || slices.Contains(t.Tools, "web_search")) {
 			return true
 		}
 	}
@@ -615,18 +615,18 @@ type outcome struct {
 	// skip: the service is shutting down. Nothing is recorded: the row stays running and the next start marks it failed
 	// (disconnected), which is the truth: it was not finished and the author did not cancel it.
 	skip bool
-	// sessionID is the Hermes session made for the check, deleted when the check is over; usage is what the run reported.
+	// sessionID is the upstream session made for the check, deleted when the check is over; usage is what the run reported.
 	sessionID string
-	usage     *hermes.Usage
+	usage     *nouride.Usage
 }
 
-func (s *Service) runCheck(ctx context.Context, id, author, postID, input string, draft DraftInput, b hermes.Binding) {
+func (s *Service) runCheck(ctx context.Context, id, author, postID, input string, draft DraftInput, b nouride.Binding) {
 	out := s.driveRun(ctx, id, author, input, draft, b)
 	bg, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 	defer cancel()
 	if out.sessionID != "" { // the session is single-use: it must not pile up in the author's workspace
 		defer func() {
-			if err := s.hx.DeleteSession(bg, b, out.sessionID); err != nil && !errors.Is(err, hermes.ErrSessionGone) {
+			if err := s.hx.DeleteSession(bg, b, out.sessionID); err != nil && !errors.Is(err, nouride.ErrSessionGone) {
 				log.Printf("blog: delete check session: %v", err)
 			}
 		}()
@@ -650,9 +650,9 @@ func (s *Service) runCheck(ctx context.Context, id, author, postID, input string
 	}
 }
 
-func (s *Service) driveRun(ctx context.Context, id, author, input string, draft DraftInput, b hermes.Binding) (out outcome) {
+func (s *Service) driveRun(ctx context.Context, id, author, input string, draft DraftInput, b nouride.Binding) (out outcome) {
 	var sid string
-	var usage *hermes.Usage
+	var usage *nouride.Usage
 	defer func() { out.sessionID, out.usage = sid, usage }()
 	failed := func(reason string) outcome { return outcome{state: "failed", reason: reason} }
 	stop := func(runID string) {
@@ -720,30 +720,30 @@ func (s *Service) driveRun(ctx context.Context, id, author, input string, draft 
 	if _, err := s.db.ExecContext(context.WithoutCancel(ctx), `UPDATE post_checks SET writing_rules = ? WHERE id = ? AND author_id = ?`, rulesArg(rulesState), id, author); err != nil {
 		log.Printf("blog: record writing rules: %v", err)
 	}
-	req := hermes.RunRequest{SessionID: sid, Provider: provider, Model: model, Input: input, SessionKey: "chatui:user:" + author, IdempotencyKey: "antares-blog-" + id, Instructions: instructions}
+	req := nouride.RunRequest{SessionID: sid, Provider: provider, Model: model, Input: input, SessionKey: "chatui:user:" + author, IdempotencyKey: "antares-blog-" + id, Instructions: instructions}
 	runID, err := s.hx.CreateRun(ctx, b, req)
 	if err != nil {
 		if ctx.Err() != nil {
 			return ended("")
 		}
-		if hermes.CodeOf(err) == hermes.CodeUpstreamTimeout {
+		if nouride.CodeOf(err) == nouride.CodeUpstreamTimeout {
 			return outcome{state: "timed_out"} // it may or may not have started
 		}
 		return failed("error")
 	}
 	_, _ = s.db.ExecContext(context.WithoutCancel(ctx), `UPDATE post_checks SET hermes_session = ?, hermes_run = ? WHERE id = ? AND state = 'running'`, sid, runID, id)
 
-	var terminal *hermes.Normalized
+	var terminal *nouride.Normalized
 	prog := progressState{stage: "reading"}
-	err = s.hx.StreamEvents(ctx, b, runID, func(ev hermes.Event) error {
-		n := hermes.Normalize(ev)
-		if n.Kind != hermes.KindTerminal {
+	err = s.hx.StreamEvents(ctx, b, runID, func(ev nouride.Event) error {
+		n := nouride.Normalize(ev)
+		if n.Kind != nouride.KindTerminal {
 			s.noteProgress(ctx, id, author, &prog, n.Kind)
 		}
 		switch n.Kind {
-		case hermes.KindApproval, hermes.KindClarify:
+		case nouride.KindApproval, nouride.KindClarify:
 			return errPrompt
-		case hermes.KindTerminal:
+		case nouride.KindTerminal:
 			terminal = &n
 			return errDone
 		}
@@ -757,8 +757,8 @@ func (s *Service) driveRun(ctx context.Context, id, author, input string, draft 
 		return ended(runID)
 	}
 	if terminal == nil {
-		// The stream ended without saying how the run ended, which proves nothing: ask Hermes.
-		if err != nil && hermes.CodeOf(err) == hermes.CodeUpstreamTimeout {
+		// The stream ended without saying how the run ended, which proves nothing: ask Nouride.
+		if err != nil && nouride.CodeOf(err) == nouride.CodeUpstreamTimeout {
 			stop(runID)
 			return outcome{state: "timed_out"}
 		}
@@ -767,12 +767,12 @@ func (s *Service) driveRun(ctx context.Context, id, author, input string, draft 
 			stop(runID)
 			return failed("disconnected")
 		}
-		terminal = &hermes.Normalized{Kind: hermes.KindTerminal, State: st.State, Output: st.Output, Intr: st.Interrupted}
+		terminal = &nouride.Normalized{Kind: nouride.KindTerminal, State: st.State, Output: st.Output, Intr: st.Interrupted}
 	}
 	usage = terminal.Usage
 	switch terminal.State {
-	case hermes.StateCompleted:
-	case hermes.StateCancelled:
+	case nouride.StateCompleted:
+	case nouride.StateCancelled:
 		return outcome{state: "cancelled"}
 	default:
 		return failed("error")

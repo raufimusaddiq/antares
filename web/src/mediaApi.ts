@@ -94,7 +94,7 @@ export async function getImageInput(chatId: string, signal?: AbortSignal): Promi
     const body = await json(res);
     const v = res.ok ? parseImageInput(body) : null;
     if (v) return { ok: true, value: v };
-    return { ok: false, code: errorCode(body) ?? "HERMES_UNAVAILABLE", status: res.status };
+    return { ok: false, code: errorCode(body) ?? "BACKEND_UNAVAILABLE", status: res.status };
   } catch {
     return { ok: false, code: "NETWORK", status: 0 };
   }
@@ -121,7 +121,7 @@ export function uploadImage(file: File, onProgress: (fraction: number) => void, 
       }
       const id = (body as { id?: unknown } | null)?.id;
       if (xhr.status === 201 && typeof id === "string") resolve({ ok: true, value: { id } });
-      else fail(errorCode(body) ?? "HERMES_UNAVAILABLE", xhr.status);
+      else fail(errorCode(body) ?? "BACKEND_UNAVAILABLE", xhr.status);
     };
     signal?.addEventListener("abort", () => xhr.abort(), { once: true });
     xhr.send(file);
@@ -149,7 +149,7 @@ export async function sendMessageWithImages(chatId: string, input: string, key: 
     const body = await json(res);
     const runId = (body as { runId?: unknown } | null)?.runId;
     if (res.ok && typeof runId === "string") return { ok: true, value: { runId } };
-    return { ok: false, code: errorCode(body) ?? "HERMES_UNAVAILABLE", status: res.status };
+    return { ok: false, code: errorCode(body) ?? "BACKEND_UNAVAILABLE", status: res.status };
   } catch {
     return { ok: false, code: "NETWORK", status: 0 };
   }

@@ -40,7 +40,7 @@ func (p *person) enqueue(chatID, text string) queueAnswer {
 func hermesRuns(a *app, input string) int {
 	n := 0
 	for _, r := range a.hx.requests() {
-		if r.Method == "POST" && strings.HasSuffix(r.Path, "/v1/runs") && strings.Contains(r.Body, `"input":"`+input+`"`) {
+		if r.Method == "POST" && r.Path == "/api/control/chat/send" && strings.Contains(r.Body, `"text":"`+input+`"`) {
 			n++
 		}
 	}
@@ -79,14 +79,14 @@ func TestQueuedMessageIsSentOnceAfterTheRunCompletes(t *testing.T) {
 	if q := u.queue(chat); len(q.Items) != 1 || q.Items[0].Input != "third" || q.Items[0].Position != 1 {
 		t.Fatalf("queue after dispatch: %+v", q)
 	}
-	var idem string
+	var sentSecond bool
 	for _, r := range a.hx.requests() {
-		if strings.Contains(r.Body, `"input":"second"`) {
-			idem = r.Idem
+		if r.Method == "POST" && r.Path == "/api/control/chat/send" && strings.Contains(r.Body, `"text":"second"`) {
+			sentSecond = true
 		}
 	}
-	if !strings.HasPrefix(idem, "antares-") {
-		t.Errorf("the queued turn was not sent as a normal run: idempotency %q", idem)
+	if !sentSecond {
+		t.Error("the queued turn was not sent as a normal run to /api/control/chat/send")
 	}
 	recv(t, fr2.opens, "second run's stream")
 	a.hx.push(fr2, "run.completed", `{"output":"ok"}`)

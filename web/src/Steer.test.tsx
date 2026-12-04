@@ -115,7 +115,7 @@ describe("steer during a live reply (#149)", () => {
   });
 
   it("shows another failure in plain words and keeps the text", async () => {
-    api.steerRun.mockResolvedValue(fail("HERMES_UNAVAILABLE", 503));
+    api.steerRun.mockResolvedValue(fail("BACKEND_UNAVAILABLE", 503));
     await mountLive(true);
     fireEvent.click(await screen.findByRole("button", { name: "Steer" }));
     expect(await screen.findByText("The assistant is unavailable. Try again shortly.")).toBeTruthy();

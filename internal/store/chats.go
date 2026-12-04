@@ -405,7 +405,7 @@ func RecoverRuns(ctx context.Context, db *sql.DB, now time.Time) (disconnected, 
 		return 0, 0, err
 	}
 	disconnected, _ = res.RowsAffected()
-	res, err = db.ExecContext(ctx, `UPDATE runs SET status = 'FAILED', error_code = 'HERMES_UNAVAILABLE', updated_at = ? WHERE status = 'PENDING'`, t)
+	res, err = db.ExecContext(ctx, `UPDATE runs SET status = 'FAILED', error_code = 'BACKEND_UNAVAILABLE', updated_at = ? WHERE status = 'PENDING'`, t)
 	if err != nil {
 		return 0, 0, err
 	}

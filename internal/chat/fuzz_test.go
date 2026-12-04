@@ -97,9 +97,9 @@ func (o *ownFuzz) try(t testing.TB, ri uint8, id string) {
 		if w.Code != 404 {
 			t.Fatalf("SURFACE BROKEN [%s]: bob with id %q got %d %s, want 404", p.surface, id, w.Code, w.Body.String())
 		}
-		for _, q := range v.a.hx.requests()[before:] { // bob's own run is also talking to Hermes; only a call that carries the attacker's id counts
-			if len(id) >= 16 && (strings.Contains(q.Path, id) || strings.Contains(q.Body, id) || strings.Contains(q.SessionKey, id)) {
-				t.Fatalf("SURFACE BROKEN [%s]: a 404 for id %q still called Hermes: %s %s", p.surface, id, q.Method, q.Path)
+		for _, q := range v.a.hx.requests()[before:] { // bob's own run is also talking to Nouride; only a call that carries the attacker's id counts
+			if len(id) >= 16 && (strings.Contains(q.Path, id) || strings.Contains(q.Body, id) || strings.Contains(q.Auth, id)) {
+				t.Fatalf("SURFACE BROKEN [%s]: a 404 for id %q still called Nouride: %s %s", p.surface, id, q.Method, q.Path)
 			}
 		}
 		// Same answer as a well-formed unknown id (no oracle) when the id is well formed.
@@ -112,7 +112,7 @@ func (o *ownFuzz) try(t testing.TB, ri uint8, id string) {
 		}
 	}
 	for _, r := range v.a.hx.requests()[before:] {
-		if !strings.HasPrefix(r.Path, "/p/"+o.bob.profile+"/") || r.Auth != "Bearer "+o.bob.key {
+		if r.Profile != o.bob.profile || r.Auth != o.bob.key {
 			t.Fatalf("SURFACE BROKEN [%s]: bob's request for id %q reached Hermes as %s with %q", p.surface, id, r.Path, r.Auth)
 		}
 	}
@@ -448,7 +448,7 @@ func (r *sseRun) check(t testing.TB, a *app, want string, others ...*sseRun) {
 	a.db.QueryRow(`SELECT COUNT(*) FROM runs WHERE chat_id = ?`, r.chat).Scan(&rows)
 	posts := 0
 	for _, q := range a.hx.requests() {
-		if q.Method == "POST" && q.Path == "/p/"+r.p.profile+"/v1/runs" && strings.Contains(q.Body, r.input) {
+		if q.Method == "POST" && q.Path == "/api/control/chat/send" && q.Profile == r.p.profile && strings.Contains(q.Body, r.input) {
 			posts++
 		}
 	}

@@ -201,24 +201,24 @@ func (c *Client) Discover(ctx context.Context, b Binding) (Inventory, error) {
 		inv.Skills = sk
 	}
 
-	modelsCap := unsupported(CapModels, "Model choices", "Nouride reported no reachable provider models")
+	modelsCap := unsupported(CapModels, "Model choices", "The assistant reported no reachable provider models")
 	if len(inv.Providers) > 0 {
 		modelsCap = available(CapModels, "Model choices")
 	}
-	toolsetsCap := unsupported(CapToolsets, "Tools", "Nouride reported no enabled tools")
+	toolsetsCap := unsupported(CapToolsets, "Tools", "The assistant reported no enabled tools")
 	if len(inv.Toolsets) > 0 {
 		toolsetsCap = available(CapToolsets, "Tools")
 	}
-	skillsCap := unsupported(CapSkills, "Skills", "Nouride reported no installed skills")
+	skillsCap := unsupported(CapSkills, "Skills", "The assistant reported no installed skills")
 	if len(inv.Skills) > 0 {
 		skillsCap = available(CapSkills, "Skills")
 	}
 
-	progressCap := unsupported(CapToolProgress, "Live tool progress", "Nouride is not ready")
-	approvalsCap := unsupported(CapApprovals, "Run approvals", "Nouride is not ready")
-	deleteCap := unsupported(CapChatDelete, "Delete conversations", "Nouride is not ready")
-	steerCap := unsupported(CapSteer, "Steer a running reply", "Nouride is not ready")
-	lockCap := unsupported(CapModelLock, "Per-chat model", "Nouride is not ready")
+	progressCap := unsupported(CapToolProgress, "Live tool progress", "The assistant is not ready")
+	approvalsCap := unsupported(CapApprovals, "Run approvals", "The assistant is not ready")
+	deleteCap := unsupported(CapChatDelete, "Delete conversations", "The assistant is not ready")
+	steerCap := unsupported(CapSteer, "Steer a running reply", "The assistant is not ready")
+	lockCap := unsupported(CapModelLock, "Per-chat model", "The assistant is not ready")
 
 	if stOK && agentReady {
 		progressCap = available(CapToolProgress, "Live tool progress")
@@ -229,11 +229,11 @@ func (c *Client) Discover(ctx context.Context, b Binding) (Inventory, error) {
 	}
 
 	settingsCap := unsupported(CapSettings, "Change backend settings", "Managed by Antares provisioning policy")
-	clarifyCap := unsupported(CapClarify, "Clarification prompts", "Nouride does not expose interactive clarification prompts over control API")
-	regenCap := unsupported(CapRegenerate, "Regenerate an answer", "Nouride has no route to retry an answer; start a new chat instead")
-	editCap := unsupported(CapEditTurn, "Edit an earlier message", "Nouride has no route to branch a chat at an earlier message")
-	rewindCap := unsupported(CapRewind, "Rewind the last turn", "Nouride has no route to remove the last turn")
-	compactCap := unsupported(CapCompaction, "Compact the conversation", "Nouride compacts context automatically; manual compaction route is not exposed")
+	clarifyCap := unsupported(CapClarify, "Clarification prompts", "The assistant does not expose interactive clarification prompts")
+	regenCap := unsupported(CapRegenerate, "Regenerate an answer", "The assistant has no route to retry an answer; start a new chat instead")
+	editCap := unsupported(CapEditTurn, "Edit an earlier message", "The assistant has no route to branch a chat at an earlier message")
+	rewindCap := unsupported(CapRewind, "Rewind the last turn", "The assistant has no route to remove the last turn")
+	compactCap := unsupported(CapCompaction, "Compact the conversation", "The assistant compacts context automatically; manual compaction route is not exposed")
 
 	inv.Capabilities = []Capability{
 		modelsCap, lockCap, settingsCap, toolsetsCap, skillsCap,

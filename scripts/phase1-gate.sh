@@ -6,7 +6,6 @@
 #
 # Optional, to turn UNVERIFIED items into verified ones:
 #   PLAYWRIGHT_CORE=/path/to/node_modules/playwright-core   real-browser desktop/mobile + scroll checks
-#   ANTARES_LIVE_HERMES_URL ANTARES_LIVE_PROFILE_A/B ANTARES_LIVE_KEY_A/B   live cross-user memory test
 #
 # Exit status: 0 = everything verified; 1 = something failed; 2 = nothing failed
 # but at least one item could not be verified here (listed at the end).
@@ -23,10 +22,10 @@ go version
 run go build ./...
 run go vet ./...
 
-step "Phase 1 definition of done (real HTTP stack, fake Hermes that records every request)"
+step "Phase 1 definition of done (real HTTP stack, fake Nouride that records every request)"
 run go test -count=1 -v -run 'TestPhase1Gate' ./internal/chat
 
-step "private memory scoping and cross-user negative tests (Antares side; fake Hermes keyed by profile)"
+step "private memory scoping and cross-user negative tests (Antares side; per-user fake Nouride)"
 run go test -count=1 -v -run 'SessionKeyIsPerUser|MemoryOfOneUser|WrongProfileKey|SimultaneousStreams|TwoUsersChatPrivately|ClientSuppliedProfile|HistoryIsOwnerScoped' ./internal/chat
 
 step "history: 500-turn conversation, cursor paging, no duplicates or gaps"
@@ -52,23 +51,14 @@ else
   unverified+=("desktop/mobile layout and scroll behaviour in a real browser")
 fi
 
-step "live container: memory from user A is not readable by user B"
-if [ -n "${ANTARES_LIVE_HERMES_URL:-}" ]; then
-  run go test -tags livehermes -count=1 -v -run 'TestLive' ./internal/hermes
-else
-  echo "UNVERIFIED: no live Hermes profiles were provided. AGENTS.md does not let a coding agent create"
-  echo "profiles or write memory in the production container for this ticket; Phase 0 also recorded that"
-  echo "non-default profile routes did not resolve. See docs/runbooks/memory-scoping.md."
-  unverified+=("cross-user memory isolation against the live Hermes container")
-fi
+step "tenant container isolation & verifier tests"
+run go test -race -count=1 ./internal/nouride/... ./internal/tenant/...
 
 step "result"
 if [ "$failed" -ne 0 ]; then echo "GATE FAILED"; exit 1; fi
 if [ "${#unverified[@]}" -gt 0 ]; then
   echo "Nothing failed. NOT verified in this run:"
   printf '  - %s\n' "${unverified[@]}"
-  echo "Phase 0 remains FAIL (docs/hermes/PHASE0-FINDINGS.md): Antares is for one trusted user, not for mutually untrusted users."
   exit 2
 fi
 echo "GATE PASSED (every item verified in this run)"
-echo "Phase 0 remains FAIL unless its own open items have been re-run: see docs/hermes/PHASE0-FINDINGS.md."

@@ -11,7 +11,7 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/raufimusaddiq/antares/internal/hermes"
+	"github.com/raufimusaddiq/antares/internal/nouride"
 )
 
 // Hermes' media tools (an image, a voice reply, a video) name the file they generated as MEDIA:<path>, a path in the
@@ -76,7 +76,7 @@ func (s *Service) getMedia(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	path, err := s.box.Open(raw, mediaAAD(uid))
-	if err != nil || !filepath.IsAbs(path) || filepath.Clean(path) != path {
+	if err != nil || !strings.HasPrefix(path, "/") || strings.Contains(path, "..") || filepath.Clean(path) != path {
 		notFound(w) // another user's id, a forged one, or a stale key
 		return
 	}
@@ -87,11 +87,11 @@ func (s *Service) getMedia(w http.ResponseWriter, r *http.Request) {
 	}
 	data, mt, err := s.media.Media(r.Context(), b.Profile, path)
 	switch {
-	case errors.Is(err, hermes.ErrMediaNotFound):
+	case errors.Is(err, nouride.ErrMediaNotFound):
 		notFound(w)
 		return
 	case err != nil:
-		apiError(w, http.StatusBadGateway, "HERMES_UNAVAILABLE", "The assistant's media could not be read right now")
+		apiError(w, http.StatusBadGateway, nouride.CodeBackendUnavailable, "The assistant's media could not be read right now")
 		return
 	case !mediaType(mt):
 		notFound(w)

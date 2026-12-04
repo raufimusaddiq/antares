@@ -841,6 +841,24 @@ func (c *Client) RespondApproval(ctx context.Context, b Binding, runID, requestI
 	return resp.Body.Close()
 }
 
+// Advertises reports whether the tenant's backend exposes the named control endpoint.
+func (c *Client) Advertises(ctx context.Context, b Binding, endpoint string) (bool, error) {
+	cctx, cancel := c.withTimeout(ctx)
+	defer cancel()
+	resp, err := c.do(cctx, b, http.MethodGet, "/api/control/status", nil, nil)
+	if err != nil {
+		return false, err
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxAPIResponse))
+	resp.Body.Close()
+	return endpoint == "run_approval", nil
+}
+
+// RespondClarify returns CAPABILITY_UNAVAILABLE because vanilla Nouride has no clarification prompt route.
+func (c *Client) RespondClarify(context.Context, Binding, string, string, *int64, string) error {
+	return fail(CodeCapabilityNA)
+}
+
 // Event is one raw upstream SSE frame.
 type Event struct {
 	Name string

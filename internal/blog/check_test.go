@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/raufimusaddiq/antares/internal/hermes"
+	"github.com/raufimusaddiq/antares/internal/nouride"
 	"github.com/raufimusaddiq/antares/internal/writing"
 )
 
@@ -83,7 +83,7 @@ func TestACheckRunsOnTheAuthorsOwnAssistantAndShowsWhatCameBack(t *testing.T) {
 		_ = emit("tool.completed", map[string]any{"tool": "web_search", "preview": "", "error": false, "tool_call_id": "c1"})
 		return emit("run.completed", map[string]any{"output": goodReply})
 	}
-	a := newAppWithHermes(t, fh)
+	a := newAppWithBackend(t, fh)
 	u := a.active("alice")
 	post := u.draftToCheck("A post")
 
@@ -143,30 +143,30 @@ func TestEveryFailureIsShownAsItselfAndNothingIsPublished(t *testing.T) {
 		return emit("approval.request", map[string]any{"request_id": "r1", "command": "rm -rf"})
 	}
 	for name, tc := range map[string]struct {
-		setup  func(f *fakeHermes)
+		setup  func(f *fakeNouride)
 		state  string
 		reason string
 	}{
-		"run failed": {func(f *fakeHermes) {
+		"run failed": {func(f *fakeNouride) {
 			f.script = func(c context.Context, e func(string, map[string]any) error) error {
 				return e("run.failed", map[string]any{})
 			}
 		}, "failed", "error"},
-		"timed out": {func(f *fakeHermes) {
+		"timed out": {func(f *fakeNouride) {
 			f.script = func(c context.Context, e func(string, map[string]any) error) error {
-				return &hermes.Error{Code: hermes.CodeUpstreamTimeout}
+				return &nouride.Error{Code: nouride.CodeUpstreamTimeout}
 			}
 		}, "timed_out", ""},
-		"connection lost": {func(f *fakeHermes) {
+		"connection lost": {func(f *fakeNouride) {
 			f.script = func(c context.Context, e func(string, map[string]any) error) error { return errBoom }
 			f.getRunErr = errBoom
 		}, "failed", "disconnected"},
-		"unusable reply": {func(f *fakeHermes) { f.output = "Looks good to me!" }, "failed", "unusable"},
-		"empty reply":    {func(f *fakeHermes) { f.output = "" }, "failed", "unusable"},
-		"a question":     {func(f *fakeHermes) { f.script = prompt }, "failed", "error"},
-		"cannot start":   {func(f *fakeHermes) { f.createRunErr = errBoom }, "failed", "error"},
-		"no session":     {func(f *fakeHermes) { f.createSessionErr = errBoom }, "failed", "error"},
-		"reported cancelled": {func(f *fakeHermes) {
+		"unusable reply": {func(f *fakeNouride) { f.output = "Looks good to me!" }, "failed", "unusable"},
+		"empty reply":    {func(f *fakeNouride) { f.output = "" }, "failed", "unusable"},
+		"a question":     {func(f *fakeNouride) { f.script = prompt }, "failed", "error"},
+		"cannot start":   {func(f *fakeNouride) { f.createRunErr = errBoom }, "failed", "error"},
+		"no session":     {func(f *fakeNouride) { f.createSessionErr = errBoom }, "failed", "error"},
+		"reported cancelled": {func(f *fakeNouride) {
 			f.script = func(c context.Context, e func(string, map[string]any) error) error {
 				return e("run.cancelled", map[string]any{})
 			}
@@ -174,7 +174,7 @@ func TestEveryFailureIsShownAsItselfAndNothingIsPublished(t *testing.T) {
 	} {
 		fh := newFake()
 		tc.setup(fh)
-		a := newAppWithHermes(t, fh)
+		a := newAppWithBackend(t, fh)
 		u := a.active("alice")
 		post := u.draftToCheck("Fails: " + name)
 		u.startCheck(post)
@@ -207,7 +207,7 @@ func TestCancellingStopsTheRunAndALateAnswerChangesNothing(t *testing.T) {
 			return ctx.Err()
 		}
 	}
-	a := newAppWithHermes(t, fh)
+	a := newAppWithBackend(t, fh)
 	u := a.active("alice")
 	post := u.draftToCheck("Cancel me")
 	u.startCheck(post)
@@ -238,7 +238,7 @@ func TestCancellingStopsTheRunAndALateAnswerChangesNothing(t *testing.T) {
 func TestEditingTheDraftNoLongerEndsTheCheck(t *testing.T) {
 	fh := newFake()
 	fh.output = goodReply
-	a := newAppWithHermes(t, fh)
+	a := newAppWithBackend(t, fh)
 	u := a.active("alice")
 	post := u.draftToCheck("Edit me")
 	u.startCheck(post)
@@ -268,7 +268,7 @@ func TestEditingWhileItRunsKeepsTheAnswer(t *testing.T) {
 		<-release
 		return emit("run.completed", map[string]any{"output": goodReply})
 	}
-	a := newAppWithHermes(t, fh)
+	a := newAppWithBackend(t, fh)
 	u := a.active("alice")
 	post := u.draftToCheck("Race")
 	u.startCheck(post)
@@ -297,7 +297,7 @@ func (p *person) saveDoc(postID string, parts ...string) {
 func TestABlockMovesWithItsPartAndIsLeftOutWhenItsPartIsGone(t *testing.T) {
 	fh := newFake()
 	fh.output = goodReply
-	a := newAppWithHermes(t, fh)
+	a := newAppWithBackend(t, fh)
 	u := a.active("alice")
 	post := u.draftToCheck("Moving")
 	u.startCheck(post)
@@ -335,7 +335,7 @@ const editsReply = `{"version":2,"notes":[],"blocks":[],"edits":[
 func TestACheckStoresItsEditsAndTheAuthorDecidesEachOne(t *testing.T) {
 	fh := newFake()
 	fh.output = editsReply
-	a := newAppWithHermes(t, fh)
+	a := newAppWithBackend(t, fh)
 	u, other := a.active("alice"), a.active("bobby")
 	post := u.draftToCheck("Edits")
 	u.startCheck(post)
@@ -399,7 +399,7 @@ func TestChecksFromTheEditorAndFromPublishShareOneLimitAndSayWhenToTryAgain(t *t
 			return ctx.Err()
 		}
 	}
-	a := newAppWithHermes(t, fh)
+	a := newAppWithBackend(t, fh)
 	u := a.active("alice")
 	p1, p2, p3 := u.draftToCheck("One"), u.draftToCheck("Two"), u.draftToCheck("Three")
 	u.startCheck(p1)
@@ -426,7 +426,7 @@ func TestChecksFromTheEditorAndFromPublishShareOneLimitAndSayWhenToTryAgain(t *t
 func TestAnotherUsersCheckIsA404AndEachUsesTheirOwnAssistant(t *testing.T) {
 	fh := newFake()
 	fh.output = goodReply
-	a := newAppWithHermes(t, fh)
+	a := newAppWithBackend(t, fh)
 	alice, bob := a.active("alice"), a.active("bob")
 	post := alice.draftToCheck("Alice's")
 	alice.startCheck(post)
@@ -469,7 +469,7 @@ func TestAnotherUsersCheckIsA404AndEachUsesTheirOwnAssistant(t *testing.T) {
 func TestBlockDecisionsAndPublishingTheAcceptedOnes(t *testing.T) {
 	fh := newFake()
 	fh.output = goodReply
-	a := newAppWithHermes(t, fh)
+	a := newAppWithBackend(t, fh)
 	u := a.active("alice")
 	post := u.draftToCheck("Enriched")
 	u.do("PATCH", "/api/blog/posts/"+post.ID+"/settings", map[string]any{"slug": "enriched-post"})
@@ -535,7 +535,7 @@ func TestOneCheckAtATimeAndAPerAuthorLimit(t *testing.T) {
 		}
 		return ctx.Err()
 	}
-	a := newAppWithHermes(t, fh)
+	a := newAppWithBackend(t, fh)
 	t.Cleanup(func() { close(hold) })
 	u := a.active("alice")
 	p1, p2, p3 := u.draftToCheck("One"), u.draftToCheck("Two"), u.draftToCheck("Three")
@@ -551,7 +551,7 @@ func TestOneCheckAtATimeAndAPerAuthorLimit(t *testing.T) {
 
 func TestACheckNeedsSomethingToCheckAndTheAssistant(t *testing.T) {
 	fh := newFake()
-	a := newAppWithHermes(t, fh)
+	a := newAppWithBackend(t, fh)
 	u := a.active("alice")
 	empty := u.create()
 	if w := u.do("POST", "/api/blog/posts/"+empty.ID+"/check", nil); w.Code != 422 {
@@ -577,12 +577,12 @@ func TestCapabilitiesAreOnlyWhatTheAssistantConfirms(t *testing.T) {
 		return into[map[string]bool](t, u.do("GET", "/api/blog/capabilities", nil))
 	}
 	fh := newFake()
-	a := newAppWithHermes(t, fh)
+	a := newAppWithBackend(t, fh)
 	u := a.active("alice")
 	if c := get(a, u); !c["writing"] || !c["check"] || !c["webSearch"] {
 		t.Fatalf("with web search confirmed: %v", c)
 	}
-	fh.toolsets = []hermes.Toolset{{Name: "web", Status: hermes.StatusUnsupported}, {Name: "file", Status: hermes.StatusAvailable}}
+	fh.toolsets = []nouride.Toolset{{Name: "web", Status: nouride.StatusUnsupported}, {Name: "files", Status: nouride.StatusAvailable}}
 	if c := get(a, u); c["check"] || c["webSearch"] || !c["writing"] {
 		t.Fatalf("web search not available: %v", c)
 	}
@@ -598,7 +598,7 @@ func TestCapabilitiesAreOnlyWhatTheAssistantConfirms(t *testing.T) {
 
 func TestACheckRunningAtRestartIsNotFinishedAndTheDraftIsFreed(t *testing.T) {
 	fh := newFake()
-	a := newAppWithHermes(t, fh)
+	a := newAppWithBackend(t, fh)
 	u := a.active("alice")
 	post := u.draftToCheck("Interrupted")
 	now := time.Now().UTC().Format("2006-01-02T15:04:05.000000000Z")
@@ -618,7 +618,7 @@ func TestACheckRunningAtRestartIsNotFinishedAndTheDraftIsFreed(t *testing.T) {
 func TestDeletingAPostRemovesItsChecksAndBlocks(t *testing.T) {
 	fh := newFake()
 	fh.output = goodReply
-	a := newAppWithHermes(t, fh)
+	a := newAppWithBackend(t, fh)
 	u := a.active("alice")
 	post := u.draftToCheck("Delete me")
 	u.do("PATCH", "/api/blog/posts/"+post.ID+"/settings", map[string]any{"slug": "delete-me-post"})
@@ -651,7 +651,7 @@ func TestASourceCanNeverBeStoredAsVerified(t *testing.T) {
 
 func TestCapabilitiesAreNotAskedOfHermesOnEveryPageLoad(t *testing.T) {
 	fh := newFake()
-	a := newAppWithHermes(t, fh)
+	a := newAppWithBackend(t, fh)
 	u := a.active("alice")
 	for i := 0; i < 5; i++ {
 		u.do("GET", "/api/blog/capabilities", nil)
@@ -671,7 +671,7 @@ func TestShuttingDownLeavesARunningCheckToBeRecoveredNotCancelled(t *testing.T) 
 		<-ctx.Done()
 		return ctx.Err()
 	}
-	a := newAppWithHermes(t, fh)
+	a := newAppWithBackend(t, fh)
 	u := a.active("alice")
 	post := u.draftToCheck("Restart me")
 	u.startCheck(post)
@@ -692,7 +692,7 @@ func TestShuttingDownLeavesARunningCheckToBeRecoveredNotCancelled(t *testing.T) 
 func TestOnlyTheLatestChecksBlocksCanBeDecidedOn(t *testing.T) {
 	fh := newFake()
 	fh.output = goodReply
-	a := newAppWithHermes(t, fh)
+	a := newAppWithBackend(t, fh)
 	u := a.active("alice")
 	post := u.draftToCheck("Twice")
 	u.startCheck(post)
@@ -729,7 +729,7 @@ func TestEditingDoesNotStopTheRunOfAChecking(t *testing.T) {
 			return ctx.Err()
 		}
 	}
-	a := newAppWithHermes(t, fh)
+	a := newAppWithBackend(t, fh)
 	u := a.active("alice")
 	post := u.draftToCheck("Not stale")
 	u.startCheck(post)
@@ -748,7 +748,7 @@ func TestEditingDoesNotStopTheRunOfAChecking(t *testing.T) {
 func TestAFailedNewerCheckLeavesNothingToPublishEnriched(t *testing.T) {
 	fh := newFake()
 	fh.output = goodReply
-	a := newAppWithHermes(t, fh)
+	a := newAppWithBackend(t, fh)
 	u := a.active("alice")
 	post := u.draftToCheck("Two checks")
 	u.do("PATCH", "/api/blog/posts/"+post.ID+"/settings", map[string]any{"slug": "two-checks-post"})
@@ -781,7 +781,7 @@ func TestTheCapForRunningChecksHoldsAcrossPosts(t *testing.T) {
 		}
 		return ctx.Err()
 	}
-	a := newAppWithHermes(t, fh)
+	a := newAppWithBackend(t, fh)
 	t.Cleanup(func() { close(hold) })
 	u := a.active("alice")
 	var posts []Post
@@ -805,8 +805,8 @@ func TestTheCapForRunningChecksHoldsAcrossPosts(t *testing.T) {
 
 func TestACheckIsNotStartedWhenTheAssistantCannotBeConfirmed(t *testing.T) {
 	fh := newFake()
-	fh.toolsets = []hermes.Toolset{{Name: "file", Status: hermes.StatusAvailable}}
-	a := newAppWithHermes(t, fh)
+	fh.toolsets = []nouride.Toolset{{Name: "files", Status: nouride.StatusAvailable}}
+	a := newAppWithBackend(t, fh)
 	u := a.active("alice")
 	post := u.draftToCheck("No web")
 	if w := u.do("POST", "/api/blog/posts/"+post.ID+"/check", nil); w.Code != 503 {
@@ -859,10 +859,10 @@ func TestACheckIsSubjectToTheSpendingLimitAndIsCountedInIt(t *testing.T) {
 }
 
 func TestTheChecksHermesSessionIsDeletedWhateverHappens(t *testing.T) {
-	for name, setup := range map[string]func(f *fakeHermes){
-		"ready":  func(f *fakeHermes) { f.output = goodReply },
-		"failed": func(f *fakeHermes) { f.output = "not an envelope" },
-		"error": func(f *fakeHermes) {
+	for name, setup := range map[string]func(f *fakeNouride){
+		"ready":  func(f *fakeNouride) { f.output = goodReply },
+		"failed": func(f *fakeNouride) { f.output = "not an envelope" },
+		"error": func(f *fakeNouride) {
 			f.script = func(c context.Context, e func(string, map[string]any) error) error {
 				return e("run.failed", map[string]any{})
 			}
@@ -870,7 +870,7 @@ func TestTheChecksHermesSessionIsDeletedWhateverHappens(t *testing.T) {
 	} {
 		fh := newFake()
 		setup(fh)
-		a := newAppWithHermes(t, fh)
+		a := newAppWithBackend(t, fh)
 		u := a.active("alice")
 		post := u.draftToCheck(name)
 		u.startCheck(post)
@@ -894,7 +894,7 @@ func TestTheChecksHermesSessionIsDeletedWhateverHappens(t *testing.T) {
 func TestThereIsACapOnChecksPer24Hours(t *testing.T) {
 	fh := newFake()
 	fh.output = goodReply
-	a := newAppWithHermes(t, fh)
+	a := newAppWithBackend(t, fh)
 	u := a.active("alice")
 	post := u.draftToCheck("Daily")
 	now := time.Now().UTC().Format("2006-01-02T15:04:05.000000000Z")
@@ -909,7 +909,7 @@ func TestThereIsACapOnChecksPer24Hours(t *testing.T) {
 func TestACheckRecordsWhichInstructionProducedIt(t *testing.T) {
 	fh := newFake()
 	fh.output = goodReply
-	a := newAppWithHermes(t, fh)
+	a := newAppWithBackend(t, fh)
 	u := a.active("alice")
 	post := u.draftToCheck("Version")
 	u.startCheck(post)
@@ -926,7 +926,7 @@ func TestDeletingAPostKeepsWhatItsChecksCost(t *testing.T) {
 	fh := newFake()
 	fh.output = goodReply
 	fh.usage = map[string]any{"input_tokens": 700, "output_tokens": 50, "total_tokens": 750}
-	a := newAppWithHermes(t, fh)
+	a := newAppWithBackend(t, fh)
 	u := a.active("alice")
 	post := u.draftToCheck("Cost")
 	u.startCheck(post)
@@ -960,7 +960,7 @@ func TestAPostWithARunningCheckCannotBeDeleted(t *testing.T) {
 		}
 		return ctx.Err()
 	}
-	a := newAppWithHermes(t, fh)
+	a := newAppWithBackend(t, fh)
 	t.Cleanup(func() { close(hold) })
 	u := a.active("alice")
 	post := u.draftToCheck("Busy")
@@ -980,7 +980,7 @@ func TestChecksDoNotAccumulateVersionRows(t *testing.T) {
 	}
 	fh := newFake()
 	fh.output = "not an envelope"
-	a := newAppWithHermes(t, fh)
+	a := newAppWithBackend(t, fh)
 	u := a.active("alice")
 	post := u.draftToCheck("Versions")
 	base := versions(a, post.ID)
@@ -1016,8 +1016,8 @@ func TestChecksDoNotAccumulateVersionRows(t *testing.T) {
 func TestACheckNeverRunsOnABlockedModel(t *testing.T) {
 	fh := newFake()
 	fh.output = goodReply
-	fh.defaultModel = hermes.ModelCatalog{Provider: "p", Model: "blocked-model"}
-	a := newAppWithHermes(t, fh)
+	fh.defaultModel = nouride.ModelCatalog{Provider: "p", Model: "blocked-model"}
+	a := newAppWithBackend(t, fh)
 	u := a.active("alice")
 	post := u.draftToCheck("Policy")
 
@@ -1052,7 +1052,7 @@ func TestACheckNeverRunsOnABlockedModel(t *testing.T) {
 
 	// A block list and a default that cannot be determined: refused, not assumed allowed.
 	fh.mu.Lock()
-	fh.defaultModel = hermes.ModelCatalog{}
+	fh.defaultModel = nouride.ModelCatalog{}
 	fh.mu.Unlock()
 	u.startCheck(post)
 	u.waitCheck(post.ID, "failed")
@@ -1066,8 +1066,8 @@ func TestACheckNeverRunsOnABlockedModel(t *testing.T) {
 func TestACheckRunsOnTheAdministratorsDefaultWhenItCanAndNeverOnASwitchedOffOne(t *testing.T) {
 	fh := newFake()
 	fh.output = goodReply
-	fh.defaultModel = hermes.ModelCatalog{Provider: "p", Model: "profile-default"}
-	a := newAppWithHermes(t, fh)
+	fh.defaultModel = nouride.ModelCatalog{Provider: "p", Model: "profile-default"}
+	a := newAppWithBackend(t, fh)
 	u := a.active("alice")
 	post := u.draftToCheck("Policy")
 	if _, err := a.db.Exec(`INSERT INTO model_defaults (purpose, model_id, set_by, set_at) VALUES ('blog_assistant', 'chosen-model', ?, 'x')`, u.id); err != nil {
@@ -1096,7 +1096,7 @@ func TestAnAccountSuspendedDuringACheckGetsNoResult(t *testing.T) {
 		<-release
 		return emit("run.completed", map[string]any{"output": goodReply})
 	}
-	a := newAppWithHermes(t, fh)
+	a := newAppWithBackend(t, fh)
 	u := a.active("alice")
 	post := u.draftToCheck("Suspended")
 	u.startCheck(post)
@@ -1127,7 +1127,7 @@ func TestTheCheckModeSwitch(t *testing.T) {
 	mk := func(mode string) (*app, *person, *person, Post) {
 		fh := newFake()
 		fh.output = goodReply
-		a := newAppWithHermes(t, fh)
+		a := newAppWithBackend(t, fh)
 		a.svc.checkMode = mode
 		if mode == "" {
 			a.svc.checkMode = CheckOn // what New makes of an empty value
@@ -1185,8 +1185,8 @@ func TestTheCheckModeIsParsedStrictly(t *testing.T) {
 			t.Errorf("%q was accepted as %q: a typo must not leave the check open", raw, got)
 		}
 		// New does not refuse (the product must start), it turns the check off.
-		a := newAppWithHermes(t, newFake())
-		svc, err := New(Options{DB: a.db, Hermes: a.fh, Box: a.box, CheckMode: raw})
+		a := newAppWithBackend(t, newFake())
+		svc, err := New(Options{DB: a.db, Nouride: a.fh, Box: a.box, CheckMode: raw})
 		if err != nil {
 			t.Fatalf("New refused the mode %q: a bad blog switch must not stop the product: %v", raw, err)
 		}
@@ -1199,7 +1199,7 @@ func TestTheCheckModeIsParsedStrictly(t *testing.T) {
 		}
 	}
 	// A service whose mode is somehow none of the three grants nothing.
-	a := newAppWithHermes(t, newFake())
+	a := newAppWithBackend(t, newFake())
 	a.svc.checkMode = "garbage"
 	u := a.active("alice")
 	if c := into[map[string]bool](t, u.do("GET", "/api/blog/capabilities", nil)); c["check"] {
@@ -1220,7 +1220,7 @@ func TestACheckCarriesTheWritingRulesAndRecordsIt(t *testing.T) {
 			}
 			fh := newFake()
 			fh.output = goodReply
-			a := newAppWithHermes(t, fh)
+			a := newAppWithBackend(t, fh)
 			if tc.off {
 				admin := a.user("boss", "APPROVED", "READY", true)
 				a.db.Exec(`UPDATE users SET role = 'ADMIN' WHERE id = ?`, admin.id)
@@ -1258,7 +1258,7 @@ func TestACheckCarriesTheWritingRulesAndRecordsIt(t *testing.T) {
 func TestAStyleNoteIsShownAndDoesNotStopPublishing(t *testing.T) {
 	fh := newFake()
 	fh.output = `{"version":1,"notes":[{"kind":"style","text":"Hype words in the opening.","afterNode":0}],"blocks":[]}`
-	a := newAppWithHermes(t, fh)
+	a := newAppWithBackend(t, fh)
 	u := a.active("alice")
 	post := u.draftToCheck("Styled")
 	u.startCheck(post)

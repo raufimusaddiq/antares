@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/raufimusaddiq/antares/internal/hermes"
+	"github.com/raufimusaddiq/antares/internal/nouride"
 	"github.com/raufimusaddiq/antares/internal/secrets"
 	"github.com/raufimusaddiq/antares/internal/store"
 )
@@ -42,15 +42,15 @@ func (c *clock) Add(d time.Duration) {
 
 type fakeHelper struct {
 	mu        sync.Mutex
-	provision func(slug string, call int) (hermes.Credential, error)
-	rotate    func(slug string) (hermes.Credential, error)
+	provision func(slug string, call int) (nouride.Credential, error)
+	rotate    func(slug string) (nouride.Credential, error)
 	provCalls int
 	rotCalls  int
 	slugs     []string
 	toolsets  [][]string // the tool policy each call carried
 }
 
-func (f *fakeHelper) Provision(ctx context.Context, slug string, p hermes.Policy) (hermes.Credential, error) {
+func (f *fakeHelper) Provision(ctx context.Context, slug string, p nouride.Policy) (nouride.Credential, error) {
 	f.mu.Lock()
 	f.toolsets = append(f.toolsets, p.Toolsets)
 	f.provCalls++
@@ -61,14 +61,14 @@ func (f *fakeHelper) Provision(ctx context.Context, slug string, p hermes.Policy
 	return fn(slug, n)
 }
 
-func (f *fakeHelper) Rotate(ctx context.Context, slug string, p hermes.Policy) (hermes.Credential, error) {
+func (f *fakeHelper) Rotate(ctx context.Context, slug string, p nouride.Policy) (nouride.Credential, error) {
 	f.mu.Lock()
 	f.toolsets = append(f.toolsets, p.Toolsets)
 	f.rotCalls++
 	fn := f.rotate
 	f.mu.Unlock()
 	if fn == nil {
-		return hermes.Credential{}, errors.New("unexpected rotate")
+		return nouride.Credential{}, errors.New("unexpected rotate")
 	}
 	return fn(slug)
 }
@@ -79,19 +79,19 @@ func (f *fakeHelper) counts() (int, int) {
 	return f.provCalls, f.rotCalls
 }
 
-func issues(key string) func(string, int) (hermes.Credential, error) {
-	return func(slug string, _ int) (hermes.Credential, error) {
-		return hermes.Credential{Profile: slug, Key: key}, nil
+func issues(key string) func(string, int) (nouride.Credential, error) {
+	return func(slug string, _ int) (nouride.Credential, error) {
+		return nouride.Credential{Profile: slug, Key: key}, nil
 	}
 }
 
 type fakeVerifier struct {
 	mu      sync.Mutex
-	report  func(hermes.Target) hermes.Report
-	targets []hermes.Target
+	report  func(nouride.Target) nouride.Report
+	targets []nouride.Target
 }
 
-func (v *fakeVerifier) Verify(ctx context.Context, t hermes.Target) hermes.Report {
+func (v *fakeVerifier) Verify(ctx context.Context, t nouride.Target) nouride.Report {
 	v.mu.Lock()
 	v.targets = append(v.targets, t)
 	fn := v.report
@@ -99,13 +99,13 @@ func (v *fakeVerifier) Verify(ctx context.Context, t hermes.Target) hermes.Repor
 	return fn(t)
 }
 
-func pass(hermes.Target) hermes.Report {
-	return hermes.Report{{Check: hermes.CheckEndpoint, Passed: true}, {Check: hermes.CheckToolsets, Passed: true}}
+func pass(nouride.Target) nouride.Report {
+	return nouride.Report{{Check: nouride.CheckEndpoint, Passed: true}, {Check: nouride.CheckToolsets, Passed: true}}
 }
 
-func failing(check, reason string) func(hermes.Target) hermes.Report {
-	return func(hermes.Target) hermes.Report {
-		return hermes.Report{{Check: hermes.CheckEndpoint, Passed: true}, {Check: check, Passed: false, Reason: reason}}
+func failing(check, reason string) func(nouride.Target) nouride.Report {
+	return func(nouride.Target) nouride.Report {
+		return nouride.Report{{Check: nouride.CheckEndpoint, Passed: true}, {Check: check, Passed: false, Reason: reason}}
 	}
 }
 
@@ -138,8 +138,8 @@ func newRig(t *testing.T) *rig {
 		t.Fatal(err)
 	}
 	r := &rig{t: t, db: db, path: path, box: box, clk: &clock{t: time.Date(2026, 5, 6, 7, 8, 9, 0, time.UTC)},
-		h: &fakeHelper{provision: issues(keyOne), rotate: func(slug string) (hermes.Credential, error) {
-			return hermes.Credential{Profile: slug, Key: keyTwo}, nil
+		h: &fakeHelper{provision: issues(keyOne), rotate: func(slug string) (nouride.Credential, error) {
+			return nouride.Credential{Profile: slug, Key: keyTwo}, nil
 		}}, v: &fakeVerifier{report: pass}}
 	r.svc, err = New(Options{DB: db, Box: box, Helper: r.h, Verifier: r.v, Now: r.clk.Now, MaxAttempts: 3, BaseBackoff: 15 * time.Second,
 		ToolPolicy: func(ctx context.Context) ([]string, string, error) { return store.TenantToolPolicy(ctx, db) }})
@@ -241,7 +241,7 @@ func TestPlaintextKeyNeverReachesTheDatabaseFiles(t *testing.T) {
 	// A failed verification writes a detail and audit row too; none may hold the key.
 	r.db.Exec(`UPDATE users SET tenant_status = 'CONFIGURING' WHERE id = ?`, u)
 	r.db.Exec(`UPDATE tenant_bindings SET status = 'CONFIGURING' WHERE user_id = ?`, u)
-	r.v.report = failing(hermes.CheckToolsets, "boundary-crossing toolset terminal is enabled")
+	r.v.report = failing(nouride.CheckToolsets, "boundary-crossing toolset exec is enabled")
 	r.svc.Process(context.Background(), u)
 	rows, err := r.db.Query(`SELECT name FROM sqlite_master WHERE type = 'table'`)
 	if err != nil {
@@ -284,8 +284,8 @@ func TestPlaintextKeyNeverReachesTheDatabaseFiles(t *testing.T) {
 func TestHelperOutageLeavesFailedWithReasonThenRecoversWithBackoff(t *testing.T) {
 	r := newRig(t)
 	u := r.approved("u1")
-	r.h.provision = func(string, int) (hermes.Credential, error) {
-		return hermes.Credential{}, &hermes.Failure{Class: hermes.ErrRetryable, Detail: "provisioning helper unreachable"}
+	r.h.provision = func(string, int) (nouride.Credential, error) {
+		return nouride.Credential{}, &nouride.Failure{Class: nouride.ErrRetryable, Detail: "provisioning helper unreachable"}
 	}
 	if err := r.svc.Process(context.Background(), u); err != nil {
 		t.Fatal(err)
@@ -329,8 +329,8 @@ func TestBackoffGrowsAndIsBounded(t *testing.T) {
 func TestRetriesStopAfterTheBudgetAndAnAdminRequeueRestartsThem(t *testing.T) {
 	r := newRig(t)
 	u := r.approved("u1")
-	r.h.provision = func(string, int) (hermes.Credential, error) {
-		return hermes.Credential{}, &hermes.Failure{Class: hermes.ErrRetryable, Detail: "provisioning helper failed"}
+	r.h.provision = func(string, int) (nouride.Credential, error) {
+		return nouride.Credential{}, &nouride.Failure{Class: nouride.ErrRetryable, Detail: "provisioning helper failed"}
 	}
 	for i := 0; i < 3; i++ {
 		r.clk.Add(11 * time.Minute)
@@ -368,8 +368,8 @@ func TestRetriesStopAfterTheBudgetAndAnAdminRequeueRestartsThem(t *testing.T) {
 func TestPermanentHelperFailureNeedsAnOperatorAndExposesOnlyTheFixedReason(t *testing.T) {
 	r := newRig(t)
 	u := r.approved("u1")
-	r.h.provision = func(string, int) (hermes.Credential, error) {
-		return hermes.Credential{}, &hermes.Failure{Class: hermes.ErrPermanent, Detail: "provisioning helper refused our token"}
+	r.h.provision = func(string, int) (nouride.Credential, error) {
+		return nouride.Credential{}, &nouride.Failure{Class: nouride.ErrPermanent, Detail: "provisioning helper refused our token"}
 	}
 	r.svc.Process(context.Background(), u)
 	got := r.view(u)
@@ -384,8 +384,8 @@ func TestPermanentHelperFailureNeedsAnOperatorAndExposesOnlyTheFixedReason(t *te
 	}
 	// A raw, unclassified error never reaches the stored reason.
 	u2 := r.approved("u2")
-	r.h.provision = func(string, int) (hermes.Credential, error) {
-		return hermes.Credential{}, errors.New("docker exec failed: API_SERVER_KEY=" + keyTwo)
+	r.h.provision = func(string, int) (nouride.Credential, error) {
+		return nouride.Credential{}, errors.New("docker exec failed: API_SERVER_KEY=" + keyTwo)
 	}
 	r.svc.Process(context.Background(), u2)
 	if d := r.view(u2).TenantDetail; strings.Contains(d, keyTwo) || d != "provisioning helper failed" {
@@ -396,7 +396,7 @@ func TestPermanentHelperFailureNeedsAnOperatorAndExposesOnlyTheFixedReason(t *te
 func TestVerificationFailureNeverReachesReadyAndReusesTheStoredBinding(t *testing.T) {
 	r := newRig(t)
 	u := r.approved("u1")
-	r.v.report = failing(hermes.CheckIsolation, "tenant key is accepted by another tenant's profile")
+	r.v.report = failing(nouride.CheckIsolation, "tenant key is accepted by another tenant's profile")
 	if err := r.svc.Process(context.Background(), u); err != nil {
 		t.Fatal(err)
 	}
@@ -423,7 +423,7 @@ func TestVerificationFailureNeverReachesReadyAndReusesTheStoredBinding(t *testin
 }
 
 func TestEachVerificationCheckFailureBlocksReady(t *testing.T) {
-	for _, check := range []string{hermes.CheckEndpoint, hermes.CheckIdentity, hermes.CheckIsolation, hermes.CheckSessions, hermes.CheckToolsets, hermes.CheckMemory} {
+	for _, check := range []string{nouride.CheckEndpoint, nouride.CheckIdentity, nouride.CheckIsolation, nouride.CheckSessions, nouride.CheckToolsets, nouride.CheckMemory} {
 		r := newRig(t)
 		u := r.approved("u1")
 		r.v.report = failing(check, "x")
@@ -436,7 +436,7 @@ func TestEachVerificationCheckFailureBlocksReady(t *testing.T) {
 	// An empty report (a verifier that checked nothing) is a failure too.
 	r := newRig(t)
 	u := r.approved("u1")
-	r.v.report = func(hermes.Target) hermes.Report { return nil }
+	r.v.report = func(nouride.Target) nouride.Report { return nil }
 	r.svc.Process(context.Background(), u)
 	if got := r.view(u); got.TenantStatus != "FAILED" || got.TenantDetail == "" {
 		t.Fatalf("empty report: %+v", got)
@@ -448,9 +448,9 @@ func TestEachVerificationCheckFailureBlocksReady(t *testing.T) {
 func TestLostResponseRecoversByRotatingTheKey(t *testing.T) {
 	r := newRig(t)
 	u := r.approved("u1")
-	r.h.provision = func(string, int) (hermes.Credential, error) { return hermes.Credential{}, hermes.ErrKeyExists }
-	r.h.rotate = func(slug string) (hermes.Credential, error) {
-		return hermes.Credential{Profile: slug, Key: keyTwo}, nil
+	r.h.provision = func(string, int) (nouride.Credential, error) { return nouride.Credential{}, nouride.ErrKeyExists }
+	r.h.rotate = func(slug string) (nouride.Credential, error) {
+		return nouride.Credential{Profile: slug, Key: keyTwo}, nil
 	}
 	if err := r.svc.Process(context.Background(), u); err != nil {
 		t.Fatal(err)
@@ -467,9 +467,9 @@ func TestLostResponseRecoversByRotatingTheKey(t *testing.T) {
 	// If the rotation fails too, the user is FAILED, not READY and not stuck.
 	r2 := newRig(t)
 	u2 := r2.approved("u1")
-	r2.h.provision = func(string, int) (hermes.Credential, error) { return hermes.Credential{}, hermes.ErrKeyExists }
-	r2.h.rotate = func(string) (hermes.Credential, error) {
-		return hermes.Credential{}, &hermes.Failure{Class: hermes.ErrRetryable, Detail: "provisioning helper failed"}
+	r2.h.provision = func(string, int) (nouride.Credential, error) { return nouride.Credential{}, nouride.ErrKeyExists }
+	r2.h.rotate = func(string) (nouride.Credential, error) {
+		return nouride.Credential{}, &nouride.Failure{Class: nouride.ErrRetryable, Detail: "provisioning helper failed"}
 	}
 	r2.svc.Process(context.Background(), u2)
 	if got := r2.view(u2); got.TenantStatus != "FAILED" {
@@ -482,10 +482,10 @@ func TestDuplicateKicksProvisionOnce(t *testing.T) {
 	u := r.approved("u1")
 	started, release := make(chan struct{}), make(chan struct{})
 	var once sync.Once
-	r.h.provision = func(slug string, _ int) (hermes.Credential, error) {
+	r.h.provision = func(slug string, _ int) (nouride.Credential, error) {
 		once.Do(func() { close(started) })
 		<-release
-		return hermes.Credential{Profile: slug, Key: keyOne}, nil
+		return nouride.Credential{Profile: slug, Key: keyOne}, nil
 	}
 	for i := 0; i < 6; i++ {
 		r.svc.Kick(u)
@@ -531,10 +531,10 @@ func TestSuspensionWhileTheHelperRunsLeavesTheTenantUnusable(t *testing.T) {
 	r := newRig(t)
 	u := r.approved("u1")
 	in, release := make(chan struct{}), make(chan struct{})
-	r.h.provision = func(slug string, _ int) (hermes.Credential, error) {
+	r.h.provision = func(slug string, _ int) (nouride.Credential, error) {
 		close(in)
 		<-release
-		return hermes.Credential{Profile: slug, Key: keyOne}, nil
+		return nouride.Credential{Profile: slug, Key: keyOne}, nil
 	}
 	done := make(chan error, 1)
 	go func() { done <- r.svc.Process(context.Background(), u) }()
@@ -562,7 +562,7 @@ func TestSuspensionWhileVerifyingCannotUnlock(t *testing.T) {
 	r := newRig(t)
 	u := r.approved("u1")
 	in, release := make(chan struct{}), make(chan struct{})
-	r.v.report = func(hermes.Target) hermes.Report { close(in); <-release; return pass(hermes.Target{}) }
+	r.v.report = func(nouride.Target) nouride.Report { close(in); <-release; return pass(nouride.Target{}) }
 	done := make(chan error, 1)
 	go func() { done <- r.svc.Process(context.Background(), u) }()
 	<-in
@@ -627,7 +627,7 @@ func TestSecondTenantIsVerifiedAgainstTheFirstAsASibling(t *testing.T) {
 func TestRotationRepairsAnUnreadableStoredCredential(t *testing.T) {
 	r := newRig(t)
 	u := r.approved("u1")
-	r.v.report = failing(hermes.CheckEndpoint, "x")
+	r.v.report = failing(nouride.CheckEndpoint, "x")
 	r.svc.Process(context.Background(), u)
 	other, _ := secrets.New(bytes.Repeat([]byte{9}, 32)) // the master key changed
 	svc, _ := New(Options{DB: r.db, Box: other, Helper: r.h, Verifier: r.v, Now: r.clk.Now, MaxAttempts: 3})
@@ -679,10 +679,10 @@ func TestShutdownWaitsForRunsAndAnInterruptedRunResumesAfterItsLease(t *testing.
 	u := r.approved("u1")
 	in := make(chan struct{})
 	var inOnce sync.Once
-	r.h.provision = func(slug string, _ int) (hermes.Credential, error) {
+	r.h.provision = func(slug string, _ int) (nouride.Credential, error) {
 		inOnce.Do(func() { close(in) })
 		time.Sleep(20 * time.Millisecond)
-		return hermes.Credential{}, &hermes.Failure{Class: hermes.ErrRetryable, Detail: "provisioning helper unreachable"}
+		return nouride.Credential{}, &nouride.Failure{Class: nouride.ErrRetryable, Detail: "provisioning helper unreachable"}
 	}
 	r.svc.Kick(u)
 	<-in
@@ -705,7 +705,7 @@ func TestNewRequiresEveryDependency(t *testing.T) {
 }
 
 // A run is a helper call plus a verification; its budget must cover both,
-// derived from the probe count and timeouts in internal/hermes. It covers one
+// derived from the probe count and timeouts in internal/nouride. It covers one
 // helper call, not the Provision-then-Rotate pair at full timeout: the 409 that
 // triggers Rotate is a fast path, and a run cut at runBudget is retried via the
 // lease, which must outlast runBudget so it never expires under a run still working.
@@ -713,10 +713,10 @@ func TestRunBudgetCoversHelperAndProbes(t *testing.T) {
 	if lease <= runBudget {
 		t.Fatalf("lease %v must exceed runBudget %v", lease, runBudget)
 	}
-	need := hermes.HelperTimeout + hermes.MaxVerifyProbes*hermes.ProbeTimeout
+	need := nouride.HelperTimeout + nouride.MaxVerifyProbes*nouride.ProbeTimeout
 	if runBudget <= need {
 		t.Fatalf("runBudget %v must exceed helper %v + %d probes x %v = %v",
-			runBudget, hermes.HelperTimeout, hermes.MaxVerifyProbes, hermes.ProbeTimeout, need)
+			runBudget, nouride.HelperTimeout, nouride.MaxVerifyProbes, nouride.ProbeTimeout, need)
 	}
 }
 
@@ -726,9 +726,9 @@ func TestRequeueRepairsToolsetPolicy(t *testing.T) {
 			r := newRig(t)
 			u := r.approved("u1")
 			policyApplied := false
-			r.v.report = func(target hermes.Target) hermes.Report {
+			r.v.report = func(target nouride.Target) nouride.Report {
 				if !policyApplied {
-					return hermes.Report{{Check: hermes.CheckToolsets, Reason: "boundary-crossing toolset browser is enabled", Remediation: hermes.ReapplyToolsetPolicy}}
+					return nouride.Report{{Check: nouride.CheckToolsets, Reason: "boundary-crossing tool exec is enabled", Remediation: nouride.ReapplyToolsetPolicy}}
 				}
 				if target.Key != keyTwo {
 					t.Fatal("verification used the old key")
@@ -738,9 +738,9 @@ func TestRequeueRepairsToolsetPolicy(t *testing.T) {
 			if err := r.svc.Process(context.Background(), u); err != nil {
 				t.Fatal(err)
 			}
-			r.h.rotate = func(slug string) (hermes.Credential, error) {
+			r.h.rotate = func(slug string) (nouride.Credential, error) {
 				policyApplied = true
-				return hermes.Credential{Profile: slug, Key: keyTwo}, nil
+				return nouride.Credential{Profile: slug, Key: keyTwo}, nil
 			}
 			if _, err := store.RequeueTenant(context.Background(), r.db, r.admin, u, mode, "r", r.clk.Now()); err != nil {
 				t.Fatal(err)
@@ -758,8 +758,8 @@ func TestRequeueRepairsToolsetPolicy(t *testing.T) {
 func TestDeterministicPolicyFailureStopsWithAttentionWithoutSpendingBudget(t *testing.T) {
 	r := newRig(t)
 	u := r.approved("u1")
-	r.v.report = func(hermes.Target) hermes.Report {
-		return hermes.Report{{Check: hermes.CheckToolsets, Reason: "boundary-crossing toolset browser is enabled", Remediation: hermes.ReapplyToolsetPolicy}}
+	r.v.report = func(nouride.Target) nouride.Report {
+		return nouride.Report{{Check: nouride.CheckToolsets, Reason: "boundary-crossing tool exec is enabled", Remediation: nouride.ReapplyToolsetPolicy}}
 	}
 	for _, mode := range []string{"", store.RequeueVerify} {
 		if mode != "" {
@@ -808,8 +808,8 @@ func TestLostRotationResponseRecoversOnRetry(t *testing.T) {
 	if _, err := store.RequeueTenant(ctx, r.db, r.admin, u, store.RequeueVerify, "r", r.clk.Now()); err != nil {
 		t.Fatal(err)
 	}
-	r.h.rotate = func(string) (hermes.Credential, error) {
-		return hermes.Credential{}, &hermes.Failure{Class: hermes.ErrRetryable, Detail: "provisioning helper unreachable"}
+	r.h.rotate = func(string) (nouride.Credential, error) {
+		return nouride.Credential{}, &nouride.Failure{Class: nouride.ErrRetryable, Detail: "provisioning helper unreachable"}
 	}
 	if err := r.svc.Process(ctx, u); err != nil {
 		t.Fatal(err)
@@ -817,8 +817,8 @@ func TestLostRotationResponseRecoversOnRetry(t *testing.T) {
 	if got := r.view(u); got.TenantStatus != "FAILED" || got.TenantAttempts != 1 {
 		t.Fatalf("lost response: %+v", got)
 	}
-	r.h.rotate = func(slug string) (hermes.Credential, error) {
-		return hermes.Credential{Profile: slug, Key: keyTwo}, nil
+	r.h.rotate = func(slug string) (nouride.Credential, error) {
+		return nouride.Credential{Profile: slug, Key: keyTwo}, nil
 	}
 	r.clk.Add(time.Minute)
 	if err := r.svc.Process(ctx, u); err != nil {
@@ -846,11 +846,11 @@ func TestSuspensionDuringPolicyRepairCannotUnlock(t *testing.T) {
 	if _, err := store.RequeueTenant(ctx, r.db, r.admin, u, store.RequeueVerify, "r", r.clk.Now()); err != nil {
 		t.Fatal(err)
 	}
-	r.h.rotate = func(slug string) (hermes.Credential, error) {
+	r.h.rotate = func(slug string) (nouride.Credential, error) {
 		if _, err := store.Decide(ctx, r.db, r.admin, u, store.ActionSuspend, "test", "r", r.clk.Now()); err != nil {
 			t.Fatal(err)
 		}
-		return hermes.Credential{Profile: slug, Key: keyTwo}, nil
+		return nouride.Credential{Profile: slug, Key: keyTwo}, nil
 	}
 	if err := r.svc.Process(ctx, u); err != nil {
 		t.Fatal(err)
@@ -899,12 +899,12 @@ func TestExistingBindingRecoversMissingHostProfileOrKey(t *testing.T) {
 					json.NewEncoder(w).Encode(map[string]string{"profile": body.Slug, "key": keyTwo})
 				}))
 				defer srv.Close()
-				h, err := hermes.NewHelper(srv.URL, "fabricated-helper-token-0123456789abcdef", srv.Client())
+				h, err := nouride.NewHelper(srv.URL, "fabricated-helper-token-0123456789abcdef", srv.Client())
 				if err != nil {
 					t.Fatal(err)
 				}
 				r.svc.helper = h
-				r.v.report = func(target hermes.Target) hermes.Report {
+				r.v.report = func(target nouride.Target) nouride.Report {
 					if target.Profile != before.Profile || target.Key != keyTwo || target.Fresh {
 						t.Fatal("verification lost profile, new credential or verification history")
 					}
@@ -938,10 +938,10 @@ func TestMixedVerificationFailureNamesOnlyTheDeterministicCheck(t *testing.T) {
 	for _, policyFirst := range []bool{false, true} {
 		r := newRig(t)
 		u := r.approved("u1")
-		r.v.report = func(hermes.Target) hermes.Report {
-			report := hermes.Report{
-				{Check: hermes.CheckEndpoint, Reason: "models endpoint did not answer"},
-				{Check: hermes.CheckToolsets, Reason: "boundary-crossing toolset browser is enabled", Remediation: hermes.ReapplyToolsetPolicy},
+		r.v.report = func(nouride.Target) nouride.Report {
+			report := nouride.Report{
+				{Check: nouride.CheckEndpoint, Reason: "models endpoint did not answer"},
+				{Check: nouride.CheckToolsets, Reason: "boundary-crossing tool exec is enabled", Remediation: nouride.ReapplyToolsetPolicy},
 			}
 			if policyFirst {
 				report[0], report[1] = report[1], report[0]
@@ -969,10 +969,10 @@ func TestProvisionFallbackStillRequiresVerification(t *testing.T) {
 	if err := r.svc.Process(ctx, u); err != nil {
 		t.Fatal(err)
 	}
-	r.h.rotate = func(string) (hermes.Credential, error) { return hermes.Credential{}, hermes.ErrNotProvisioned }
+	r.h.rotate = func(string) (nouride.Credential, error) { return nouride.Credential{}, nouride.ErrNotProvisioned }
 	r.h.provision = issues(keyTwo)
-	r.v.report = func(hermes.Target) hermes.Report {
-		return hermes.Report{{Check: hermes.CheckToolsets, Reason: "boundary-crossing toolset browser is enabled", Remediation: hermes.ReapplyToolsetPolicy}}
+	r.v.report = func(nouride.Target) nouride.Report {
+		return nouride.Report{{Check: nouride.CheckToolsets, Reason: "boundary-crossing tool exec is enabled", Remediation: nouride.ReapplyToolsetPolicy}}
 	}
 	if _, err := store.RequeueTenant(ctx, r.db, r.admin, u, store.RequeueProvision, "r", r.clk.Now()); err != nil {
 		t.Fatal(err)
@@ -995,8 +995,8 @@ func TestProvisionFallbackConflictWaitsForNextRun(t *testing.T) {
 	if err := r.svc.Process(ctx, u); err != nil {
 		t.Fatal(err)
 	}
-	r.h.rotate = func(string) (hermes.Credential, error) { return hermes.Credential{}, hermes.ErrNotProvisioned }
-	r.h.provision = func(string, int) (hermes.Credential, error) { return hermes.Credential{}, hermes.ErrKeyExists }
+	r.h.rotate = func(string) (nouride.Credential, error) { return nouride.Credential{}, nouride.ErrNotProvisioned }
+	r.h.provision = func(string, int) (nouride.Credential, error) { return nouride.Credential{}, nouride.ErrKeyExists }
 	if _, err := store.RequeueTenant(ctx, r.db, r.admin, u, store.RequeueVerify, "r", r.clk.Now()); err != nil {
 		t.Fatal(err)
 	}
@@ -1009,8 +1009,8 @@ func TestProvisionFallbackConflictWaitsForNextRun(t *testing.T) {
 	if p, ro := r.h.counts(); p != 2 || ro != 1 || len(r.v.targets) != 1 {
 		t.Fatalf("unbounded fallback: %d/%d", p, ro)
 	}
-	r.h.rotate = func(slug string) (hermes.Credential, error) {
-		return hermes.Credential{Profile: slug, Key: keyTwo}, nil
+	r.h.rotate = func(slug string) (nouride.Credential, error) {
+		return nouride.Credential{Profile: slug, Key: keyTwo}, nil
 	}
 	r.clk.Add(time.Minute)
 	if err := r.svc.Process(ctx, u); err != nil {
@@ -1033,7 +1033,7 @@ func TestTenantToolPolicyReachesTheHelperAndVerifierAndRequeuesReadyAccounts(t *
 	if r.h.toolsets[0] != nil || r.v.targets[0].Allowed != nil {
 		t.Fatalf("with no admin policy the defaults apply: %v %v", r.h.toolsets[0], r.v.targets[0].Allowed)
 	}
-	ids, err := store.SetTenantToolPolicy(ctx, r.db, r.admin, []string{"web", "tts"}, "req", r.clk.Now())
+	ids, err := store.SetTenantToolPolicy(ctx, r.db, r.admin, []string{"web", "notes"}, "req", r.clk.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1044,8 +1044,8 @@ func TestTenantToolPolicyReachesTheHelperAndVerifierAndRequeuesReadyAccounts(t *
 		t.Fatal(err)
 	}
 	last := len(r.h.toolsets) - 1
-	if got := r.view(u); got.TenantStatus != "READY" || strings.Join(r.h.toolsets[last], ",") != "web,tts" ||
-		strings.Join(r.v.targets[len(r.v.targets)-1].Allowed, ",") != "web,tts" {
+	if got := r.view(u); got.TenantStatus != "READY" || strings.Join(r.h.toolsets[last], ",") != "web,notes" ||
+		strings.Join(r.v.targets[len(r.v.targets)-1].Allowed, ",") != "web,notes" {
 		t.Fatalf("status %s, helper %v, verifier %v", got.TenantStatus, r.h.toolsets[last], r.v.targets[len(r.v.targets)-1].Allowed)
 	}
 	if n := r.count(`SELECT COUNT(*) FROM audit_log WHERE action = 'tool_policy.set' AND actor_user_id = ?`, r.admin); n != 1 {
@@ -1055,7 +1055,7 @@ func TestTenantToolPolicyReachesTheHelperAndVerifierAndRequeuesReadyAccounts(t *
 	if _, err := store.SetTenantToolPolicy(ctx, r.db, r.admin, []string{"web"}, "req", r.clk.Now()); err != nil {
 		t.Fatal(err)
 	}
-	r.v.report = func(tg hermes.Target) hermes.Report {
+	r.v.report = func(tg nouride.Target) nouride.Report {
 		r.v.report = pass
 		if _, err := store.SetTenantToolPolicy(ctx, r.db, r.admin, []string{"web", "memory"}, "req", r.clk.Now()); err != nil {
 			t.Error(err)

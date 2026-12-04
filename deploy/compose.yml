@@ -1,5 +1,5 @@
-# Antares. Run from this directory: `ANTARES_TAG=<full-sha> docker compose up -d`.
-# Secrets are not in this file: they come from ANTARES_ENV_FILE, outside the repository.
+# Antares & isolated Media MCP server. Run from this directory: `ANTARES_TAG=<full-sha> docker compose up -d`.
+# Secrets are not in this file: they come from ANTARES_ENV_FILE / MEDIA_MCP_ENV_FILE, outside the repository.
 services:
   antares:
     image: ghcr.io/raufimusaddiq/antares:${ANTARES_TAG:?set ANTARES_TAG to a full commit SHA}
@@ -13,13 +13,13 @@ services:
     volumes:
       - antares-data:/data
     networks:
-      - hermes_edge   # antares -> hermes:8642
+      - nouride_edge  # antares -> antares-nouride-<slug>:18789 and antares-media-mcp:8760
       - idx_default   # Caddy -> antares:8080
     # Loopback only, for host-side smoke checks. Caddy does not use it: it runs in a container and
     # reaches antares:8080 over idx_default. Never 0.0.0.0.
     ports:
       - "127.0.0.1:8080:8080"
-    # Reaches the host-side provisioner (see hermes-provisioner.service).
+    # Reaches the host-side provisioner (see nouride-provisioner.service).
     extra_hosts:
       - "host.docker.internal:host-gateway"
     read_only: true
@@ -33,15 +33,42 @@ services:
       start_period: 20s
       retries: 3
 
+  media-mcp:
+    build:
+      context: ../tools/media-mcp
+      args:
+        REVISION: ${ANTARES_TAG}
+    image: antares-media-mcp:${ANTARES_TAG}
+    container_name: antares-media-mcp
+    restart: unless-stopped
+    env_file:
+      - ${MEDIA_MCP_ENV_FILE:-/opt/antares/media-mcp.env}
+    environment:
+      MEDIA_MCP_ADDR: ":8760"
+      MEDIA_MCP_DATA_DIR: /data
+    volumes:
+      - media-mcp-data:/data
+    networks:
+      - nouride_edge
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "/media-mcp", "healthcheck"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
+
 volumes:
   antares-data:
+  media-mcp-data:
 
 networks:
-  # The network Hermes is already on, where `hermes:8642` resolves. Created by the Hermes
-  # deployment; Antares joins it and never creates or alters it.
-  hermes_edge:
+  # Private network shared by antares, media-mcp, and per-user antares-nouride-<slug> containers.
+  nouride_edge:
     external: true
-  # The network Caddy is on, where `antares:8080` resolves for the edge proxy. Owned by the idx
-  # stack; Antares joins it and never creates or alters it.
+  # The network Caddy is on, where `antares:8080` resolves for the edge proxy.
   idx_default:
     external: true

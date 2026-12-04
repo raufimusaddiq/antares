@@ -14,7 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/raufimusaddiq/antares/internal/auth"
-	"github.com/raufimusaddiq/antares/internal/hermes"
+	"github.com/raufimusaddiq/antares/internal/nouride"
 	"github.com/raufimusaddiq/antares/internal/obs"
 	"github.com/raufimusaddiq/antares/internal/store"
 )
@@ -116,7 +116,7 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 }
 
 func apiError(w http.ResponseWriter, status int, code, msg string) {
-	if code == hermes.CodeRateLimited {
+	if code == nouride.CodeRateLimited {
 		if status != http.StatusTooManyRequests {
 			panic("chat: RATE_LIMITED requires HTTP 429")
 		}
@@ -131,21 +131,21 @@ func apiError(w http.ResponseWriter, status int, code, msg string) {
 // upstreamError turns any failure into the fixed API vocabulary. The text of
 // err is never used: it may carry a URL.
 func upstreamError(w http.ResponseWriter, err error) {
-	switch code := hermes.CodeOf(err); code {
-	case hermes.CodeTenantNotReady:
+	switch code := nouride.CodeOf(err); code {
+	case nouride.CodeTenantNotReady:
 		apiError(w, http.StatusConflict, code, "Your workspace is not ready")
-	case hermes.CodeUpstreamTimeout:
+	case nouride.CodeUpstreamTimeout:
 		apiError(w, http.StatusGatewayTimeout, code, "The assistant did not answer in time")
-	case hermes.CodeRateLimited:
+	case nouride.CodeRateLimited:
 		apiError(w, http.StatusTooManyRequests, code, "The assistant is busy; try again shortly")
-	case hermes.CodeRunConflict:
+	case nouride.CodeRunConflict:
 		apiError(w, http.StatusConflict, code, "This chat already has a run in progress")
-	case hermes.CodeSteerRefused:
+	case nouride.CodeSteerRefused:
 		apiError(w, http.StatusConflict, code, "The run is not accepting guidance (it may have just finished)")
-	case hermes.CodeCapabilityNA:
+	case nouride.CodeCapabilityNA:
 		apiError(w, http.StatusNotImplemented, code, "This is not available on the assistant")
 	default:
-		apiError(w, http.StatusServiceUnavailable, hermes.CodeHermesUnavailable, "The assistant is unavailable")
+		apiError(w, http.StatusServiceUnavailable, nouride.CodeBackendUnavailable, "The assistant is unavailable")
 	}
 }
 
@@ -323,7 +323,7 @@ func (s *Service) createChat(w http.ResponseWriter, r *http.Request) {
 
 // gateError answers a gate failure: TENANT_NOT_READY, or a store fault.
 func (s *Service) gateError(w http.ResponseWriter, err error) {
-	var he *hermes.Error
+	var he *nouride.Error
 	if errors.As(err, &he) {
 		upstreamError(w, err)
 		return
@@ -422,7 +422,7 @@ func (s *Service) admit(w http.ResponseWriter, r *http.Request, uid, chatID, ide
 			internalError(w, "count runs", err)
 			return store.Run{}, false
 		} else if n >= maxActiveRunsPerUser {
-			apiError(w, http.StatusTooManyRequests, hermes.CodeRateLimited, "Too many runs in progress; retry after a run finishes")
+			apiError(w, http.StatusTooManyRequests, nouride.CodeRateLimited, "Too many runs in progress; retry after a run finishes")
 			return store.Run{}, false
 		}
 	}
@@ -451,7 +451,7 @@ func (s *Service) admit(w http.ResponseWriter, r *http.Request, uid, chatID, ide
 		notFound(w)
 		return store.Run{}, false
 	case errors.Is(err, store.ErrRunActive):
-		apiError(w, http.StatusConflict, hermes.CodeRunConflict, "This chat already has a run in progress")
+		apiError(w, http.StatusConflict, nouride.CodeRunConflict, "This chat already has a run in progress")
 		return store.Run{}, false
 	case err != nil:
 		internalError(w, "admit run", err)
@@ -546,7 +546,7 @@ func (s *Service) answerPrompt(w http.ResponseWriter, r *http.Request, body any,
 	case errors.Is(err, store.ErrNoChat):
 		notFound(w)
 	case errors.Is(err, ErrPromptStale):
-		apiError(w, http.StatusConflict, hermes.CodePromptStale, "That question is no longer waiting for an answer")
+		apiError(w, http.StatusConflict, nouride.CodePromptStale, "That question is no longer waiting for an answer")
 	case errors.Is(err, ErrBadChoice):
 		apiError(w, http.StatusBadRequest, "INVALID_REQUEST", "That is not an answer this prompt accepts")
 	case err != nil:
@@ -606,7 +606,7 @@ func (s *Service) steerRun(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, store.ErrNoChat):
 		notFound(w)
 	case errors.Is(err, ErrNotSteerable):
-		apiError(w, http.StatusConflict, hermes.CodeSteerRefused, "The run is not accepting guidance (it may have just finished)")
+		apiError(w, http.StatusConflict, nouride.CodeSteerRefused, "The run is not accepting guidance (it may have just finished)")
 	case err != nil:
 		s.gateError(w, err)
 	default:
@@ -635,7 +635,7 @@ func (s *Service) noTurnMutation(op string) func(http.ResponseWriter, *http.Requ
 			internalError(w, "get chat", err)
 			return
 		}
-		apiError(w, http.StatusNotImplemented, hermes.CodeCapabilityNA, "Hermes has no way to "+op+" a turn; start a new chat instead")
+		apiError(w, http.StatusNotImplemented, nouride.CodeCapabilityNA, "The assistant has no way to "+op+" a turn; start a new chat instead")
 	}
 }
 

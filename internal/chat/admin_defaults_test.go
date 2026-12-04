@@ -42,8 +42,8 @@ func TestANewChatWithNoModelOfItsOwnUsesTheAdministratorsChatDefault(t *testing.
 		t.Fatalf("run named %v, want the administrator's default %s", got, kenariOnly)
 	}
 	body := a.runPosts(t)[0]
-	if body["provider"] != "custom" {
-		t.Errorf("provider %v: the server picks it from the caller's own profile", body["provider"])
+	if body["agent"] != "assistant" || body["model"] != kenariOnly {
+		t.Errorf("run body %v: want agent=assistant model=%s", body, kenariOnly)
 	}
 }
 

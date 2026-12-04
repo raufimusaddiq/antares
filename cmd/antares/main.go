@@ -17,9 +17,9 @@ import (
 	"github.com/raufimusaddiq/antares/internal/blog"
 	"github.com/raufimusaddiq/antares/internal/chat"
 	"github.com/raufimusaddiq/antares/internal/config"
-	"github.com/raufimusaddiq/antares/internal/hermes"
 	"github.com/raufimusaddiq/antares/internal/kenari"
 	"github.com/raufimusaddiq/antares/internal/modelpolicy"
+	"github.com/raufimusaddiq/antares/internal/nouride"
 	"github.com/raufimusaddiq/antares/internal/push"
 	"github.com/raufimusaddiq/antares/internal/redact"
 	"github.com/raufimusaddiq/antares/internal/secrets"
@@ -107,11 +107,11 @@ func run() error {
 		}
 		return err
 	}
-	helper, err := hermes.NewHelper(cfg.ProvisionerURL, string(cfg.ProvisionerToken), nil)
+	helper, err := nouride.NewHelper(cfg.ProvisionerURL, string(cfg.ProvisionerToken), nil)
 	if err != nil {
 		return err
 	}
-	verifier, err := hermes.NewVerifier(cfg.HermesURL, cfg.TenantToolsets, nil)
+	verifier, err := nouride.NewVerifier(cfg.NourideContainerPrefix, cfg.TenantToolsets, nil)
 	if err != nil {
 		return err
 	}
@@ -134,18 +134,23 @@ func run() error {
 	} else if d+f > 0 {
 		log.Printf("runs recovered: disconnected=%d failed=%d", d, f)
 	}
-	var capture *hermes.Capture
-	if cfg.WireCaptureDir != "" {
-		// Fixtures from the smoke run (#169): only profiles of synthetic smoke accounts are ever recorded.
-		capture = &hermes.Capture{Dir: cfg.WireCaptureDir, Allow: func(ctx context.Context, profile string) bool {
-			ok, err := store.IsSyntheticProfile(ctx, db, profile)
-			return err == nil && ok
-		}}
-		log.Printf("hermes wire capture on for synthetic smoke accounts only")
-	}
-	hermesClient, err := hermes.NewClient(cfg.HermesURL, hermes.ClientOptions{Capture: capture})
-	if err != nil {
-		return err
+	nourideClient := nouride.NewClient(nouride.ClientOptions{ContainerPrefix: cfg.NourideContainerPrefix})
+	var mediaSource chat.MediaSource
+	var mediaSync auth.MediaModelsSync
+	if cfg.MediaMCPConfigured() {
+		mc, err := nouride.NewMediaClient(cfg.MediaMCPURL, string(cfg.MediaMCPInternalToken), nil)
+		if err != nil {
+			return err
+		}
+		mediaSource = mc
+		mediaSync = mc
+		if img, vid, err := store.TenantMediaModels(ctx, db); err == nil && (img != "" || vid != "") {
+			sctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			if _, err := mc.SetModels(sctx, img, vid); err != nil {
+				log.Printf("media-mcp: initial model sync deferred: %v", err)
+			}
+			cancel()
+		}
 	}
 	var vapid *push.VAPID
 	if cfg.PushConfigured() {
@@ -176,14 +181,14 @@ func run() error {
 			}}
 		titler, summarizer = m, m
 	}
-	chats, err := chat.New(chat.Options{DB: db, Box: box, Hermes: hermesClient, Kenari: kenariCat, Notifier: pusher,
-		Jobs: os.Getenv("ANTARES_JOBS") == "on", Media: helper, Titler: titler, Summarizer: summarizer, Skills: helper, Memory: helper}) // scheduled tasks: off until proven on the deployed Hermes (docs/runbooks/jobs.md)
+	chats, err := chat.New(chat.Options{DB: db, Box: box, Nouride: nourideClient, Kenari: kenariCat, Notifier: pusher,
+		Jobs: os.Getenv("ANTARES_JOBS") == "on", Media: mediaSource, Titler: titler, Summarizer: summarizer})
 	if err != nil {
 		return err
 	}
 	defer chats.Close() // after the server drains (serve returns first), before db.Close
 
-	blogs, err := blog.New(blog.Options{DB: db, Hermes: hermesClient, Box: box, Spend: chats, Catalogue: kenariCat, CheckMode: os.Getenv("ANTARES_BLOG_CHECK")}) // the AI check is on by default; off or smoke narrow it (docs/runbooks/blog-check.md)
+	blogs, err := blog.New(blog.Options{DB: db, Nouride: nourideClient, Box: box, Spend: chats, Catalogue: kenariCat, CheckMode: os.Getenv("ANTARES_BLOG_CHECK")}) // the AI check is on by default; off or smoke narrow it (docs/runbooks/blog-check.md)
 	if err != nil {
 		return err
 	}
@@ -204,6 +209,7 @@ func run() error {
 		// Admin → Assistant tools shows this while no policy is saved.
 		DefaultToolsets: cfg.TenantToolsets,
 		Catalogue:       kenari.New(kenari.DefaultURL, nil),
+		MediaModelsSync: mediaSync,
 	})
 	if err != nil {
 		return err

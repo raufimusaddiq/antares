@@ -126,10 +126,10 @@ func TestMarkupLimits(t *testing.T) {
 	}
 }
 
-// The recorded reply of the deployed Hermes (testdata/blog_check_output.txt) is the chat's own OpenUI. It uses components a
+// The recorded reply (testdata/blog_check_output.txt) is the chat's own OpenUI. It uses components a
 // published post may not (follow-up buttons), and cites addresses with no scheme: the validator must say no, never crash.
 func TestTheRecordedChatReplyIsNotAPublishedBlock(t *testing.T) {
-	raw, err := os.ReadFile("../hermes/testdata/blog_check_output.txt")
+	raw, err := os.ReadFile("testdata/blog_check_output.txt")
 	if err != nil {
 		t.Fatal(err)
 	}

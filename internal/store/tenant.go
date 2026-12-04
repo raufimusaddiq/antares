@@ -676,7 +676,7 @@ func MarkFailed(ctx context.Context, db *sql.DB, c Claim, detail string, attempt
 // list; the ids stay too, so a row can still be matched to one.
 type AuditEntry struct {
 	ID, Actor, Action, TargetKind, TargetID, Outcome, RequestID, CreatedAt string
-	ActorName, ActorEmail, TargetName, TargetEmail                            string
+	ActorName, ActorEmail, TargetName, TargetEmail                         string
 }
 
 // ListAudit returns the audit feed newest first. It carries no content: only

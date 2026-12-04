@@ -16,19 +16,16 @@ import (
 // the local fake, which models gateway/platforms/api_server.py _handle_delete_session; no production
 // service is involved.
 
-// deleteAdvertised makes /v1/capabilities advertise the session_delete route, from the recorded fixture.
+// deleteAdvertised keeps Nouride's enabled agent status so session deletion is supported.
 func deleteAdvertised(t *testing.T, a *app) {
 	t.Helper()
-	a.hx.mu.Lock()
-	a.hx.canned["/v1/capabilities"] = readFixture(t, "../../docs/hermes/fixtures/capabilities.body.json")
-	a.hx.mu.Unlock()
 }
 
-// upstreamDeletes returns the DELETE /api/sessions/{id} requests Hermes received.
+// upstreamDeletes returns the DELETE /api/control/sessions/{id} requests Nouride received.
 func (a *app) upstreamDeletes() []rec {
 	var out []rec
 	for _, r := range a.hx.requests() {
-		if r.Method == "DELETE" && strings.Contains(r.Path, "/api/sessions/") {
+		if r.Method == "DELETE" && strings.HasPrefix(r.Path, "/api/control/sessions/") {
 			out = append(out, r)
 		}
 	}
@@ -78,7 +75,7 @@ func completeImageRuns(t *testing.T, a *app, wantDone int) {
 		a.hx.mu.Lock()
 		var pending []*fakeRun
 		for _, fr := range a.hx.runs {
-			if fr.input == "" && fr.status == "running" {
+			if fr.files > 0 && fr.status == "running" {
 				pending = append(pending, fr)
 			}
 		}
@@ -347,9 +344,9 @@ func TestDeleteRemovesUpstreamAndEveryLocalTrace(t *testing.T) {
 		t.Fatalf("delete = %d %s", w.Code, w.Body.String())
 	}
 
-	// Upstream: exactly one delete, on Alice's own profile route and key, for her session.
+	// Upstream: exactly one delete, on Alice's own container and token, for her session.
 	dels := a.upstreamDeletes()
-	if len(dels) != 1 || dels[0].Path != "/p/"+alice.profile+"/api/sessions/"+session || dels[0].Auth != "Bearer "+alice.key {
+	if len(dels) != 1 || dels[0].Profile != alice.profile || !strings.HasSuffix(dels[0].Path, session) || dels[0].Auth != alice.key {
 		t.Fatalf("upstream deletes = %+v", dels)
 	}
 	// Local: the chat and everything hanging off it.
@@ -439,9 +436,9 @@ func TestDeleteFailureIsVisibleAndRetryable(t *testing.T) {
 		code   string
 		http   int
 	}{
-		{"hermes down", 503, "HERMES_UNAVAILABLE", 503},
+		{"backend down", 503, "BACKEND_UNAVAILABLE", 503},
 		{"turn active upstream", 409, "RUN_CONFLICT", 409},
-		{"profile route unknown", 404, "CAPABILITY_UNAVAILABLE", 501},
+		{"delete unsupported", 501, "CAPABILITY_UNAVAILABLE", 501},
 		{"upstream timeout", 504, "UPSTREAM_TIMEOUT", 504},
 	}
 	for _, c := range cases {
@@ -456,7 +453,7 @@ func TestDeleteFailureIsVisibleAndRetryable(t *testing.T) {
 				t.Fatal(code)
 			}
 			a.hx.mu.Lock()
-			a.hx.failNext["DELETE /api/sessions/"] = c.status
+			a.hx.failNext["DELETE /api/control/sessions/"] = c.status
 			a.hx.mu.Unlock()
 
 			w := u.do("DELETE", "/api/chats/"+chat, nil, nil)
@@ -512,47 +509,52 @@ func TestDeleteTreatsOnlyHermesSessionNotFoundAsGone(t *testing.T) {
 }
 
 // A Hermes that does not advertise the route is never sent a delete, and nothing changes locally.
+// When the upstream status endpoint reports no delete capability or refuses the route, delete refuses without calling DELETE.
 func TestDeleteIsUnsupportedWithoutTheAdvertisedRoute(t *testing.T) {
-	for name, caps := range map[string]string{
-		"no discovery document": "",
-		"route missing":         `{"object":"hermes.api_server.capabilities","features":{},"endpoints":{}}`,
-		"wrong method":          `{"object":"hermes.api_server.capabilities","features":{},"endpoints":{"session_delete":{"method":"POST","path":"/api/sessions/{session_id}"}}}`,
-		"other path":            `{"object":"hermes.api_server.capabilities","features":{},"endpoints":{"session_delete":{"method":"DELETE","path":"/api/other/{session_id}"}}}`,
-	} {
-		t.Run(name, func(t *testing.T) {
+	for _, st := range []int{404, 501} {
+		t.Run(httpStatusName(st), func(t *testing.T) {
 			a := newApp(t)
-			if caps != "" {
-				a.hx.mu.Lock()
-				a.hx.canned["/v1/capabilities"] = caps
-				a.hx.mu.Unlock()
-			}
 			u := a.user("alice")
 			chat := u.newChat()
+			a.hx.mu.Lock()
+			a.hx.failNext["GET /api/control/status"] = st
+			a.hx.mu.Unlock()
 			w := u.do("DELETE", "/api/chats/"+chat, nil, nil)
 			if w.Code != 501 || errCode(t, w) != "CAPABILITY_UNAVAILABLE" {
 				t.Fatalf("delete = %d %s", w.Code, w.Body.String())
 			}
 			if len(a.upstreamDeletes()) != 0 {
-				t.Error("a delete was sent to a Hermes that did not advertise it")
+				t.Error("a delete was sent when status failed")
 			}
 			if l := u.list(""); len(l.Chats) != 1 || l.Chats[0].DeleteFailed {
 				t.Errorf("an unsupported delete changed the chat: %+v", l.Chats)
 			}
-			// The UI reads the same truth.
-			var found bool
-			for _, c := range decodeBody[struct{ Capabilities []struct{ ID, Status string } }](t, u.get("/api/capabilities")).Capabilities {
-				if c.ID == "chat_delete" {
-					found = true
-					if c.Status != "unsupported" {
-						t.Errorf("chat_delete = %s", c.Status)
-					}
-				}
-			}
-			if !found {
-				t.Error("capabilities has no chat_delete verdict")
-			}
 		})
 	}
+	a := newApp(t)
+	u := a.user("alice")
+	a.hx.mu.Lock()
+	a.hx.canned["/api/control/status"] = `{"status":"ok","agents":[]}`
+	a.hx.mu.Unlock()
+	var found bool
+	for _, c := range decodeBody[struct{ Capabilities []struct{ ID, Status string } }](t, u.get("/api/capabilities")).Capabilities {
+		if c.ID == "chat_delete" {
+			found = true
+			if c.Status != "unsupported" {
+				t.Errorf("chat_delete = %s", c.Status)
+			}
+		}
+	}
+	if !found {
+		t.Error("capabilities has no chat_delete verdict")
+	}
+}
+
+func httpStatusName(code int) string {
+	if code == 404 {
+		return "not found"
+	}
+	return "not implemented"
 }
 
 // A reply in progress blocks the delete before anything is claimed or sent.
@@ -657,7 +659,7 @@ func TestFailedDeleteKeepsArchivedAndPinnedState(t *testing.T) {
 	}
 	for _, id := range []string{archived, pinned, plain} {
 		a.hx.mu.Lock()
-		a.hx.failNext["DELETE /api/sessions/"] = 503
+		a.hx.failNext["DELETE /api/control/sessions/"] = 503
 		a.hx.mu.Unlock()
 		if w := u.do("DELETE", "/api/chats/"+id, nil, nil); w.Code != 503 {
 			t.Fatalf("delete %s = %d", id, w.Code)
@@ -699,7 +701,7 @@ func TestOverlappingDeleteCallsHermesOnceAndNeverReportsGone(t *testing.T) {
 	hold := make(chan struct{})
 	a.hx.mu.Lock()
 	a.hx.holdDelete = hold
-	a.hx.failNext["DELETE /api/sessions/"] = 503 // the held upstream delete will fail once released
+	a.hx.failNext["DELETE /api/control/sessions/"] = 503 // the held upstream delete will fail once released
 	a.hx.mu.Unlock()
 	first := make(chan *httptest.ResponseRecorder, 1)
 	go func() { first <- alice.do("DELETE", "/api/chats/"+chat, nil, nil) }()

@@ -12,11 +12,11 @@ import (
 var noRouteOps = []string{"regenerate", "edit-turn", "rewind"}
 
 func steerCalls(a *app) int {
+	a.hx.mu.Lock()
+	defer a.hx.mu.Unlock()
 	n := 0
-	for _, r := range a.hx.requests() {
-		if r.Method == "POST" && strings.HasSuffix(r.Path, "/steer") {
-			n++
-		}
+	for _, fr := range a.hx.runs {
+		n += len(fr.steers)
 	}
 	return n
 }
@@ -25,7 +25,7 @@ func TestSteerLandsOnOwnRunningRun(t *testing.T) {
 	a := newApp(t)
 	u := a.user("alice")
 	run := u.send(u.newChat(), "long task")
-	hid, fr := a.hx.runWithInput(t, "long task")
+	_, fr := a.hx.runWithInput(t, "long task")
 	s := u.open(run, "")
 	recv(t, fr.opens, "upstream stream")
 	a.hx.push(fr, "assistant.delta", `{"delta":"working "}`)
@@ -35,14 +35,11 @@ func TestSteerLandsOnOwnRunningRun(t *testing.T) {
 	if w.Code != 200 || !decodeBody[struct{ Accepted bool }](t, w).Accepted {
 		t.Fatalf("steer: %d %s", w.Code, w.Body.String())
 	}
-	var got rec
-	for _, r := range a.hx.requests() {
-		if strings.HasSuffix(r.Path, "/v1/runs/"+hid+"/steer") {
-			got = r
-		}
-	}
-	if got.Method != "POST" || !strings.Contains(got.Body, "use the short form") {
-		t.Errorf("Hermes steer request: %+v", got)
+	a.hx.mu.Lock()
+	steers := append([]string(nil), fr.steers...)
+	a.hx.mu.Unlock()
+	if len(steers) != 1 || steers[0] != "use the short form" {
+		t.Errorf("Nouride steer texts: %v", steers)
 	}
 	s.waitFor(t, "run.steered")
 	if st := u.runStatus(run); st != store.RunRunning {

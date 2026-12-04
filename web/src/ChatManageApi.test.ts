@@ -49,7 +49,7 @@ describe("deleteChat", () => {
   });
 
   it("keeps the server's refusal codes", async () => {
-    for (const [status, code] of [[409, "RUN_CONFLICT"], [503, "HERMES_UNAVAILABLE"], [501, "CAPABILITY_UNAVAILABLE"], [404, "NOT_FOUND"]] as const) {
+    for (const [status, code] of [[409, "RUN_CONFLICT"], [503, "BACKEND_UNAVAILABLE"], [501, "CAPABILITY_UNAVAILABLE"], [404, "NOT_FOUND"]] as const) {
       vi.stubGlobal("fetch", reply(status, { error: { code } }));
       expect(await deleteChat("c1")).toEqual({ ok: false, code, status });
     }

@@ -55,15 +55,24 @@ jobs:
         run: go vet ./...
       - name: Shards partition the suite
         run: scripts/go-shard.sh --check 4
-      # tools/hermes-provisioner is a separate module: ./... from the root does not reach it (#50).
+      # tools/nouride-provisioner and tools/media-mcp are separate modules: ./... from root does not reach them.
       - name: Build (provisioner module)
-        working-directory: tools/hermes-provisioner
+        working-directory: tools/nouride-provisioner
         run: go build ./...
       - name: Vet (provisioner module)
-        working-directory: tools/hermes-provisioner
+        working-directory: tools/nouride-provisioner
         run: go vet ./...
       - name: Test (provisioner module)
-        working-directory: tools/hermes-provisioner
+        working-directory: tools/nouride-provisioner
+        run: go test -race -count=1 ./...
+      - name: Build (media-mcp module)
+        working-directory: tools/media-mcp
+        run: go build ./...
+      - name: Vet (media-mcp module)
+        working-directory: tools/media-mcp
+        run: go vet ./...
+      - name: Test (media-mcp module)
+        working-directory: tools/media-mcp
         run: go test -race -count=1 ./...
 
   # The required check keeps this exact name. It fails unless both needed jobs
@@ -262,7 +271,7 @@ jobs:
             exit 1
           fi
           echo "lockfile resolves from registry.npmjs.org"
-      - name: Hermes contract guard self-test
+      - name: Python script tests
         run: python3 -I -m unittest discover -s scripts -p 'test_*.py' -v
       - name: Go build base is supported, pinned and >= go.mod
         run: python3 -I scripts/check_go_base.py
