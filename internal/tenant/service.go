@@ -14,7 +14,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/raufimusaddiq/antares/internal/hermes"
+	"github.com/raufimusaddiq/antares/internal/nouride"
 	"github.com/raufimusaddiq/antares/internal/secrets"
 	"github.com/raufimusaddiq/antares/internal/store"
 )
@@ -25,8 +25,8 @@ const (
 	DefaultMaxAttempts = 5
 	DefaultBaseBackoff = 15 * time.Second
 	maxBackoff         = 10 * time.Minute
-	// A run is a helper call (hermes.HelperTimeout) plus a verification
-	// (hermes.MaxVerifyProbes requests of hermes.ProbeTimeout). obtainCredential
+	// A run is a helper call (nouride.HelperTimeout) plus a verification
+	// (nouride.MaxVerifyProbes requests of nouride.ProbeTimeout). obtainCredential
 	// can make a second helper call: Rotate after ErrKeyExists, or Provision
 	// after Rotate reports a missing profile or key. Each recovery is bounded
 	// to two calls; a further conflict waits for the next run. The first error comes
@@ -46,7 +46,7 @@ const (
 	lease        = 12 * time.Minute
 	sweepEvery   = 10 * time.Second
 	sweepBatch   = 20
-	endpointID   = "hermes-primary"
+	endpointID   = "nouride-per-user"
 	maxSiblings  = 3
 	runBudget    = 11 * time.Minute
 	scopePrefix  = "chatui:user:"
@@ -55,8 +55,9 @@ const (
 
 // Helper is the host-side provisioner as the pipeline uses it.
 type Helper interface {
-	Provision(ctx context.Context, slug string, p hermes.Policy) (hermes.Credential, error)
-	Rotate(ctx context.Context, slug string, p hermes.Policy) (hermes.Credential, error)
+	Provision(ctx context.Context, slug string, p nouride.Policy) (nouride.Credential, error)
+	Rotate(ctx context.Context, slug string, p nouride.Policy) (nouride.Credential, error)
+	Stop(ctx context.Context, slug string) error
 }
 
 // ToolPolicy reads the admin's tenant toolset policy and its version (store.TenantToolPolicy). nil names mean
@@ -69,7 +70,7 @@ type MediaModels func(ctx context.Context) (image, video string, err error)
 
 // Verifier is the pre-READY check suite.
 type Verifier interface {
-	Verify(ctx context.Context, t hermes.Target) hermes.Report
+	Verify(ctx context.Context, t nouride.Target) nouride.Report
 }
 
 // Options configures a Service.
@@ -229,7 +230,7 @@ func (s *Service) Process(ctx context.Context, userID string) error {
 	if err != nil {
 		return s.finish(ctx, c, fail("could not read the tenant tool policy", false))
 	}
-	p := hermes.Policy{Toolsets: toolsets}
+	p := nouride.Policy{Toolsets: toolsets}
 	if s.media != nil {
 		if p.ImageModel, p.VideoModel, err = s.media(ctx); err != nil {
 			return s.finish(ctx, c, fail("could not read the default media models", false))
@@ -320,18 +321,18 @@ func (s *Service) finish(ctx context.Context, c store.Claim, err error) error {
 }
 
 // obtainCredential asks the helper for the profile's key and stores it sealed.
-func (s *Service) obtainCredential(ctx context.Context, c *store.Claim, p hermes.Policy) error {
-	var cred hermes.Credential
+func (s *Service) obtainCredential(ctx context.Context, c *store.Claim, p nouride.Policy) error {
+	var cred nouride.Credential
 	var err error
 	if c.BindingID != "" {
 		// Rotate reapplies toolset policy; only an absent profile or key needs provisioning.
 		cred, err = s.helper.Rotate(ctx, c.Profile, p)
-		if errors.Is(err, hermes.ErrNotProvisioned) {
+		if errors.Is(err, nouride.ErrNotProvisioned) {
 			cred, err = s.helper.Provision(ctx, c.Profile, p)
 		}
 	} else {
 		cred, err = s.helper.Provision(ctx, c.Profile, p)
-		if errors.Is(err, hermes.ErrKeyExists) {
+		if errors.Is(err, nouride.ErrKeyExists) {
 			// A lost provision response left a key we never stored.
 			cred, err = s.helper.Rotate(ctx, c.Profile, p)
 		}
@@ -373,14 +374,24 @@ func (s *Service) obtainCredential(ctx context.Context, c *store.Claim, p hermes
 }
 
 func helperFailure(err error) error {
-	var f *hermes.Failure
+	var f *nouride.Failure
 	if errors.As(err, &f) {
-		return fail(f.Detail, errors.Is(f.Class, hermes.ErrPermanent))
+		return fail(f.Detail, errors.Is(f.Class, nouride.ErrPermanent))
 	}
 	return fail("provisioning helper failed", false)
 }
 
-// verify checks the stored binding against Hermes and, if it passes, returns nil.
+// Stop halts the user's provisioned tenant container (while keeping its data)
+// when an account is suspended. Unprovisioned accounts are a no-op.
+func (s *Service) Stop(ctx context.Context, userID string) error {
+	slug, err := store.TenantProfile(ctx, s.db, userID)
+	if err != nil || slug == "" {
+		return err
+	}
+	return s.helper.Stop(ctx, slug)
+}
+
+// verify checks the stored binding against Nouride and, if it passes, returns nil.
 func (s *Service) verify(ctx context.Context, c store.Claim, toolsets []string) error {
 	cred, err := store.BindingCredential(ctx, s.db, c.UserID)
 	if err != nil {
@@ -394,14 +405,14 @@ func (s *Service) verify(ctx context.Context, c store.Claim, toolsets []string) 
 	if err != nil {
 		return fail("could not list other tenants for isolation checks", false)
 	}
-	rep := s.verifier.Verify(ctx, hermes.Target{Profile: cred.Profile, Key: key, Siblings: sib, Fresh: !cred.Verified, Allowed: toolsets})
+	rep := s.verifier.Verify(ctx, nouride.Target{Profile: cred.Profile, Key: key, Siblings: sib, Fresh: !cred.Verified, Allowed: toolsets})
 	if !rep.OK() {
 		d := rep.Detail()
 		if d == "" {
 			d = "verification did not complete"
 		}
 		for _, result := range rep {
-			if !result.Passed && result.Remediation == hermes.ReapplyToolsetPolicy {
+			if !result.Passed && result.Remediation == nouride.ReapplyToolsetPolicy {
 				return &outcome{detail: d, permanent: true, check: result.Check}
 			}
 		}

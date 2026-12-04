@@ -1,0 +1,10 @@
+{
+  "agents": [
+    {
+      "id": "assistant",
+      "name": "<redacted>",
+      "bytes": 1,
+      "updatedAt": null
+    }
+  ]
+}

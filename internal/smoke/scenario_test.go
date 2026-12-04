@@ -39,8 +39,8 @@ func TestHealthyStackPassesEveryStep(t *testing.T) {
 		"negative.cross_user", "negative.revoked", "cleanup.restore"} {
 		wantStatus(t, rep, id, Pass)
 	}
-	// The reply the user got is the one Hermes produced, in the transcript.
-	if cfg.A.reply == "" || !strings.Contains(cfg.A.reply, "fake Hermes") {
+	// The reply the user got is the one Nouride produced, in the transcript.
+	if cfg.A.reply == "" || !strings.Contains(cfg.A.reply, "fake Nouride") {
 		t.Fatalf("A's reply = %q", cfg.A.reply)
 	}
 	// Nothing in the machine-readable report is a credential.
@@ -50,21 +50,20 @@ func TestHealthyStackPassesEveryStep(t *testing.T) {
 			t.Fatalf("report contains %s's session cookie", sub)
 		}
 	}
-	for _, k := range s.hermes.keys {
+	for _, k := range s.backend.keys {
 		if strings.Contains(string(raw), k) {
 			t.Fatal("report contains a tenant key")
 		}
 	}
 }
 
-// The first live failure: the host helper was stale, so agent.disabled_toolsets was
-// never written and boundary-crossing toolsets stayed on. /healthz, /readyz and the
-// service being active all passed. The smoke test must fail at the tenant step and
+// The first live failure: the host helper was stale, so exec stayed enabled. /healthz, /readyz
+// and the service being active all passed. The smoke test must fail at the tenant step and
 // say why, in Antares' own words.
 func TestStaleProvisionerFailsAtTheTenantStepNamingToolsetPolicy(t *testing.T) {
 	s := newStack(t, false, nil)
-	s.waitAdminReady()      // the admin was provisioned before the helper went stale...
-	s.hermes.setStale(true) // ...and every profile provisioned after that has terminal enabled
+	s.waitAdminReady()       // the admin was provisioned before the helper went stale...
+	s.backend.setStale(true) // ...and every container provisioned after that has exec enabled
 	rep := s.run(s.config())
 	t.Log("\n" + dump(rep))
 	if rep.Verdict != VerdictFail || rep.ExitCode() != 1 {
@@ -74,7 +73,7 @@ func TestStaleProvisionerFailsAtTheTenantStepNamingToolsetPolicy(t *testing.T) {
 		t.Fatalf("first failure = %s, want tenant.ready.a", rep.FirstFailure)
 	}
 	d := wantStatus(t, rep, "tenant.ready.a", Fail).Detail
-	if !strings.Contains(d, "toolset_policy") || !strings.Contains(d, "terminal") {
+	if !strings.Contains(d, "toolset_policy") || !strings.Contains(d, "exec") {
 		t.Fatalf("detail does not name the toolset policy failure: %q", d)
 	}
 	// Reaching the service was fine, and so was the unapproved check; the failure is not "everything".
@@ -100,7 +99,7 @@ func TestStaleProvisionerFromTheStartFailsAtAdminActive(t *testing.T) {
 
 func TestRunThatFailsIsAFailure(t *testing.T) {
 	s := newStack(t, false, nil)
-	s.hermes.setMode("fail")
+	s.backend.setMode("fail")
 	rep := s.run(s.config())
 	d := wantStatus(t, rep, "chat.a.reply", Fail).Detail
 	if !strings.Contains(d, "FAILED") {
@@ -115,7 +114,7 @@ func TestRunThatFailsIsAFailure(t *testing.T) {
 
 func TestCompletedRunWithoutAReplyIsAFailure(t *testing.T) {
 	s := newStack(t, false, nil)
-	s.hermes.setMode("empty")
+	s.backend.setMode("empty")
 	cfg := s.config()
 	rep := s.run(cfg)
 	d := wantStatus(t, rep, "chat.a.reply", Fail).Detail
@@ -126,7 +125,7 @@ func TestCompletedRunWithoutAReplyIsAFailure(t *testing.T) {
 
 func TestRunThatNeverFinishesFailsWithinTheBound(t *testing.T) {
 	s := newStack(t, false, nil)
-	s.hermes.setMode("hang")
+	s.backend.setMode("hang")
 	cfg := s.config()
 	cfg.RunTimeout = 1500e6 // 1.5s
 	rep := s.run(cfg)

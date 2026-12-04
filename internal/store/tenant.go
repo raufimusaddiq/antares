@@ -555,6 +555,20 @@ func BindingCredential(ctx context.Context, db *sql.DB, userID string) (SealedCr
 	return s, err
 }
 
+// TenantProfile returns the tenant profile slug assigned to userID, or "" when unprovisioned.
+func TenantProfile(ctx context.Context, db *sql.DB, userID string) (string, error) {
+	var slug string
+	err := db.QueryRowContext(ctx, `SELECT COALESCE(
+		(SELECT profile_name FROM tenant_bindings WHERE user_id = ?),
+		(SELECT tenant_profile FROM users WHERE id = ?),
+		''
+	)`, userID, userID).Scan(&slug)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return slug, err
+}
+
 // OtherReadyProfiles returns up to limit profile names of READY bindings that
 // belong to someone else. Verification uses them as the targets of cross-user
 // negative probes; only names are read, never another user's credential.
@@ -676,7 +690,7 @@ func MarkFailed(ctx context.Context, db *sql.DB, c Claim, detail string, attempt
 // list; the ids stay too, so a row can still be matched to one.
 type AuditEntry struct {
 	ID, Actor, Action, TargetKind, TargetID, Outcome, RequestID, CreatedAt string
-	ActorName, ActorEmail, TargetName, TargetEmail                            string
+	ActorName, ActorEmail, TargetName, TargetEmail                         string
 }
 
 // ListAudit returns the audit feed newest first. It carries no content: only

@@ -7,9 +7,9 @@ import (
 	"slices"
 	"unicode/utf8"
 
-	"github.com/raufimusaddiq/antares/internal/hermes"
 	"github.com/raufimusaddiq/antares/internal/kenari"
 	"github.com/raufimusaddiq/antares/internal/modelpolicy"
+	"github.com/raufimusaddiq/antares/internal/nouride"
 	"github.com/raufimusaddiq/antares/internal/store"
 )
 
@@ -72,7 +72,7 @@ func (s *Service) savedChoiceState(r *http.Request, model string) (string, kenar
 
 // effectiveDefault is the model Hermes would run for a chat with no saved choice. The global
 // block list applies to it exactly as it does to a chosen model.
-func (s *Service) effectiveDefault(ctx context.Context, b hermes.Binding) (provider, model string, err error) {
+func (s *Service) effectiveDefault(ctx context.Context, b nouride.Binding) (provider, model string, err error) {
 	inv, err := s.hx.ModelOptions(ctx, b, false)
 	if err != nil {
 		return "", "", err
@@ -89,7 +89,7 @@ var errNoDefault = errors.New("chat: the assistant did not report a default mode
 // lists it for chat, it has not been sunset, it is switched on, and the assistant has a working provider for it. Otherwise ok
 // is false and the chat runs on the profile default, as it did before an administrator chose one (the Models screen shows the
 // warning). A chat with its own saved model never comes here.
-func (s *Service) adminChatDefault(ctx context.Context, b hermes.Binding) (provider, model string, ok bool) {
+func (s *Service) adminChatDefault(ctx context.Context, b nouride.Binding) (provider, model string, ok bool) {
 	var cat modelpolicy.Catalogue
 	if s.kenari != nil {
 		cat = s.kenari
@@ -114,7 +114,7 @@ func (s *Service) adminChatDefault(ctx context.Context, b hermes.Binding) (provi
 // saved model, else the profile default: a default-model chat is not exempt. When a block list
 // exists and the default cannot be determined, the send is refused rather than assumed allowed.
 // It reports whether it answered.
-func (s *Service) refuseUnrunnableChoice(w http.ResponseWriter, r *http.Request, b hermes.Binding, uid, chatID string) bool {
+func (s *Service) refuseUnrunnableChoice(w http.ResponseWriter, r *http.Request, b nouride.Binding, uid, chatID string) bool {
 	m, err := store.GetChatModel(r.Context(), s.db, uid, chatID)
 	if err != nil {
 		internalError(w, "get chat model", err)

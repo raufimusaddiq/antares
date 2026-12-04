@@ -36,7 +36,7 @@ describe("model picker is gated on discovery", () => {
   });
   it.each([
     ["unsupported", ok(inv(false))],
-    ["unreadable", { ok: false, code: "HERMES_UNAVAILABLE" }],
+    ["unreadable", { ok: false, code: "BACKEND_UNAVAILABLE" }],
   ])("is not offered when discovery is %s", async (_n, answer) => {
     api.getCapabilities.mockResolvedValue(answer);
     await mount();
@@ -47,7 +47,7 @@ describe("model picker is gated on discovery", () => {
 
 describe("an unreadable discovery can be retried (#145)", () => {
   it("says the check failed, and Retry brings the picker without a page reload", async () => {
-    api.getCapabilities.mockResolvedValueOnce({ ok: false, code: "HERMES_UNAVAILABLE" }).mockResolvedValue(ok(inv(true)));
+    api.getCapabilities.mockResolvedValueOnce({ ok: false, code: "BACKEND_UNAVAILABLE" }).mockResolvedValue(ok(inv(true)));
     await mount();
     expect(screen.queryByText(/^Model/)).toBeNull(); // still not offered while unreadable
     const retry = await screen.findByRole("button", { name: "Retry model check" });

@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/raufimusaddiq/antares/internal/hermes"
+	"github.com/raufimusaddiq/antares/internal/nouride"
 	"github.com/raufimusaddiq/antares/internal/store"
 )
 
@@ -135,8 +135,8 @@ func TestUsageFallsBackToThePoll(t *testing.T) {
 	s := alice.open(runID, "")
 	recv(t, fr.opens, "stream")
 	a.hx.mu.Lock()
-	fr.usage = `{"input_tokens":50,"output_tokens":7,"total_tokens":57,"cache_read_tokens":0,"cache_write_tokens":0}`
-	fr.status = "completed"
+	fr.usage = `,"inputTokens":50,"outputTokens":7`
+	fr.status = "done"
 	a.hx.mu.Unlock()
 	a.hx.push(fr, "run.completed", `{}`)
 	s.waitFor(t, "run.completed")
@@ -246,11 +246,11 @@ func TestUsageRecordedWhenAttachFindsTheRunFinished(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.hx.mu.Lock()
-	fr.usage = `{"input_tokens":300,"output_tokens":20,"total_tokens":320,"cache_read_tokens":0,"cache_write_tokens":0}`
+	fr.usage = `,"inputTokens":300,"outputTokens":20`
 	a.hx.mu.Unlock()
 	a.hx.setStatus(fr, "completed", "done while down")
-	cl, _ := hermes.NewClient(a.hx.srv.URL, hermes.ClientOptions{})
-	svc2, err := New(Options{DB: a.db, Box: a.box, Hermes: cl})
+	cl := nouride.NewClient(nouride.ClientOptions{OriginFor: a.hx.originFor})
+	svc2, err := New(Options{DB: a.db, Box: a.box, Nouride: cl})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -304,7 +304,7 @@ func TestCancelledRunUsageIsCounted(t *testing.T) {
 	_, fr := a.hx.runWithInput(t, "cancel me")
 	recv(t, fr.opens, "stream")
 	a.hx.mu.Lock()
-	fr.usage = `{"input_tokens":700,"output_tokens":50,"total_tokens":750,"cache_read_tokens":0,"cache_write_tokens":0}`
+	fr.usage = `,"inputTokens":700,"outputTokens":50`
 	a.hx.mu.Unlock()
 	if w := alice.do("POST", "/api/runs/"+run+"/cancel", nil, nil); w.Code != 200 {
 		t.Fatalf("cancel: %d %s", w.Code, w.Body.String())

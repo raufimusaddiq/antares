@@ -141,16 +141,16 @@ func TestPhase1Gate(t *testing.T) {
 		}
 		for _, r := range a.hx.requests() {
 			switch {
-			case strings.HasPrefix(r.Path, "/p/"+alice.profile+"/"):
-				if r.Auth != "Bearer "+alice.key || (r.SessionKey != "" && r.SessionKey != "chatui:user:"+alice.id) {
-					t.Errorf("alice's profile called with %q / %q", r.Auth, r.SessionKey)
+			case r.Profile == alice.profile:
+				if r.Auth != alice.key {
+					t.Errorf("alice's profile called with %q", r.Auth)
 				}
-			case strings.HasPrefix(r.Path, "/p/"+bob.profile+"/"):
-				if r.Auth != "Bearer "+bob.key || (r.SessionKey != "" && r.SessionKey != "chatui:user:"+bob.id) {
-					t.Errorf("bob's profile called with %q / %q", r.Auth, r.SessionKey)
+			case r.Profile == bob.profile:
+				if r.Auth != bob.key {
+					t.Errorf("bob's profile called with %q", r.Auth)
 				}
 			default:
-				t.Errorf("request outside any tenant route: %s", r.Path)
+				t.Errorf("request outside any tenant route: %+v", r)
 			}
 		}
 		if h := bob.get("/api/chats/" + cb + "/messages"); !strings.Contains(h.Body.String(), "bob's answer") || strings.Contains(h.Body.String(), "alice") {
@@ -301,12 +301,15 @@ func TestPhase1Gate(t *testing.T) {
 				}
 			}
 		}
-		// And no response advertises a Hermes URL or an Authorization challenge to Hermes.
+		// And no response advertises an upstream backend URL or an Authorization challenge.
 		for _, rec := range a.seen {
-			if strings.Contains(rec, a.hx.srv.URL) {
-				t.Errorf("a response names the Hermes URL: %.120s", rec)
+			if org := a.hx.originFor(alice.profile); org != "" && strings.Contains(rec, org) {
+				t.Errorf("a response names alice's backend URL: %.120s", rec)
+			}
+			if org := a.hx.originFor(bob.profile); org != "" && strings.Contains(rec, org) {
+				t.Errorf("a response names bob's backend URL: %.120s", rec)
 			}
 		}
-		evidence(t, "scanned %d API/SSE responses, the log, and %d embedded UI files for %d credential values (3 bearer keys, the secret-box key, %d sealed blobs/fingerprints) and each user's profile name and the Hermes URL: none found", len(a.seen)+len(a.streams), files, len(secrets), len(secrets)-4)
+		evidence(t, "scanned %d API/SSE responses, the log, and %d embedded UI files for %d credential values (3 bearer keys, the secret-box key, %d sealed blobs/fingerprints) and each user's profile name and upstream URLs: none found", len(a.seen)+len(a.streams), files, len(secrets), len(secrets)-4)
 	})
 }

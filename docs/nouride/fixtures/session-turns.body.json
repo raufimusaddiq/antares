@@ -1,0 +1,55 @@
+{
+  "events": [],
+  "room": null,
+  "session": {
+    "id": "<redacted>",
+    "agentId": "assistant",
+    "chatId": "<redacted>",
+    "gatewayId": "web:dashboard",
+    "updatedAt": 1,
+    "writable": true
+  },
+  "earlier": [],
+  "messages": [],
+  "turns": [
+    {
+      "id": "<redacted>",
+      "agentId": "assistant",
+      "chatId": "<redacted>",
+      "sessionId": "<redacted>",
+      "status": "done",
+      "prompt": "<redacted>",
+      "reply": "<redacted>",
+      "model": "<redacted>",
+      "toolCalls": 1,
+      "iterations": 1,
+      "inputTokens": 1,
+      "outputTokens": 1,
+      "startedAt": 1,
+      "endedAt": 1,
+      "durationMs": 1,
+      "steps": [
+        {
+          "seq": 1,
+          "at": 1,
+          "kind": "tool",
+          "text": "<redacted>",
+          "callId": "<redacted>",
+          "name": "media__image_generate",
+          "ms": 1
+        },
+        {
+          "seq": 1,
+          "at": 1,
+          "kind": "tool_done",
+          "text": "<redacted>",
+          "callId": "<redacted>",
+          "name": "media__image_generate",
+          "error": false,
+          "outcome": "ok",
+          "ms": 1
+        }
+      ]
+    }
+  ]
+}

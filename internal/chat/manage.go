@@ -10,7 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/raufimusaddiq/antares/internal/hermes"
+	"github.com/raufimusaddiq/antares/internal/nouride"
 	"github.com/raufimusaddiq/antares/internal/store"
 )
 
@@ -182,7 +182,7 @@ func (s *Service) deleteChat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !adv {
-		apiError(w, http.StatusNotImplemented, hermes.CodeCapabilityNA, "The assistant does not offer deleting conversations")
+		apiError(w, http.StatusNotImplemented, nouride.CodeCapabilityNA, "The assistant does not offer deleting conversations")
 		return
 	}
 	claimed, err := store.BeginDeleteChat(r.Context(), s.db, uid, id, s.now())
@@ -194,7 +194,7 @@ func (s *Service) deleteChat(w http.ResponseWriter, r *http.Request) {
 		deleteInFlight(w)
 		return
 	case errors.Is(err, store.ErrRunActive):
-		apiError(w, http.StatusConflict, hermes.CodeRunConflict, "Stop the reply in progress before deleting this chat")
+		apiError(w, http.StatusConflict, nouride.CodeRunConflict, "Stop the reply in progress before deleting this chat")
 		return
 	case err != nil:
 		internalError(w, "begin delete", err)
@@ -204,11 +204,11 @@ func (s *Service) deleteChat(w http.ResponseWriter, r *http.Request) {
 	// From here the browser's connection no longer decides how this ends.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), settleTimeout)
 	defer cancel()
-	if err != nil && !errors.Is(err, hermes.ErrSessionGone) {
+	if err != nil && !errors.Is(err, nouride.ErrSessionGone) {
 		if merr := store.MarkDeleteFailed(ctx, s.db, uid, id, s.now()); merr != nil {
 			log.Printf("chat: mark delete failed: %v", merr)
 		}
-		s.audit(ctx, uid, actDelete, id, "failed:"+hermes.CodeOf(err))
+		s.audit(ctx, uid, actDelete, id, "failed:"+nouride.CodeOf(err))
 		upstreamError(w, err)
 		return
 	}

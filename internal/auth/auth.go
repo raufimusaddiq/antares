@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/raufimusaddiq/antares/internal/kenari"
+	"github.com/raufimusaddiq/antares/internal/nouride"
 	"github.com/raufimusaddiq/antares/internal/obs"
 	"github.com/raufimusaddiq/antares/internal/store"
 )
@@ -62,6 +63,13 @@ type Options struct {
 	DefaultToolsets []string
 	// Catalogue is Kenari's model list, the source of the admin's image and video model choices; nil lists none.
 	Catalogue ModelCatalogue
+	// MediaModelsSync, if set, pushes updated image/video model defaults to the isolated media-mcp service.
+	MediaModelsSync MediaModelsSync
+}
+
+// MediaModelsSync syncs global image and video model defaults to tools/media-mcp.
+type MediaModelsSync interface {
+	SetModels(ctx context.Context, imageModel, videoModel string) (nouride.MediaModelsView, error)
 }
 
 // AccountUsage is the provider account reader the admin route calls.
@@ -98,6 +106,7 @@ type Auth struct {
 	limits     *requestLimits
 	tools      []string // DefaultToolsets
 	catalogue  ModelCatalogue
+	mediaSync  MediaModelsSync
 }
 
 func New(o Options) (*Auth, error) {
@@ -119,7 +128,7 @@ func New(o Options) (*Auth, error) {
 		return nil, errors.New("request limits must be positive integers")
 	}
 	a := &Auth{limits: newRequestLimits(limits), db: o.DB, ep: o.Endpoints, clientID: o.ClientID, secret: o.ClientSecret,
-		origin: strings.TrimRight(o.PublicOrigin, "/"), client: o.HTTPClient, now: o.Now, flows: newFlowStore(), tenants: o.Tenants, chat: o.Chat, push: o.Push, blog: o.Blog, usage: o.KenariUsage, tools: o.DefaultToolsets, catalogue: o.Catalogue}
+		origin: strings.TrimRight(o.PublicOrigin, "/"), client: o.HTTPClient, now: o.Now, flows: newFlowStore(), tenants: o.Tenants, chat: o.Chat, push: o.Push, blog: o.Blog, usage: o.KenariUsage, tools: o.DefaultToolsets, catalogue: o.Catalogue, mediaSync: o.MediaModelsSync}
 	a.blogReads = a.publicBucket(blogReadsPerMinute, "Too many reads; retry later")
 	a.blogImages = a.publicBucket(blogImagesPerMinute, "Too many image reads; retry later")
 	a.ver = &verifier{ep: o.Endpoints, clientID: o.ClientID, client: o.HTTPClient, now: o.Now}

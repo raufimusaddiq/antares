@@ -52,7 +52,7 @@ func TestADraftLongerThanACheckCanReadIsRefusedAsTooLong(t *testing.T) {
 
 func TestStartingACheckOnATooLongPostSaysSoAndSendsNothing(t *testing.T) {
 	fh := newFake()
-	a := newAppWithHermes(t, fh)
+	a := newAppWithBackend(t, fh)
 	u := a.active("alice")
 	p := u.create()
 	body := map[string]any{"baseVersion": p.LatestVersion, "title": "Long", "doc": textDoc(130, strings.Repeat("word ", 200))}

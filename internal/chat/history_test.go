@@ -6,14 +6,14 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/raufimusaddiq/antares/internal/hermes"
+	"github.com/raufimusaddiq/antares/internal/nouride"
 	"github.com/raufimusaddiq/antares/internal/store"
 )
 
 type historyPage struct {
-	Messages   []hermes.Message `json:"messages"`
-	NextCursor string           `json:"nextCursor"`
-	Total      int              `json:"total"`
+	Messages   []nouride.Message `json:"messages"`
+	NextCursor string            `json:"nextCursor"`
+	Total      int               `json:"total"`
 }
 
 // seedTurns stores n user/assistant turns (2n messages) as the chat's Hermes transcript.
@@ -77,8 +77,14 @@ func TestHistoryOpensWithTheNewestPageOnlyAndPagesBackExactly(t *testing.T) {
 			if i > 0 && m.Seq != page.Messages[i-1].Seq+1 {
 				t.Fatalf("page not contiguous at seq %d", m.Seq)
 			}
-			if m.ID != fmt.Sprintf("m%05d%s", m.Seq/2, map[int]string{0: "u", 1: "a"}[m.Seq%2]) {
-				t.Fatalf("seq %d carries %q", m.Seq, m.ID)
+			wantPrefix := fmt.Sprintf("question %d", m.Seq/2)
+			wantRole := "user"
+			if m.Seq%2 == 1 {
+				wantPrefix = fmt.Sprintf("answer %d ", m.Seq/2)
+				wantRole = "assistant"
+			}
+			if m.Role != wantRole || !strings.HasPrefix(m.Text, wantPrefix) {
+				t.Fatalf("seq %d carries role=%q text=%q", m.Seq, m.Role, m.Text)
 			}
 		}
 		if next >= 0 && page.Messages[len(page.Messages)-1].Seq != next-1 {
@@ -198,7 +204,7 @@ func TestHistoryIsOwnerScopedIncludingCursors(t *testing.T) {
 		t.Errorf("alice with her cursor on bob's chat: %d", w.Code)
 	}
 	// Bob's own page never contains Alice's text, whatever cursor he forges.
-	forged := encodeHistoryCursor(chatB, 40, hermes.Message{Role: "user", Text: "x"})
+	forged := encodeHistoryCursor(chatB, 40, nouride.Message{Role: "user", Text: "x"})
 	if w := bob.get("/api/chats/" + chatB + "/messages?cursor=" + url.QueryEscape(forged)); w.Code != 409 {
 		t.Errorf("forged cursor: %d", w.Code)
 	}
@@ -229,7 +235,7 @@ func TestHistoryOverTheCeilingFailsInsteadOfTruncating(t *testing.T) {
 	a.hx.msgs[decodeSession(t, a, u, chat)] = msgs
 	a.hx.mu.Unlock()
 	w := u.get("/api/chats/" + chat + "/messages")
-	if w.Code != 503 || errCode(t, w) != "HERMES_UNAVAILABLE" || strings.Contains(w.Body.String(), `"messages":[{`) {
+	if w.Code != 503 || errCode(t, w) != "BACKEND_UNAVAILABLE" || strings.Contains(w.Body.String(), `"messages":[{`) {
 		t.Errorf("over the ceiling: %d %.200s", w.Code, w.Body.String())
 	}
 }

@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/raufimusaddiq/antares/internal/hermes"
+	"github.com/raufimusaddiq/antares/internal/nouride"
 	"github.com/raufimusaddiq/antares/internal/secrets"
 	"github.com/raufimusaddiq/antares/internal/tenant"
 )
@@ -559,14 +559,14 @@ func TestApprovingAUserProvisionsEndToEndAndNothingSecretReachesAnyResponse(t *t
 	box, _ := secrets.New(bytes.Repeat([]byte{3}, 32))
 	var slug string
 	var mu sync.Mutex
-	hp := helperFunc(func(s string) (hermes.Credential, error) {
+	hp := helperFunc(func(s string) (nouride.Credential, error) {
 		mu.Lock()
 		slug = s
 		mu.Unlock()
-		return hermes.Credential{Profile: s, Key: key}, nil
+		return nouride.Credential{Profile: s, Key: key}, nil
 	})
 	svc, err := tenant.New(tenant.Options{DB: h.db, Box: box, Helper: hp, Now: h.clk.Now,
-		Verifier: verifyFunc(func(hermes.Target) hermes.Report { return hermes.Report{{Check: "endpoint", Passed: true}} })})
+		Verifier: verifyFunc(func(nouride.Target) nouride.Report { return nouride.Report{{Check: "endpoint", Passed: true}} })})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -631,18 +631,19 @@ func TestApprovingAUserProvisionsEndToEndAndNothingSecretReachesAnyResponse(t *t
 	}
 }
 
-type helperFunc func(slug string) (hermes.Credential, error)
+type helperFunc func(slug string) (nouride.Credential, error)
 
-func (f helperFunc) Provision(_ context.Context, s string, _ hermes.Policy) (hermes.Credential, error) {
+func (f helperFunc) Provision(_ context.Context, s string, _ nouride.Policy) (nouride.Credential, error) {
 	return f(s)
 }
-func (f helperFunc) Rotate(_ context.Context, s string, _ hermes.Policy) (hermes.Credential, error) {
+func (f helperFunc) Rotate(_ context.Context, s string, _ nouride.Policy) (nouride.Credential, error) {
 	return f(s)
 }
+func (f helperFunc) Stop(_ context.Context, _ string) error { return nil }
 
-type verifyFunc func(hermes.Target) hermes.Report
+type verifyFunc func(nouride.Target) nouride.Report
 
-func (f verifyFunc) Verify(_ context.Context, t hermes.Target) hermes.Report { return f(t) }
+func (f verifyFunc) Verify(_ context.Context, t nouride.Target) nouride.Report { return f(t) }
 
 func TestAuditAndDirectoryParametersAreValidated(t *testing.T) {
 	h := newHarness(t)
@@ -803,5 +804,47 @@ func TestAdminRevokeSessionsRollsBackWhenTheAuditFails(t *testing.T) {
 	}
 	if w := target.get("/api/chats"); w.Code != 401 {
 		t.Fatalf("after a good revoke: %d", w.Code)
+	}
+}
+
+type suspendStopTracker struct {
+	kickRecorder
+	mu      sync.Mutex
+	stopped []string
+}
+
+func (s *suspendStopTracker) Stop(_ context.Context, userID string) error {
+	s.mu.Lock()
+	s.stopped = append(s.stopped, userID)
+	s.mu.Unlock()
+	return nil
+}
+
+func TestSuspendStopsTenantContainerAndAuditsMetadata(t *testing.T) {
+	h := newHarness(t)
+	st := &suspendStopTracker{}
+	h.a.tenants = st
+	admin := h.userIn("the-admin", "APPROVED", "READY", "ADMIN", true)
+	h.userIn("alice", "APPROVED", "READY", "USER", true)
+	id := h.userID("alice")
+	if _, err := h.db.Exec(`UPDATE users SET tenant_profile = 'u_alicesecret1' WHERE id = ?`, id); err != nil {
+		t.Fatal(err)
+	}
+
+	if w := admin.act(id, "suspend", `{"reason":"policy violation"}`); w.Code != http.StatusOK {
+		t.Fatalf("suspend = %d %s", w.Code, w.Body.String())
+	}
+	st.mu.Lock()
+	stopped := append([]string(nil), st.stopped...)
+	st.mu.Unlock()
+	if len(stopped) != 1 || stopped[0] != id {
+		t.Fatalf("stopped user ids = %v, want [%s]", stopped, id)
+	}
+	var outcome string
+	if err := h.db.QueryRow(`SELECT outcome FROM audit_log WHERE action = 'admin.suspend_stop' AND target_id = ?`, id).Scan(&outcome); err != nil {
+		t.Fatalf("missing admin.suspend_stop audit row: %v", err)
+	}
+	if outcome != "ok" {
+		t.Fatalf("admin.suspend_stop outcome = %q, want ok", outcome)
 	}
 }

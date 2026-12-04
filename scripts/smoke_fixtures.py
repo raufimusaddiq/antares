@@ -19,7 +19,7 @@ Exit: 0 clean | 1 smoke failed or timed out (cleanup clean) | 3 usage | 4 cleanu
 or a row outside the fixtures depends on one. Reports carry counts and short ids only: no email, token,
 cookie, profile name or user content.
 """
-import argparse, hashlib, json, os, re, secrets, shlex, signal, sqlite3, subprocess, sys, time
+import argparse, hashlib, json, os, re, secrets, signal, sqlite3, subprocess, sys, time, urllib.error, urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -28,9 +28,9 @@ MANIFEST_VERSION = 1
 ROLES = ("admin", "a", "b", "pending")
 ID_RE = re.compile(r"^[0-9a-f]{32}$")
 RUN_RE = re.compile(r"^[0-9a-f]{12}$")
-SLUG_RE = re.compile(r"^u_[a-z0-9]{8,32}$")  # the provisioner's own rule (tools/hermes-provisioner/slug.go)
+SLUG_RE = re.compile(r"^u_[a-z0-9]{8,32}$")  # the provisioner's own rule (tools/nouride-provisioner/slug.go)
 SESSION_TTL = timedelta(hours=2)
-HERMES_TIMEOUT = 120
+PROVISIONER_TIMEOUT = 120
 
 OK, SMOKE_FAILED, USAGE, CLEANUP_FAILED, REFUSED = 0, 1, 3, 4, 5
 
@@ -214,48 +214,48 @@ def mint(db, manifest_path, manifest):
     return cookies
 
 
-# ---- hermes -----------------------------------------------------------------------------------------------
+# ---- provisioner ------------------------------------------------------------------------------------------
 
-class Hermes:
-    """`hermes profile ...` through an argv prefix (default: docker exec -u hermes hermes hermes, never root). Same
-    sequence as the provisioner's /deprovision: delete (may exit 1 while still removing), then
-    purge-identity, which is the authoritative step."""
+class Provisioner:
+    """Calls nouride-provisioner's authenticated HTTP endpoints (/deprovision and /exists)."""
 
-    def __init__(self, prefix):
-        self.prefix = prefix
+    def __init__(self, base_url, token):
+        self.base_url = base_url.rstrip("/")
+        self.token = token
 
-    def run(self, *args):
+    def _post(self, path, payload, timeout=PROVISIONER_TIMEOUT):
+        if not self.token:
+            return None, None
+        req = urllib.request.Request(
+            f"{self.base_url}{path}",
+            data=json.dumps(payload).encode("utf-8"),
+            method="POST",
+            headers={
+                "Authorization": f"Bearer {self.token}",
+                "Content-Type": "application/json",
+            },
+        )
         try:
-            p = subprocess.run(self.prefix + list(args), capture_output=True, text=True, timeout=HERMES_TIMEOUT)
-        except (OSError, subprocess.TimeoutExpired):
-            return None, ""
-        return p.returncode, p.stdout
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                return resp.status, json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as e:
+            return e.code, None
+        except (urllib.error.URLError, TimeoutError, ValueError, OSError):
+            return None, None
 
-    def live(self):
-        rc, out = self.run("profile", "list")
-        if rc != 0:
-            raise CleanupError("hermes profile list failed")
-        names = set()
-        for line in out.splitlines():
-            f = line.strip().lstrip("◆").split()
-            if f:
-                names.add(f[0])
-        if "default" not in names:  # the format changed: "absent" would be a guess
-            raise CleanupError("hermes profile list output not recognised")
-        return names
-
-    def release(self):
-        """Restart the gateway. It keeps a deleted profile's state.db open until it restarts, and after enough of them
-        logs "state.db was replaced underneath the gateway" every few seconds. Best effort: a failure is only reported."""
-        rc, _ = self.run("gateway", "restart")
-        return rc == 0
+    def exists(self, slug):
+        if not SLUG_RE.match(slug):
+            raise Refused("refusing a profile name that is not a tenant slug")
+        status, doc = self._post("/exists", {"slug": slug}, timeout=30)
+        if status != 200 or not isinstance(doc, dict) or not isinstance(doc.get("exists"), bool):
+            raise CleanupError("provisioner /exists check failed")
+        return doc["exists"]
 
     def remove(self, slug):
         if not SLUG_RE.match(slug):
             raise Refused("refusing a profile name that is not a tenant slug")
-        self.run("profile", "delete", slug, "--yes")
-        rc, _ = self.run("profile", "purge-identity", slug)
-        return rc == 0
+        status, _ = self._post("/deprovision", {"slug": slug})
+        return status == 200
 
 
 # ---- cleanup ----------------------------------------------------------------------------------------------
@@ -350,7 +350,7 @@ def delete_rows(conn, manifest, manifest_path):
     raise CleanupError("provisioning kept changing the fixtures' profile names")
 
 
-def residue(conn, ids, hermes, slugs_):
+def residue(conn, ids, prov, slugs_):
     """What is still there, as counts and short ids only."""
     left = {}
     for t in tables(conn):
@@ -360,8 +360,7 @@ def residue(conn, ids, hermes, slugs_):
         if n:
             left[t] = n
     out = {"rows": left}
-    live = hermes.live()
-    out["profiles"] = sum(1 for s in slugs_ if s in live)
+    out["profiles"] = sum(1 for s in slugs_ if prov.exists(s))
     return out
 
 
@@ -369,7 +368,7 @@ def residue_total(r):
     return sum(r["rows"].values()) + r["profiles"] + r.get("profilesFailed", 0)
 
 
-def cleanup(db, manifest_path, hermes, recheck_seconds=30.0, recheck_interval=5.0):
+def cleanup(db, manifest_path, prov, recheck_seconds=30.0, recheck_interval=5.0):
     """Returns (exit code, report). Idempotent: a second run on a clean manifest changes nothing."""
     report = {"manifest": Path(manifest_path).name, "steps": [], "ok": False}
     step = lambda name, **kw: report["steps"].append({"step": name, **kw})
@@ -401,19 +400,16 @@ def cleanup(db, manifest_path, hermes, recheck_seconds=30.0, recheck_interval=5.
             deleted = delete_rows(conn, manifest, manifest_path)
             step("rows.deleted", **{k: v for k, v in deleted.items() if v})
             profiles = sorted(manifest["profiles"])
-            failed = {s for s in profiles if not hermes.remove(s)}
+            failed = {s for s in profiles if not prov.remove(s)}
             step("profiles.removed", profiles=len(profiles), failed=len(failed))
-            if profiles:
-                step("gateway.restarted", ok=hermes.release())
             deadline = time.monotonic() + recheck_seconds
             polls = 0
             while True:  # bounded window against a provision that was already in flight
                 polls += 1
-                live = hermes.live()
                 for s in profiles:
-                    if s in live or s in failed:
-                        failed.discard(s) if hermes.remove(s) else failed.add(s)
-                r = residue(conn, ids, hermes, profiles)
+                    if s in failed or prov.exists(s):
+                        failed.discard(s) if prov.remove(s) else failed.add(s)
+                r = residue(conn, ids, prov, profiles)
                 if time.monotonic() >= deadline:
                     break
                 time.sleep(min(recheck_interval, max(0.0, deadline - time.monotonic())))
@@ -482,12 +478,17 @@ def leftover_manifests(workdir):
             yield p
 
 
+def _provisioner(args):
+    token = os.environ.get("ANTARES_PROVISIONER_TOKEN") or os.environ.get("PROVISIONER_TOKEN", "")
+    return Provisioner(args.provisioner_url, token)
+
+
 def run(args, smoke_argv):
-    hermes = Hermes(shlex.split(args.hermes_cmd))
+    prov = _provisioner(args)
     workdir = Path(args.workdir)
     workdir.mkdir(mode=0o700, parents=True, exist_ok=True)
     for old in list(leftover_manifests(workdir)):  # a run that could not clean up (SIGKILL, power loss)
-        code, rep = cleanup(args.db, old, hermes, args.recheck, args.recheck_interval)
+        code, rep = cleanup(args.db, old, prov, args.recheck, args.recheck_interval)
         print(f"smoke_fixtures: leftover {old.parent.name}: exit {code}", file=sys.stderr)
         if code != OK:
             print(json.dumps(rep, indent=2), file=sys.stderr)
@@ -517,7 +518,7 @@ def run(args, smoke_argv):
             signal.signal(s, signal.SIG_IGN)
         if proc is not None:
             stop_group(proc)
-        code, rep = cleanup(args.db, path, hermes, args.recheck, args.recheck_interval)
+        code, rep = cleanup(args.db, path, prov, args.recheck, args.recheck_interval)
         result["cleanup"] = rep
         for s, h in old.items():
             signal.signal(s, h)
@@ -540,8 +541,8 @@ def main(argv):
     for name in ("run", "mint", "cleanup"):
         p = sub.add_parser(name)
         p.add_argument("--db", required=True)
-        p.add_argument("--hermes-cmd", default=os.environ.get("ANTARES_FIXTURES_HERMES_CMD", "docker exec -u hermes hermes hermes"),
-                       help="argv prefix that runs the hermes CLI in the Hermes container, as the hermes user (never root)")
+        p.add_argument("--provisioner-url", default=os.environ.get("ANTARES_PROVISIONER_URL", "http://127.0.0.1:8750"),
+                       help="base URL of nouride-provisioner (token read from ANTARES_PROVISIONER_TOKEN / PROVISIONER_TOKEN)")
         p.add_argument("--recheck", type=float, default=30.0, help="seconds to watch for a late reprovision")
         p.add_argument("--recheck-interval", type=float, default=5.0)
         if name == "cleanup":
@@ -570,7 +571,7 @@ def main(argv):
                 f.write(f"ANTARES_SMOKE_COOKIE_{name}={cookies[role]}\n")
         print(f"manifest {path}\nsessions {env} (0600; delete it with the cleanup)")
         return OK
-    code, rep = cleanup(args.db, args.manifest, Hermes(shlex.split(args.hermes_cmd)), args.recheck, args.recheck_interval)
+    code, rep = cleanup(args.db, args.manifest, _provisioner(args), args.recheck, args.recheck_interval)
     print(json.dumps(rep, indent=2))
     if code == OK:
         (Path(args.manifest).parent / "smoke.env").unlink(missing_ok=True)

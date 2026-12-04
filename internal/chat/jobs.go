@@ -12,7 +12,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/raufimusaddiq/antares/internal/hermes"
+	"github.com/raufimusaddiq/antares/internal/nouride"
 	"github.com/raufimusaddiq/antares/internal/store"
 )
 
@@ -43,7 +43,7 @@ type jobView struct {
 	LastStatus *string `json:"lastStatus"`
 }
 
-func viewJob(j hermes.Job) jobView {
+func viewJob(j nouride.Job) jobView {
 	return jobView{ID: j.ID, Name: j.Name, Prompt: j.Prompt, Schedule: j.ScheduleDisplay, State: j.State, Paused: !j.Enabled,
 		NextRunAt: j.NextRunAt, LastRunAt: j.LastRunAt, LastStatus: j.LastStatus}
 }
@@ -52,7 +52,7 @@ var cronMinute = regexp.MustCompile(`^[0-5]?[0-9]$`)
 
 // hourlyAtMost is the allowed-schedule rule: a one-off time, an interval of an hour or more, or a five-field cron
 // expression with one fixed minute (so at most once an hour).
-func hourlyAtMost(s hermes.JobSchedule) bool {
+func hourlyAtMost(s nouride.JobSchedule) bool {
 	switch s.Kind {
 	case "once":
 		return true
@@ -93,9 +93,9 @@ func dueWithinTheHour(next *string, now time.Time) bool {
 
 func jobError(w http.ResponseWriter, err error) {
 	switch {
-	case errors.Is(err, hermes.ErrJobGone):
+	case errors.Is(err, nouride.ErrJobGone):
 		notFound(w)
-	case errors.Is(err, hermes.ErrJobRefused):
+	case errors.Is(err, nouride.ErrJobRefused):
 		apiError(w, http.StatusBadRequest, "JOB_REFUSED", "The assistant did not accept this task. Check the schedule (for example \"every 2h\" or \"0 9 * * *\") and the instructions.")
 	default:
 		upstreamError(w, err)
@@ -198,7 +198,7 @@ func (s *Service) createJob(w http.ResponseWriter, r *http.Request) {
 	}
 	if !hourlyAtMost(j.Schedule) {
 		if err := s.hx.DeleteJob(r.Context(), b, j.ID); err != nil {
-			log.Printf("chat: a refused job could not be removed (left paused): %s", hermes.CodeOf(err))
+			log.Printf("chat: a refused job could not be removed (left paused): %s", nouride.CodeOf(err))
 		}
 		apiError(w, http.StatusBadRequest, "SCHEDULE_TOO_FREQUENT", "A task can run at most once an hour (for example \"every 2h\", \"0 9 * * *\" or a single time)")
 		return
@@ -212,19 +212,19 @@ func (s *Service) createJob(w http.ResponseWriter, r *http.Request) {
 
 // jobRoute resolves the caller's binding and the job id under the account's job lock; a malformed id is the same
 // 404 as an unknown one. The caller runs the returned unlock when done.
-func (s *Service) jobRoute(w http.ResponseWriter, r *http.Request) (hermes.Binding, string, func(), bool) {
+func (s *Service) jobRoute(w http.ResponseWriter, r *http.Request) (nouride.Binding, string, func(), bool) {
 	uid, _ := user(r)
 	id := r.PathValue("jobId")
-	if !hermes.ValidJobID(id) {
+	if !nouride.ValidJobID(id) {
 		notFound(w)
-		return hermes.Binding{}, "", nil, false
+		return nouride.Binding{}, "", nil, false
 	}
 	unlock := s.jobLock(uid)
 	b, _, err := s.gate(r.Context(), uid)
 	if err != nil {
 		unlock()
 		upstreamError(w, err)
-		return hermes.Binding{}, "", nil, false
+		return nouride.Binding{}, "", nil, false
 	}
 	return b, id, unlock, true
 }
@@ -288,7 +288,7 @@ func (s *Service) jobAction(action string) http.HandlerFunc {
 				return
 			}
 			if cur.Running() || ranWithinTheHour(cur.LastRunAt, s.now()) || dueWithinTheHour(cur.NextRunAt, s.now()) {
-				apiError(w, http.StatusTooManyRequests, hermes.CodeRateLimited, "This task ran less than an hour ago, is running now, or is due within the hour")
+				apiError(w, http.StatusTooManyRequests, nouride.CodeRateLimited, "This task ran less than an hour ago, is running now, or is due within the hour")
 				return
 			}
 		}
@@ -316,16 +316,16 @@ func (s *Service) PauseUserJobs(ctx context.Context, userID string) error {
 	if err != nil {
 		return err
 	}
-	b := hermes.Binding{Profile: cred.Profile, Key: key}
+	b := nouride.Binding{Profile: cred.Profile, Key: key}
 	jobs, err := s.hx.ListJobs(ctx, b)
-	if hermes.CodeOf(err) == hermes.CodeCapabilityNA {
+	if nouride.CodeOf(err) == nouride.CodeCapabilityNA {
 		return nil
 	} else if err != nil {
 		return err
 	}
 	for _, j := range jobs {
 		if j.Enabled {
-			if _, err := s.hx.JobAction(ctx, b, j.ID, "pause"); err != nil && !errors.Is(err, hermes.ErrJobGone) {
+			if _, err := s.hx.JobAction(ctx, b, j.ID, "pause"); err != nil && !errors.Is(err, nouride.ErrJobGone) {
 				return err
 			}
 		}
@@ -369,7 +369,7 @@ func (s *Service) retryJobShutdowns(ctx context.Context) {
 	}
 	for _, id := range ids {
 		if err := s.PauseUserJobs(ctx, id); err != nil {
-			log.Printf("chat: user %s: jobs still not paused: %s", id, hermes.CodeOf(err))
+			log.Printf("chat: user %s: jobs still not paused: %s", id, nouride.CodeOf(err))
 			continue
 		}
 		if err := store.ClearJobShutdownPending(ctx, s.db, id); err != nil {

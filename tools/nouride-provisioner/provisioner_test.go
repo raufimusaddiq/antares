@@ -1,0 +1,413 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+)
+
+const (
+	testProvToken     = "prov-token-must-be-at-least-32-bytes-long"
+	testMediaSecret   = "test-token-secret-at-least-32-bytes-long"
+	testMediaIntToken = "test-internal-token-at-least-32-bytes-ok"
+	testInferenceKey  = "sk-kenari-test-secret-never-in-toml"
+)
+
+type fakeRunner struct {
+	mu       sync.Mutex
+	calls    [][]string
+	handlers map[string]func(args []string) (string, string, error)
+}
+
+func newFakeRunner() *fakeRunner {
+	return &fakeRunner{handlers: make(map[string]func(args []string) (string, string, error))}
+}
+
+func (f *fakeRunner) Run(_ context.Context, args ...string) (string, string, error) {
+	f.mu.Lock()
+	f.calls = append(f.calls, slices.Clone(args))
+	h := f.handlers[args[0]]
+	f.mu.Unlock()
+	if h != nil {
+		return h(args)
+	}
+	return "", "", nil
+}
+
+func newTestServer(t *testing.T, r Runner, mediaIntURL string) (*server, string) {
+	t.Helper()
+	tenantsDir := t.TempDir()
+	pol, err := PolicyFromEnv("")
+	if err != nil {
+		t.Fatalf("PolicyFromEnv: %v", err)
+	}
+	cfg := Config{
+		Image:              DefaultNourideImage,
+		Network:            "antares_edge",
+		TenantsDir:         tenantsDir,
+		ContainerPrefix:    DefaultContainerPref,
+		MemoryLimit:        "256m",
+		PidsLimit:          "256",
+		InferenceBaseURL:   "https://kenari.id/v1",
+		InferenceAPIKey:    testInferenceKey,
+		DefaultModel:       "gpt-oss-20b",
+		ApprovalsLevel:     "careful",
+		MediaMCPURL:        "http://antares-media-mcp:8760/mcp",
+		MediaTokenSecret:   []byte(testMediaSecret),
+		MediaInternalURL:   mediaIntURL,
+		MediaInternalToken: testMediaIntToken,
+		Policy:             pol,
+	}
+	mgr, err := NewManager(cfg, r, nil)
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	return newServer(mgr, testProvToken, pol), tenantsDir
+}
+
+func doReq(t *testing.T, h http.Handler, method, path, tok, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	var rd *strings.Reader
+	if body != "" {
+		rd = strings.NewReader(body)
+	} else {
+		rd = strings.NewReader("")
+	}
+	req := httptest.NewRequest(method, path, rd)
+	if tok != "" {
+		req.Header.Set("Authorization", "Bearer "+tok)
+	}
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+func TestMintMediaTokenVectorMatchesMediaMCP(t *testing.T) {
+	tok, err := MintMediaToken([]byte(testMediaSecret), "u_alice001")
+	if err != nil {
+		t.Fatalf("MintMediaToken: %v", err)
+	}
+	if !strings.HasPrefix(tok, "v1.u_alice001.") {
+		t.Fatalf("unexpected token prefix: %q", tok)
+	}
+	// Deterministic HMAC-SHA256 output.
+	tok2, _ := MintMediaToken([]byte(testMediaSecret), "u_alice001")
+	if tok != tok2 {
+		t.Fatal("MintMediaToken not deterministic")
+	}
+}
+
+func TestAuthAndRequestValidation(t *testing.T) {
+	fr := newFakeRunner()
+	srv, _ := newTestServer(t, fr, "")
+	h := srv.routes()
+
+	cases := []struct {
+		name   string
+		method string
+		path   string
+		tok    string
+		body   string
+		want   int
+	}{
+		{"health ok", http.MethodGet, "/health", "", "", http.StatusOK},
+		{"provision missing auth", http.MethodPost, "/provision", "", `{"slug":"u_alice001"}`, http.StatusUnauthorized},
+		{"provision bad auth", http.MethodPost, "/provision", "wrong", `{"slug":"u_alice001"}`, http.StatusUnauthorized},
+		{"unknown json field", http.MethodPost, "/provision", testProvToken, `{"slug":"u_alice001","extra":1}`, http.StatusBadRequest},
+		{"reserved default slug", http.MethodPost, "/provision", testProvToken, `{"slug":"default"}`, http.StatusBadRequest},
+		{"traversal slug", http.MethodPost, "/provision", testProvToken, `{"slug":"../escape"}`, http.StatusBadRequest},
+		{"denied exec toolset", http.MethodPost, "/provision", testProvToken, `{"slug":"u_alice001","toolsets":["exec"]}`, http.StatusBadRequest},
+		{"duplicate toolset", http.MethodPost, "/provision", testProvToken, `{"slug":"u_alice001","toolsets":["web","web"]}`, http.StatusBadRequest},
+		{"empty toolsets", http.MethodPost, "/provision", testProvToken, `{"slug":"u_alice001","toolsets":[]}`, http.StatusBadRequest},
+		{"bad media model", http.MethodPost, "/provision", testProvToken, `{"slug":"u_alice001","imageModel":"../bad"}`, http.StatusBadRequest},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := doReq(t, h, tc.method, tc.path, tc.tok, tc.body)
+			if rec.Code != tc.want {
+				t.Fatalf("status=%d want=%d body=%s", rec.Code, tc.want, rec.Body.String())
+			}
+		})
+	}
+}
+
+func TestProvisionRotateStopAndDeprovisionLifecycle(t *testing.T) {
+	fr := newFakeRunner()
+	containers := map[string]bool{}
+	fr.handlers["inspect"] = func(args []string) (string, string, error) {
+		name := args[len(args)-1]
+		if !containers[name] {
+			return "", "Error: No such object: " + name, errors.New("not found")
+		}
+		if slices.Contains(args, "{{.State.Status}}") {
+			return "running\n", "", nil
+		}
+		return "true|u_alice001\n", "", nil
+	}
+	fr.handlers["run"] = func(args []string) (string, string, error) {
+		for i, a := range args {
+			if a == "--name" && i+1 < len(args) {
+				containers[args[i+1]] = true
+			}
+		}
+		return "cid123\n", "", nil
+	}
+	fr.handlers["rm"] = func(args []string) (string, string, error) {
+		delete(containers, args[len(args)-1])
+		return "", "", nil
+	}
+
+	var mediaDeleted []string
+	mediaSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+testMediaIntToken {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		if r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/internal/tenants/") {
+			mediaDeleted = append(mediaDeleted, strings.TrimPrefix(r.URL.Path, "/internal/tenants/"))
+			writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer mediaSrv.Close()
+
+	srv, tenantsDir := newTestServer(t, fr, mediaSrv.URL)
+	h := srv.routes()
+
+	// 1. Rotate missing profile -> 404
+	recMissing := doReq(t, h, http.MethodPost, "/rotate", testProvToken, `{"slug":"u_alice001"}`)
+	if recMissing.Code != http.StatusNotFound {
+		t.Fatalf("rotate missing status=%d want 404", recMissing.Code)
+	}
+
+	// 2. Provision u_alice001 -> 200
+	recProv := doReq(t, h, http.MethodPost, "/provision", testProvToken, `{"slug":"u_alice001"}`)
+	if recProv.Code != http.StatusOK {
+		t.Fatalf("provision status=%d body=%s", recProv.Code, recProv.Body.String())
+	}
+	var provResp struct {
+		Profile  string `json:"profile"`
+		Key      string `json:"key"`
+		Endpoint string `json:"endpoint"`
+	}
+	if json.Unmarshal(recProv.Body.Bytes(), &provResp) != nil {
+		t.Fatalf("unmarshal provision resp: %s", recProv.Body.String())
+	}
+	if provResp.Profile != "u_alice001" || len(provResp.Key) != 64 || provResp.Endpoint != "http://antares-nouride-u_alice001:18254" {
+		t.Fatalf("unexpected provision response: %+v", provResp)
+	}
+
+	// Verify seeded files and zero secret leakage in TOML files
+	aliceDir := filepath.Join(tenantsDir, "u_alice001")
+	tokRaw, err := os.ReadFile(filepath.Join(aliceDir, "data", ".control-token"))
+	if err != nil || strings.TrimSpace(string(tokRaw)) != provResp.Key {
+		t.Fatalf(".control-token mismatch: err=%v raw=%q", err, string(tokRaw))
+	}
+	for _, rel := range []string{"config.toml", "agents/assistant/config.toml", "agents/mcp.toml", "agents/assistant/mcp.toml"} {
+		b, err := os.ReadFile(filepath.Join(aliceDir, rel))
+		if err != nil {
+			t.Fatalf("read %s: %v", rel, err)
+		}
+		txt := string(b)
+		for _, secret := range []string{testInferenceKey, testMediaSecret, testMediaIntToken, testProvToken} {
+			if strings.Contains(txt, secret) {
+				t.Fatalf("secret leaked in %s", rel)
+			}
+		}
+	}
+
+	// Verify docker run hardening flags
+	var runArgs []string
+	for _, c := range fr.calls {
+		if c[0] == "run" {
+			runArgs = c
+			break
+		}
+	}
+	joined := strings.Join(runArgs, " ")
+	for _, wantFlag := range []string{
+		"--cap-drop ALL",
+		"--security-opt no-new-privileges:true",
+		"--memory 256m",
+		"--pids-limit 256",
+		"--label antares.managed=true",
+		"--label antares.tenant=u_alice001",
+		"NOURIDE_SYSTEM_PACKAGES=off",
+	} {
+		if !strings.Contains(joined, wantFlag) {
+			t.Fatalf("docker run missing %q in %q", wantFlag, joined)
+		}
+	}
+	if strings.Contains(joined, " -p ") || strings.Contains(joined, "--publish") {
+		t.Fatalf("docker run unexpectedly published host port: %q", joined)
+	}
+
+	// 3. Duplicate provision -> 409 Conflict
+	recDup := doReq(t, h, http.MethodPost, "/provision", testProvToken, `{"slug":"u_alice001"}`)
+	if recDup.Code != http.StatusConflict {
+		t.Fatalf("duplicate provision status=%d want 409", recDup.Code)
+	}
+
+	// Customize SOUL.md and confirm /rotate preserves it while issuing a new key
+	soulPath := filepath.Join(aliceDir, "agents", "assistant", "SOUL.md")
+	const customSoul = "# SOUL\n\nCustom user personality.\n"
+	if err := os.WriteFile(soulPath, []byte(customSoul), 0o640); err != nil {
+		t.Fatal(err)
+	}
+
+	recRot := doReq(t, h, http.MethodPost, "/rotate", testProvToken, `{"slug":"u_alice001"}`)
+	if recRot.Code != http.StatusOK {
+		t.Fatalf("rotate status=%d body=%s", recRot.Code, recRot.Body.String())
+	}
+	var rotResp struct {
+		Key string `json:"key"`
+	}
+	_ = json.Unmarshal(recRot.Body.Bytes(), &rotResp)
+	if len(rotResp.Key) != 64 || rotResp.Key == provResp.Key {
+		t.Fatalf("rotate did not issue fresh key: %q", rotResp.Key)
+	}
+	gotSoul, _ := os.ReadFile(soulPath)
+	if string(gotSoul) != customSoul {
+		t.Fatalf("rotate overwrote SOUL.md: %q", string(gotSoul))
+	}
+
+	// 4. Stop -> 200
+	recStop := doReq(t, h, http.MethodPost, "/stop", testProvToken, `{"slug":"u_alice001"}`)
+	if recStop.Code != http.StatusOK {
+		t.Fatalf("stop status=%d body=%s", recStop.Code, recStop.Body.String())
+	}
+
+	// 5. Deprovision -> 200, removes dir and media bucket
+	recDep := doReq(t, h, http.MethodPost, "/deprovision", testProvToken, `{"slug":"u_alice001"}`)
+	if recDep.Code != http.StatusOK {
+		t.Fatalf("deprovision status=%d body=%s", recDep.Code, recDep.Body.String())
+	}
+	if _, err := os.Stat(aliceDir); !os.IsNotExist(err) {
+		t.Fatalf("tenant directory survived deprovision: %v", err)
+	}
+	if !slices.Equal(mediaDeleted, []string{"u_alice001"}) {
+		t.Fatalf("media cleanup calls=%v want [u_alice001]", mediaDeleted)
+	}
+}
+
+func TestRefusesUnmanagedContainer(t *testing.T) {
+	fr := newFakeRunner()
+	fr.handlers["inspect"] = func(args []string) (string, string, error) {
+		if slices.Contains(args, "{{.State.Status}}") {
+			return "running\n", "", nil
+		}
+		return "|\n", "", nil // missing antares.managed label
+	}
+	srv, _ := newTestServer(t, fr, "")
+	h := srv.routes()
+
+	for _, path := range []string{"/stop", "/deprovision"} {
+		rec := doReq(t, h, http.MethodPost, path, testProvToken, `{"slug":"u_alice001"}`)
+		if rec.Code != http.StatusBadGateway {
+			t.Fatalf("%s unmanaged container status=%d want 502", path, rec.Code)
+		}
+	}
+}
+
+func TestSkillsOnlyPolicyAndProvisionerHardening(t *testing.T) {
+	// 1. Granting only "skills" enables no built-in tools (never leaks memory_read).
+	pol, err := ResolvePolicy([]string{"skills"})
+	if err != nil {
+		t.Fatalf("ResolvePolicy(skills): %v", err)
+	}
+	if len(pol.NourideTools) != 0 {
+		t.Fatalf("skills-only NourideTools = %v, want empty", pol.NourideTools)
+	}
+	fr := newFakeRunner()
+	srv, tenantsDir := newTestServer(t, fr, "")
+	agentTOML := string((&Manager{cfg: Config{DefaultModel: "gpt-oss-20b"}}).renderAgentConfig(pol))
+	if !strings.Contains(agentTOML, "enabled = []") || strings.Contains(agentTOML, "memory_read") {
+		t.Fatalf("skills-only agent config unexpected:\n%s", agentTOML)
+	}
+
+	// 2. NewManager fails fast when TenantsDir is not writable.
+	roDir := filepath.Join(t.TempDir(), "ro-tenants")
+	if err := os.MkdirAll(roDir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(roDir, 0o755) })
+	roCfg := Config{
+		Image:            DefaultNourideImage,
+		Network:          "antares_edge",
+		TenantsDir:       roDir,
+		ContainerPrefix:  DefaultContainerPref,
+		MemoryLimit:      "256m",
+		PidsLimit:        "256",
+		InferenceBaseURL: "https://kenari.id/v1",
+		InferenceAPIKey:  testInferenceKey,
+		DefaultModel:     "gpt-oss-20b",
+		ApprovalsLevel:   "careful",
+		Policy:           pol,
+	}
+	if _, err := NewManager(roCfg, fr, nil); err == nil || !strings.Contains(err.Error(), "ReadWritePaths") {
+		t.Fatalf("NewManager on read-only TenantsDir = %v, want ReadWritePaths hint", err)
+	}
+
+	// 3. POST /exists reports absent before provision, present after, and absent after deprovision.
+	h := srv.routes()
+	if rec := doReq(t, h, http.MethodPost, "/exists", "", `{"slug":"u_alice001"}`); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("/exists without auth = %d, want 401", rec.Code)
+	}
+	recEx0 := doReq(t, h, http.MethodPost, "/exists", testProvToken, `{"slug":"u_alice001"}`)
+	if recEx0.Code != http.StatusOK || !strings.Contains(recEx0.Body.String(), `"exists":false`) {
+		t.Fatalf("/exists before provision = %d %s", recEx0.Code, recEx0.Body.String())
+	}
+	if rec := doReq(t, h, http.MethodPost, "/provision", testProvToken, `{"slug":"u_alice001"}`); rec.Code != http.StatusOK {
+		t.Fatalf("provision: %d %s", rec.Code, rec.Body.String())
+	}
+	recEx1 := doReq(t, h, http.MethodPost, "/exists", testProvToken, `{"slug":"u_alice001"}`)
+	if recEx1.Code != http.StatusOK || !strings.Contains(recEx1.Body.String(), `"exists":true`) {
+		t.Fatalf("/exists after provision = %d %s", recEx1.Code, recEx1.Body.String())
+	}
+
+	// 4. Rotate seeds config BEFORE stopping/removing the existing container, so a seed error leaves it running.
+	fr.mu.Lock()
+	fr.calls = nil
+	fr.mu.Unlock()
+	fr.handlers["inspect"] = func(args []string) (string, string, error) {
+		if slices.Contains(args, "{{.State.Status}}") {
+			return "running\n", "", nil
+		}
+		return "true|u_alice001\n", "", nil
+	}
+	fr.handlers["run"] = func(args []string) (string, string, error) {
+		return "", "reclaim denied", errors.New("reclaim failed")
+	}
+	aliceData := filepath.Join(tenantsDir, "u_alice001", "data")
+	if err := os.Chmod(aliceData, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(aliceData, 0o750) })
+
+	recRotFail := doReq(t, h, http.MethodPost, "/rotate", testProvToken, `{"slug":"u_alice001"}`)
+	if recRotFail.Code != http.StatusBadGateway {
+		t.Fatalf("rotate on unseedable dir = %d, want 502", recRotFail.Code)
+	}
+	fr.mu.Lock()
+	calls := slices.Clone(fr.calls)
+	fr.mu.Unlock()
+	for _, c := range calls {
+		if c[0] == "stop" || c[0] == "rm" {
+			t.Fatalf("Rotate tore down container before seeding succeeded: saw %v", c)
+		}
+	}
+	_ = os.Chmod(aliceData, 0o750)
+}

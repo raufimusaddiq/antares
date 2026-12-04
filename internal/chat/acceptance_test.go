@@ -19,7 +19,7 @@ import (
 func createRuns(a *app, input string) int {
 	n := 0
 	for _, r := range a.hx.requests() {
-		if r.Method == "POST" && strings.HasSuffix(r.Path, "/v1/runs") && strings.Contains(r.Body, input) {
+		if r.Method == "POST" && r.Path == "/api/control/chat/send" && strings.Contains(r.Body, input) {
 			n++
 		}
 	}

@@ -1,0 +1,16 @@
+{
+  "hasUser": true,
+  "hasProvider": true,
+  "hasAgent": true,
+  "complete": true,
+  "oauth": {
+    "available": false,
+    "label": "Nouverse"
+  },
+  "passwordLogin": true,
+  "bundledGateway": {
+    "available": false,
+    "carried": true,
+    "mount": "<redacted>"
+  }
+}

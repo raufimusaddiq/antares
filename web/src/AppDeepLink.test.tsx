@@ -16,7 +16,7 @@ beforeEach(() => {
   api.listChats.mockResolvedValue(ok({ chats: [], nextCursor: "" }));
   api.getChat.mockResolvedValue({ ok: false, code: "NOT_FOUND", status: 404 });
   api.getMessages.mockResolvedValue(ok({ turns: [], nextCursor: "", total: 0 }));
-  api.createChat.mockResolvedValue({ ok: false, code: "HERMES_UNAVAILABLE" });
+  api.createChat.mockResolvedValue({ ok: false, code: "BACKEND_UNAVAILABLE" });
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: string) =>

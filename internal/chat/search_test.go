@@ -283,7 +283,7 @@ func TestSearchSeesTurnsAddedByLaterRuns(t *testing.T) {
 func transcriptReads(a *app) int {
 	n := 0
 	for _, r := range a.hx.requests() {
-		if r.Method == "GET" && strings.Contains(r.Path, "/api/sessions/") && strings.Contains(r.Path, "/messages") {
+		if r.Method == "GET" && strings.HasPrefix(r.Path, "/api/control/sessions/") && strings.HasSuffix(r.Path, "/turns") {
 			n++
 		}
 	}

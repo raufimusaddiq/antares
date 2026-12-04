@@ -10,7 +10,7 @@ import (
 	"testing"
 
 	"github.com/raufimusaddiq/antares/internal/auth"
-	"github.com/raufimusaddiq/antares/internal/hermes"
+	"github.com/raufimusaddiq/antares/internal/nouride"
 	"github.com/raufimusaddiq/antares/internal/store"
 )
 
@@ -100,7 +100,7 @@ var notBuilt = []struct {
 
 // ---- the fixture ----------------------------------------------------------------------
 
-type hermesMsg = hermes.Message
+type hermesMsg = nouride.Message
 
 type victim struct {
 	a                          *app
@@ -194,11 +194,11 @@ func sameAnswer(a, b *httptest.ResponseRecorder) bool {
 	return a.Code == b.Code && n(a) == n(b)
 }
 
-// aliceHermesReqs counts requests that reached Hermes under alice's profile.
+// aliceHermesReqs counts requests that reached Nouride under alice's profile.
 func (v *victim) aliceHermesReqs() int {
 	n := 0
 	for _, r := range v.a.hx.requests() {
-		if strings.HasPrefix(r.Path, "/p/"+v.alice.profile+"/") {
+		if r.Profile == v.alice.profile {
 			n++
 		}
 	}

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Installs the hermes-provisioner binary and enforces the /opt/antares directory contract (#50).
+# Installs the nouride-provisioner binary and enforces the /opt/antares directory contract (#50).
 #
 #   sudo deploy/install-provisioner.sh <built-binary> <full-commit-sha>   stop, install, start, verify
 #   deploy/install-provisioner.sh --check-dirs                            assert the contract only
@@ -50,7 +50,7 @@ install -d -m 0755 -o root -g root "$opt" "$opt/bin"
 check_dirs
 
 # Stop before replacing: the running process holds the old inode.
-if systemctl cat hermes-provisioner >/dev/null 2>&1; then systemctl stop hermes-provisioner; fi
-install -m 0755 -o root -g root "$bin" "$opt/bin/hermes-provisioner"
-systemctl start hermes-provisioner
+if systemctl cat nouride-provisioner >/dev/null 2>&1; then systemctl stop nouride-provisioner; fi
+install -m 0755 -o root -g root "$bin" "$opt/bin/nouride-provisioner"
+systemctl start nouride-provisioner
 exec "$here/verify-helper-revision.sh" "$sha" "$health_url"

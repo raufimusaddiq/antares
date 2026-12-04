@@ -2,7 +2,6 @@ package chat
 
 import (
 	"bytes"
-	"encoding/base64"
 	"encoding/json"
 	"image"
 	"image/png"
@@ -19,8 +18,8 @@ import (
 // Image input and previews (issue #101, PRD §27.3 MEDIA-EXT-001/002/003).
 //
 // Model capabilities come from the Kenari catalogue: ../kenari/testdata/models.json is a
-// trimmed copy of the real https://kenari.id/v1/models answer. Hermes' model inventory is a
-// fake that only names which model the profile runs.
+// trimmed copy of the real https://kenari.id/v1/models answer. Nouride's control routes report
+// which model the tenant container runs.
 
 const (
 	visionModel   = "deepseek-v4-1-flash" // Kenari: input text,image,file
@@ -73,14 +72,13 @@ func mediaApp(t *testing.T, def string) *app {
 	return a
 }
 
-// setDefaultModel makes every profile's Hermes inventory list the three models and default to def.
+// setDefaultModel makes every container's Nouride inventory list the three models and default to def.
 func (a *app) setDefaultModel(def string) {
 	a.hx.mu.Lock()
 	defer a.hx.mu.Unlock()
-	body := `{"model":"` + def + `","provider":"custom","providers":[{"slug":"custom","name":"Custom","is_current":true,
-	  "models":["` + visionModel + `","` + textOnlyModel + `","not-in-kenari"],
-	  "capabilities":{"` + visionModel + `":{"fast":false,"reasoning":false},"` + textOnlyModel + `":{"fast":false,"reasoning":false},"not-in-kenari":{"fast":false,"reasoning":false}}}]}`
-	a.hx.canned["/api/model/options"] = body
+	a.hx.canned["/api/control/status"] = `{"status":"ok","agents":[{"id":"assistant","enabled":true,"provider":"custom","model":"` + def + `","tools":["web_search"]}]}`
+	a.hx.canned["/api/control/providers"] = `{"providers":[{"name":"custom","kind":"openai-compatible"}]}`
+	a.hx.canned["/api/control/providers/custom/models"] = `{"ok":true,"models":["` + visionModel + `","` + textOnlyModel + `","not-in-kenari"]}`
 }
 
 func (p *person) stagePNG(b []byte) string {
@@ -97,12 +95,12 @@ func (p *person) sendImages(chatID, text string, ids ...string) *httptest.Respon
 		map[string]any{"input": text, "imageAssetIds": ids})
 }
 
-// runPosts returns the decoded bodies of the POST /v1/runs requests Hermes received.
+// runPosts returns the decoded bodies of the POST /api/control/chat/send requests Nouride received.
 func (a *app) runPosts(t *testing.T) []map[string]any {
 	t.Helper()
 	var out []map[string]any
 	for _, r := range a.hx.requests() {
-		if r.Method == "POST" && strings.HasSuffix(r.Path, "/v1/runs") {
+		if r.Method == "POST" && r.Path == "/api/control/chat/send" {
 			var b map[string]any
 			if err := json.Unmarshal([]byte(r.Body), &b); err != nil {
 				t.Fatal(err)
@@ -122,8 +120,8 @@ func runImageRows(t *testing.T, a *app) int {
 	return n
 }
 
-// MEDIA-EXT-002: a vision model per Kenari receives the owner's real image inline, and the model
-// named to Hermes is the model that was checked.
+// MEDIA-EXT-002: a vision model per Kenari receives the owner's real image via upload+attachment, and the model
+// named to Nouride is the model that was checked.
 func TestImageSendUsesCheckedModelAndInlineBytes(t *testing.T) {
 	a := mediaApp(t, visionModel)
 	alice := a.user("alice")
@@ -148,27 +146,26 @@ func TestImageSendUsesCheckedModelAndInlineBytes(t *testing.T) {
 		t.Fatalf("send: %d %s", w.Code, w.Body.String())
 	}
 	var posts []map[string]any
-	eventually(t, func() bool { posts = a.runPosts(t); return len(posts) == 1 }, "run to reach Hermes")
+	eventually(t, func() bool { posts = a.runPosts(t); return len(posts) == 1 }, "run to reach Nouride")
 	p := posts[0]
-	if p["model"] != visionModel || p["provider"] != "custom" {
-		t.Errorf("run named %v/%v, checked %s/custom", p["provider"], p["model"], visionModel)
+	if p["model"] != visionModel {
+		t.Errorf("run named %v, checked %s", p["model"], visionModel)
 	}
-	msgs, _ := p["input"].([]any)
-	if len(msgs) != 1 {
-		t.Fatalf("input = %v", p["input"])
+	if p["text"] != "what is in this picture?" {
+		t.Errorf("text = %v", p["text"])
 	}
-	m := msgs[0].(map[string]any)
-	parts := m["content"].([]any)
-	if m["role"] != "user" || len(parts) != 2 {
-		t.Fatalf("parts = %v", parts)
+	att, _ := p["attachments"].([]any)
+	if len(att) != 1 {
+		t.Fatalf("attachments = %v", p["attachments"])
 	}
-	if t0 := parts[0].(map[string]any); t0["type"] != "text" || t0["text"] != "what is in this picture?" {
-		t.Errorf("text part = %v", t0)
+	var uploaded bool
+	for _, r := range a.hx.requests() {
+		if r.Method == "POST" && r.Path == "/api/control/chat/upload" && strings.Contains(r.Body, string(png)) {
+			uploaded = true
+		}
 	}
-	url := parts[1].(map[string]any)["image_url"].(map[string]any)["url"].(string)
-	raw, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(url, "data:image/png;base64,"))
-	if err != nil || !bytes.Equal(raw, png) || !strings.HasPrefix(url, "data:image/png;base64,") {
-		t.Errorf("image part is not the owner's fixture bytes (err %v)", err)
+	if !uploaded {
+		t.Error("image fixture bytes were not uploaded to /api/control/chat/upload")
 	}
 	if strings.Contains(a.hx.requests()[len(a.hx.requests())-1].Body, alice.key) {
 		t.Error("a credential reached a request body")
@@ -470,7 +467,7 @@ func TestFailedAdmissionDoesNotStealAnEarlierTurnsImages(t *testing.T) {
 	finishAccepted(t, a, alice, alice.sendOK(chat, "first look", idA))
 
 	a.hx.mu.Lock()
-	a.hx.failNext["POST /v1/runs"] = 500 // Hermes refuses the second run: it fails before admission
+	a.hx.failNext["POST /api/control/chat/send"] = 500 // Nouride refuses the second run: it fails before admission
 	a.hx.mu.Unlock()
 	failed := alice.sendOK(chat, "second look", idB)
 	eventually(t, func() bool { return alice.runStatus(failed) == "FAILED" }, "the second run to fail")

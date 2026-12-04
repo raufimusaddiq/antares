@@ -8,8 +8,8 @@ import (
 	"net/http"
 	"slices"
 
-	"github.com/raufimusaddiq/antares/internal/hermes"
 	"github.com/raufimusaddiq/antares/internal/kenari"
+	"github.com/raufimusaddiq/antares/internal/nouride"
 	"github.com/raufimusaddiq/antares/internal/store"
 )
 
@@ -101,7 +101,7 @@ func (a *Auth) adminSetMediaModels(w http.ResponseWriter, r *http.Request) {
 		Video *string `json:"video"`
 	}
 	if dec.Decode(&body) != nil || dec.Decode(&struct{}{}) != io.EOF || body.Image == nil || body.Video == nil ||
-		!hermes.ValidMediaModel(*body.Image) || !hermes.ValidMediaModel(*body.Video) {
+		!nouride.ValidMediaModel(*body.Image) || !nouride.ValidMediaModel(*body.Video) {
 		a.apiError(w, r, http.StatusBadRequest, "INVALID_REQUEST", "Body must be {\"image\": id, \"video\": id} (empty for the default) and nothing else")
 		return
 	}
@@ -127,6 +127,13 @@ func (a *Auth) adminSetMediaModels(w http.ResponseWriter, r *http.Request) {
 				a.apiError(w, r, http.StatusBadRequest, "INVALID_REQUEST", "That model is switched off")
 				return
 			}
+		}
+	}
+	if a.mediaSync != nil {
+		if _, err := a.mediaSync.SetModels(r.Context(), *body.Image, *body.Video); err != nil {
+			log.Printf("auth: media-mcp sync failed: %v", err)
+			a.apiError(w, r, http.StatusServiceUnavailable, nouride.CodeBackendUnavailable, "Media service is unavailable right now")
+			return
 		}
 	}
 	actor, _ := UserFrom(r.Context())

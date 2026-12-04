@@ -173,18 +173,13 @@ func TestBrowserCodeReachesOnlyTheIdentityAPI(t *testing.T) {
 		"/api/shared/": true,
 	}
 	pathRe := regexp.MustCompile(`/api/[A-Za-z0-9_/.-]*`)
-	badRe := regexp.MustCompile(`(?i)ciphertext|fingerprint|tenant_binding|profile_name|profileSlug|memory_scope|client_secret|api_key|apikey|hermes|authorization`)
+	badRe := regexp.MustCompile(`(?i)ciphertext|fingerprint|tenant_binding|profile_name|profileSlug|memory_scope|client_secret|api_key|apikey|hermes|nouride|authorization`)
 	// The bare word also appears in React DOM's own code (`use-credentials`), so it
 	// is checked in our source only, where fetch's pinned option is the sole use.
 	wordRe := regexp.MustCompile(`(?i)credential`)
 
 	// The one legitimate use of the word: fetch's `credentials` option, pinned to same-origin.
 	fetchOption := regexp.MustCompile(`credentials:\s*"same-origin"`)
-	// The one legitimate use of the upstream's name: the API error code
-	// HERMES_UNAVAILABLE (PRD §9.1), which the browser must recognise to explain a
-	// failure. It is a public constant, not a route, key or profile. Any other
-	// mention of the word is still refused.
-	apiCode := regexp.MustCompile(`HERMES_UNAVAILABLE`)
 	// The other one: lucide's "fingerprint-pattern" icon, which the native OpenUI library (@openuidev/react-ui, on
 	// demand) loads by name: its chunk file, the name, and the "fingerprint:" key of lucide's dynamic import map.
 	// These exact forms only; any other occurrence of the word is still refused.
@@ -201,7 +196,7 @@ func TestBrowserCodeReachesOnlyTheIdentityAPI(t *testing.T) {
 				t.Errorf("%s names backend path %s", name, p)
 			}
 		}
-		if m := badRe.FindString(string(sqlKeyword.ReplaceAll(lucideIcon.ReplaceAll(apiCode.ReplaceAll(b, nil), nil), nil))); m != "" {
+		if m := badRe.FindString(string(sqlKeyword.ReplaceAll(lucideIcon.ReplaceAll(b, nil), nil))); m != "" {
 			t.Errorf("%s contains %q: nothing credential-shaped may reach the browser", name, m)
 		}
 	}

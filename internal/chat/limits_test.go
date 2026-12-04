@@ -127,7 +127,7 @@ func TestUpstreamRateLimitUsesSharedEnvelope(t *testing.T) {
 	a := newApp(t)
 	alice := a.user("alice")
 	a.hx.mu.Lock()
-	a.hx.failNext["POST /api/sessions"] = 429
+	a.hx.failNext["GET /api/control/status"] = 429
 	a.hx.mu.Unlock()
 	w := alice.do("POST", "/api/chats", nil, nil)
 	requireLimit(t, w, false)

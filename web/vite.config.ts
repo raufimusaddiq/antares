@@ -158,7 +158,7 @@ function lazyCodeHighlighter(): Plugin {
 }
 
 // OpenUI's Icon resolves any lucide name through lucide-react/dynamicIconImports, whose ~1700 dynamic
-// imports would each become a chunk (and bloat the embedded binary). Hermes can name any lucide icon, so
+// imports would each become a chunk (and bloat the embedded binary). The assistant can name any lucide icon, so
 // none is dropped: the library's import is pointed at a map with every lucide key (aliases included) whose
 // loader fetches ONE module holding every icon component, so the catalogue is a single lazy chunk fetched
 // when a reply first shows an icon. An icon the app also imports statically stays in the shared chunk.

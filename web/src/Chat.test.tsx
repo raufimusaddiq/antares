@@ -137,7 +137,7 @@ describe("run state tells the truth", () => {
     expect(s.text).toBe("abcd");
   });
 
-  it("a cancel Hermes did not confirm says the run may still be going", () => {
+  it("a cancel the assistant did not confirm says the run may still be going", () => {
     const c = { ...play([ev("run.cancelled")]), maybeStillRunning: true };
     expect(runNotice(c)).toMatch(/may still be working/);
   });
@@ -261,7 +261,7 @@ describe("api client", () => {
 
   it("treats an unknown code, a network failure and an unreadable success as failures", async () => {
     vi.stubGlobal("fetch", reply(500, { error: { code: "WHATEVER" } }));
-    expect(await listChats()).toMatchObject({ ok: false, code: "HERMES_UNAVAILABLE" });
+    expect(await listChats()).toMatchObject({ ok: false, code: "BACKEND_UNAVAILABLE" });
     vi.stubGlobal("fetch", vi.fn(async () => Promise.reject(new TypeError("down"))));
     expect(await listChats()).toMatchObject({ ok: false, code: "NETWORK" });
     vi.stubGlobal("fetch", reply(200, { nope: true }));

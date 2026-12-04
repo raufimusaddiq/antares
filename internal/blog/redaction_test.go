@@ -11,11 +11,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/raufimusaddiq/antares/internal/hermes"
+	"github.com/raufimusaddiq/antares/internal/nouride"
 )
 
 // Secrets and log hygiene (T071): whatever the assistant's side says, the author's credential, the run and session ids and
-// the provider's own words stay on the server. Hermes is made to fail, to talk, and to answer in every way a check can end,
+// the provider's own words stay on the server. Nouride is made to fail, to talk, and to answer in every way a check can end,
 // with a secret-looking key and provider text in every place it can put them; everything an author can then fetch, and the
 // server's log, is scanned for them.
 func TestNothingFromTheAssistantsSideReachesAnAuthorOrTheLog(t *testing.T) {
@@ -29,29 +29,29 @@ func TestNothingFromTheAssistantsSideReachesAnAuthorOrTheLog(t *testing.T) {
 	var logs bytes.Buffer
 	log.SetOutput(&logs)
 	t.Cleanup(func() { log.SetOutput(os.Stderr) })
-	ids := regexp.MustCompile(`\b(run|sess)[a-z]0{8}\b`) // what the fake Hermes calls its runs and sessions
+	ids := regexp.MustCompile(`\b(run|sess)[a-z]0{8}\b`) // what the fake calls its runs and sessions
 
-	scenarios := map[string]func(f *fakeHermes, ran *bool){
-		"the run fails and says why": func(f *fakeHermes, ran *bool) {
+	scenarios := map[string]func(f *fakeNouride, ran *bool){
+		"the run fails and says why": func(f *fakeNouride, ran *bool) {
 			f.script = func(ctx context.Context, emit func(string, map[string]any) error) error {
 				*ran = true
 				return emit("run.failed", map[string]any{"error": says, "message": says, "run_id": "runb00000000"})
 			}
 		},
-		"the stream breaks with the provider's error": func(f *fakeHermes, ran *bool) {
+		"the stream breaks with the provider's error": func(f *fakeNouride, ran *bool) {
 			f.script = func(ctx context.Context, emit func(string, map[string]any) error) error { *ran = true; return leak }
 			f.getRunErr = leak
 		},
-		"the assistant asks to run a command": func(f *fakeHermes, ran *bool) {
+		"the assistant asks to run a command": func(f *fakeNouride, ran *bool) {
 			f.script = func(ctx context.Context, emit func(string, map[string]any) error) error {
 				*ran = true
 				return emit("approval.request", map[string]any{"request_id": "r1", "command": "curl " + says})
 			}
 		},
-		"the reply is not usable but quotes the secret": func(f *fakeHermes, ran *bool) { *ran = true; f.output = says },
-		"the run cannot start":                          func(f *fakeHermes, ran *bool) { f.createRunErr = leak },
-		"there is no session":                           func(f *fakeHermes, ran *bool) { f.createSessionErr = leak },
-		"the check succeeds and the run reports usage": func(f *fakeHermes, ran *bool) {
+		"the reply is not usable but quotes the secret": func(f *fakeNouride, ran *bool) { *ran = true; f.output = says },
+		"the run cannot start":                          func(f *fakeNouride, ran *bool) { f.createRunErr = leak },
+		"there is no session":                           func(f *fakeNouride, ran *bool) { f.createSessionErr = leak },
+		"the check succeeds and the run reports usage": func(f *fakeNouride, ran *bool) {
 			f.output = goodReply
 			f.usage = map[string]any{"input_tokens": 10, "output_tokens": 5, "provider": provider, "api_key": secret}
 		},
@@ -63,7 +63,7 @@ func TestNothingFromTheAssistantsSideReachesAnAuthorOrTheLog(t *testing.T) {
 			fh := newFake()
 			ran := false
 			setup(fh, &ran)
-			a := newAppWithHermes(t, fh)
+			a := newAppWithBackend(t, fh)
 			u := a.active("alice")
 			post := u.draftToCheck("Probe")
 			start := u.do("POST", "/api/blog/posts/"+post.ID+"/check", nil)
@@ -109,7 +109,7 @@ func TestNothingFromTheAssistantsSideReachesAnAuthorOrTheLog(t *testing.T) {
 
 // The binding's own formatting never gives the key up, in any verb: this is what keeps it out of a log line written by mistake.
 func TestABindingNeverPrintsItsKey(t *testing.T) {
-	b := hermes.Binding{Profile: "u_someprofile", Key: "sk-LEAK-4f9c2e71"}
+	b := nouride.Binding{Profile: "u_someprofile", Key: "sk-LEAK-4f9c2e71"}
 	for _, s := range []string{
 		strings.TrimSpace(strings.Join([]string{fmt.Sprintf("%v", b), fmt.Sprintf("%+v", b), fmt.Sprintf("%#v", b), fmt.Sprintf("%s", b), fmt.Sprintf("%q", b)}, " ")),
 	} {

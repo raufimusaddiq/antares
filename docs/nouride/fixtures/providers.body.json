@@ -1,0 +1,34 @@
+{
+  "providers": [
+    {
+      "name": "mock",
+      "kind": "openai",
+      "baseUrl": "http://host.example:18254",
+      "apiKeySecret": "<redacted>",
+      "hasCredential": false,
+      "builtIn": false,
+      "headers": {}
+    },
+    {
+      "name": "nougate-openai",
+      "kind": "openai",
+      "baseUrl": "http://host.example:18254",
+      "apiKeySecret": "<redacted>",
+      "hasCredential": false,
+      "builtIn": false,
+      "headers": {},
+      "bundled": "<redacted>"
+    },
+    {
+      "name": "nougate-anthropic",
+      "kind": "anthropic",
+      "baseUrl": "http://host.example:18254",
+      "apiKeySecret": "<redacted>",
+      "hasCredential": false,
+      "builtIn": false,
+      "headers": {},
+      "bundled": "<redacted>"
+    }
+  ],
+  "editable": true
+}

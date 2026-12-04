@@ -17,7 +17,6 @@ var googleOK = map[string]string{
 	"ANTARES_GOOGLE_CLIENT_ID":     "client-id.example.test",
 	"ANTARES_GOOGLE_CLIENT_SECRET": "fabricated-client-secret",
 	"ANTARES_PUBLIC_ORIGIN":        "https://chat.example.test",
-	"ANTARES_HERMES_URL":           "http://hermes.example.test:8642",
 	"ANTARES_PROVISIONER_URL":      "http://provisioner.example.test:8750",
 	"ANTARES_PROVISIONER_TOKEN":    "fabricated-provisioner-token-0123456789",
 }
@@ -145,16 +144,16 @@ func TestLoadPublicOriginMustBeBareHTTPS(t *testing.T) {
 	}
 }
 
-func TestLoadHermesAndProvisionerSettings(t *testing.T) {
+func TestLoadNourideAndProvisionerSettings(t *testing.T) {
 	base := map[string]string{"ANTARES_DB_PATH": "/x/a.db", "ANTARES_SECRET_KEY": goodKey}
 	c, err := Load(env(base))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.HermesURL != "http://hermes.example.test:8642" || c.ProvisionerURL != "http://provisioner.example.test:8750" || len(c.TenantToolsets) == 0 {
+	if c.NourideContainerPrefix != "antares-nouride-" || c.ProvisionerURL != "http://provisioner.example.test:8750" || len(c.TenantToolsets) == 0 || c.MediaMCPConfigured() {
 		t.Fatalf("config = %+v", c)
 	}
-	for _, name := range []string{"ANTARES_HERMES_URL", "ANTARES_PROVISIONER_URL", "ANTARES_PROVISIONER_TOKEN"} {
+	for _, name := range []string{"ANTARES_PROVISIONER_URL", "ANTARES_PROVISIONER_TOKEN"} {
 		m := map[string]string{"ANTARES_DB_PATH": "/x/a.db", "ANTARES_SECRET_KEY": goodKey}
 		for k, v := range googleOK {
 			m[k] = v
@@ -165,13 +164,51 @@ func TestLoadHermesAndProvisionerSettings(t *testing.T) {
 		}
 	}
 	for name, v := range map[string]string{
-		"ANTARES_HERMES_URL":        "http://hermes:8642/p/x",
-		"ANTARES_PROVISIONER_URL":   "http://user:pw@host:8750",
-		"ANTARES_PROVISIONER_TOKEN": "too-short",
+		"ANTARES_NOURIDE_CONTAINER_PREFIX": "BAD/prefix",
+		"ANTARES_PROVISIONER_URL":          "http://user:pw@host:8750",
+		"ANTARES_PROVISIONER_TOKEN":        "too-short",
 	} {
 		m := map[string]string{"ANTARES_DB_PATH": "/x/a.db", "ANTARES_SECRET_KEY": goodKey, name: v}
 		if _, err := Load(env(m)); err == nil || !strings.Contains(err.Error(), name) {
 			t.Errorf("%s=%q accepted: %v", name, v, err)
+		}
+	}
+}
+
+func TestMediaMCPIsAllOrNothingAndNeverPrints(t *testing.T) {
+	base := map[string]string{"ANTARES_DB_PATH": "/x/a.db", "ANTARES_SECRET_KEY": goodKey}
+	tok := "fabricated-media-mcp-internal-token-0123456789"
+	for name, kv := range map[string]map[string]string{
+		"url only":   {"ANTARES_MEDIA_MCP_URL": "http://antares-media-mcp:8760"},
+		"token only": {"ANTARES_MEDIA_MCP_INTERNAL_TOKEN": tok},
+		"bad url":    {"ANTARES_MEDIA_MCP_URL": "http://antares-media-mcp:8760/path", "ANTARES_MEDIA_MCP_INTERNAL_TOKEN": tok},
+		"short tok":  {"ANTARES_MEDIA_MCP_URL": "http://antares-media-mcp:8760", "ANTARES_MEDIA_MCP_INTERNAL_TOKEN": "short"},
+	} {
+		m := map[string]string{}
+		for k, v := range base {
+			m[k] = v
+		}
+		for k, v := range kv {
+			m[k] = v
+		}
+		if _, err := Load(env(m)); err == nil {
+			t.Errorf("%s was accepted", name)
+		} else if strings.Contains(err.Error(), tok) {
+			t.Errorf("%s error leaked token", name)
+		}
+	}
+	base["ANTARES_MEDIA_MCP_URL"] = "http://antares-media-mcp:8760/"
+	base["ANTARES_MEDIA_MCP_INTERNAL_TOKEN"] = tok
+	c, err := Load(env(base))
+	if err != nil || !c.MediaMCPConfigured() || c.MediaMCPURL != "http://antares-media-mcp:8760" {
+		t.Fatalf("valid media-mcp config: %+v err=%v", c, err)
+	}
+	b, _ := json.Marshal(c)
+	var out bytes.Buffer
+	slog.New(slog.NewTextHandler(&out, nil)).Info("cfg", "c", c, "tok", c.MediaMCPInternalToken)
+	for _, s := range []string{fmt.Sprintf("%v %+v %#v %s %x", c, c, c, c.MediaMCPInternalToken, c.MediaMCPInternalToken), string(b), out.String()} {
+		if strings.Contains(s, tok) {
+			t.Fatalf("media-mcp token leaked: %s", s)
 		}
 	}
 }
@@ -210,12 +247,12 @@ func TestTenantToolsetPolicyRejectsUnknownNames(t *testing.T) {
 }
 
 func TestTenantToolsetPolicyIsConfigurableButNotPastTheFloor(t *testing.T) {
-	m := map[string]string{"ANTARES_DB_PATH": "/x/a.db", "ANTARES_SECRET_KEY": goodKey, "ANTARES_TENANT_ALLOWED_TOOLSETS": "web, memory ,todo"}
+	m := map[string]string{"ANTARES_DB_PATH": "/x/a.db", "ANTARES_SECRET_KEY": goodKey, "ANTARES_TENANT_ALLOWED_TOOLSETS": "web, memory ,notes"}
 	c, err := Load(env(m))
-	if err != nil || strings.Join(c.TenantToolsets, ",") != "web,memory,todo" {
+	if err != nil || strings.Join(c.TenantToolsets, ",") != "web,memory,notes" {
 		t.Fatalf("narrowed policy: %v %v", c.TenantToolsets, err)
 	}
-	for _, bad := range []string{"web,terminal", "file", "delegation", "cronjob", "session_search", "code_execution", "connections", "browser"} {
+	for _, bad := range []string{"web,exec", "exec"} {
 		m["ANTARES_TENANT_ALLOWED_TOOLSETS"] = bad
 		if _, err := Load(env(m)); err == nil || !strings.Contains(err.Error(), "ANTARES_TENANT_ALLOWED_TOOLSETS") {
 			t.Errorf("%q accepted: %v", bad, err)

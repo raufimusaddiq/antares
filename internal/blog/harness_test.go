@@ -26,14 +26,14 @@ import (
 const testOrigin = "https://blog.example.test"
 
 // app is the one harness every blog test uses: a real database, the real identity layer and server, and accounts in any
-// state with a live session. No Hermes: the plain half of the blog never calls it.
+// state with a live session. No assistant backend: the plain half of the blog never calls it.
 type app struct {
 	t   testing.TB
 	db  *sql.DB
 	svc *Service
 	h   http.Handler
 	box *secrets.Box
-	fh  *fakeHermes
+	fh  *fakeNouride
 }
 
 type person struct {
@@ -43,16 +43,16 @@ type person struct {
 	profile string
 }
 
-func newApp(t testing.TB) *app { return newAppWithHermes(t, nil) }
+func newApp(t testing.TB) *app { return newAppWithBackend(t, nil) }
 
-// newAppWithHermes also turns the AI check on, against a scripted Hermes (nil: checking is not offered).
-func newAppWithHermes(t testing.TB, fh *fakeHermes) *app { return newAppWith(t, fh, nil) }
+// newAppWithBackend also turns the AI check on, against a scripted backend (nil: checking is not offered).
+func newAppWithBackend(t testing.TB, fh *fakeNouride) *app { return newAppWith(t, fh, nil) }
 
 type spendFake struct{ reached bool }
 
 func (s *spendFake) HardLimitReached(context.Context, string) (bool, error) { return s.reached, nil }
 
-func newAppWith(t testing.TB, fh *fakeHermes, spend Spend) *app {
+func newAppWith(t testing.TB, fh *fakeNouride, spend Spend) *app {
 	t.Helper()
 	db, err := store.Open(filepath.Join(t.TempDir(), "antares.sqlite"))
 	if err != nil {
@@ -68,7 +68,7 @@ func newAppWith(t testing.TB, fh *fakeHermes, spend Spend) *app {
 	}
 	opt := Options{DB: db}
 	if fh != nil {
-		opt.Hermes, opt.Box, opt.Spend = fh, box, spend
+		opt.Nouride, opt.Box, opt.Spend = fh, box, spend
 	}
 	svc, err := New(opt)
 	if err != nil {

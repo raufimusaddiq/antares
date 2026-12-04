@@ -9,7 +9,7 @@ import (
 // and check are as absent to them as to anyone, and a suspended author's published post is gone for every reader. Being an
 // admin gets no way in.
 func TestAnAdminCannotReachAnotherAuthorsPostsAndASuspendedAuthorsAreHidden(t *testing.T) {
-	a := newAppWithHermes(t, newFake()) // with an assistant, so the check routes reach their ownership test
+	a := newAppWithBackend(t, newFake()) // with an assistant, so the check routes reach their ownership test
 	author, admin := a.active("alice"), a.active("root")
 	if _, err := a.db.Exec(`UPDATE users SET role = 'ADMIN' WHERE id = ?`, admin.id); err != nil {
 		t.Fatal(err)

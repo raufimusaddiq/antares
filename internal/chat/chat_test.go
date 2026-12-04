@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/raufimusaddiq/antares/internal/auth"
-	"github.com/raufimusaddiq/antares/internal/hermes"
+	"github.com/raufimusaddiq/antares/internal/nouride"
 	"github.com/raufimusaddiq/antares/internal/store"
 )
 
@@ -72,19 +72,19 @@ func TestTwoUsersChatPrivately(t *testing.T) {
 			t.Errorf("%s's list: %s", who, w.Body.String())
 		}
 	}
-	// Each request went to its own profile with its own key.
+	// Each request went to its own container with its own token.
 	for _, r := range a.hx.requests() {
-		switch {
-		case strings.HasPrefix(r.Path, "/p/"+alice.profile+"/"):
-			if r.Auth != "Bearer "+alice.key {
-				t.Errorf("alice's profile called with %q", r.Auth)
+		switch r.Profile {
+		case alice.profile:
+			if r.Auth != alice.key {
+				t.Errorf("alice's container called with %q", r.Auth)
 			}
-		case strings.HasPrefix(r.Path, "/p/"+bob.profile+"/"):
-			if r.Auth != "Bearer "+bob.key {
-				t.Errorf("bob's profile called with %q", r.Auth)
+		case bob.profile:
+			if r.Auth != bob.key {
+				t.Errorf("bob's container called with %q", r.Auth)
 			}
 		default:
-			t.Errorf("request outside any tenant route: %s", r.Path)
+			t.Errorf("request outside any tenant container: %+v", r)
 		}
 	}
 	_ = runB
@@ -136,23 +136,17 @@ func TestClientSuppliedProfileKeyAndSessionNeverReachHermes(t *testing.T) {
 		t.Errorf("a refused request still reached Hermes (%d requests)", n-before)
 	}
 
-	// The same message sent properly: Hermes sees Alice's own derived values only.
+	// The same message sent properly: Nouride sees Alice's own derived values only.
 	alice.send(chatA, "plain message")
 	for _, r := range a.hx.requests() {
-		if strings.Contains(r.Path, bob.profile) || strings.Contains(r.Auth, bob.key) || strings.Contains(r.Body, bob.key) ||
-			strings.Contains(r.Body, bob.profile) || strings.Contains(r.SessionKey, bob.id) || strings.Contains(r.Body, "sess_bob") {
-			t.Errorf("client-supplied value reached Hermes: %+v", r)
+		if r.Profile == bob.profile || strings.Contains(r.Path, bob.profile) || strings.Contains(r.Auth, bob.key) || strings.Contains(r.Body, bob.key) ||
+			strings.Contains(r.Body, bob.profile) || strings.Contains(r.Body, bob.id) || strings.Contains(r.Body, "sess_bob") {
+			t.Errorf("client-supplied value reached Nouride: %+v", r)
 		}
-		if r.Method == "POST" && r.Path == "/p/"+alice.profile+"/v1/runs" {
-			if r.SessionKey != "chatui:user:"+alice.id {
-				t.Errorf("session key %q is not the server-derived one", r.SessionKey)
-			}
-			if !strings.HasPrefix(r.Idem, "antares-") {
-				t.Errorf("upstream idempotency key %q is not server-generated", r.Idem)
-			}
+		if r.Method == "POST" && r.Path == "/api/control/chat/send" {
 			var body map[string]string
 			_ = json.Unmarshal([]byte(r.Body), &body)
-			if len(body) != 2 || !strings.HasPrefix(body["session_id"], "sess_"+alice.profile) {
+			if body["agent"] != "assistant" || body["text"] != "plain message" || !strings.HasPrefix(body["chatId"], "ant_") {
 				t.Errorf("run body: %s", r.Body)
 			}
 		}
@@ -426,8 +420,8 @@ func TestRestartThenReconnectReattaches(t *testing.T) {
 	if d, f, err := store.RecoverRuns(context.Background(), a.db, time.Now()); err != nil || d != 1 || f != 0 {
 		t.Fatalf("recover: %d %d %v", d, f, err)
 	}
-	cl, _ := hermes.NewClient(a.hx.srv.URL, hermes.ClientOptions{})
-	svc2, err := New(Options{DB: a.db, Box: a.box, Hermes: cl})
+	cl := nouride.NewClient(nouride.ClientOptions{OriginFor: a.hx.originFor})
+	svc2, err := New(Options{DB: a.db, Box: a.box, Nouride: cl})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -459,7 +453,7 @@ func TestRestartThenReconnectReattaches(t *testing.T) {
 	a.svc.Close()
 	store.RecoverRuns(context.Background(), a.db, time.Now())
 	a.hx.setStatus(fr2, "completed", "finished while we were down")
-	svc3, _ := New(Options{DB: a.db, Box: a.box, Hermes: cl})
+	svc3, _ := New(Options{DB: a.db, Box: a.box, Nouride: cl})
 	t.Cleanup(svc3.Close)
 	a.h = rebuild(t, a, svc3)
 	s3 := u.open(run2, "")
@@ -490,14 +484,14 @@ func TestErrorMapping(t *testing.T) {
 		return &httpResult{w.Code, w.Body.String()}, ""
 	}
 	cases := []tc{
-		{"create: upstream 503", map[string]int{"POST /api/sessions": 503}, create, 503, "HERMES_UNAVAILABLE"},
-		{"create: upstream 500", map[string]int{"POST /api/sessions": 500}, create, 503, "HERMES_UNAVAILABLE"},
-		{"create: upstream 429", map[string]int{"POST /api/sessions": 429}, create, 429, "RATE_LIMITED"},
-		{"create: upstream 504", map[string]int{"POST /api/sessions": 504}, create, 504, "UPSTREAM_TIMEOUT"},
-		{"create: upstream 401 (profile key refused)", map[string]int{"POST /api/sessions": 401}, create, 409, "TENANT_NOT_READY"},
-		{"create: upstream 404 (no such route)", map[string]int{"POST /api/sessions": 404}, create, 501, "CAPABILITY_UNAVAILABLE"},
-		{"history: upstream 503", map[string]int{"GET /api/sessions/": 503}, history, 503, "HERMES_UNAVAILABLE"},
-		{"history: upstream 404", map[string]int{"GET /api/sessions/": 404}, history, 501, "CAPABILITY_UNAVAILABLE"},
+		{"create: upstream 503", map[string]int{"GET /api/control/status": 503}, create, 503, "BACKEND_UNAVAILABLE"},
+		{"create: upstream 500", map[string]int{"GET /api/control/status": 500}, create, 503, "BACKEND_UNAVAILABLE"},
+		{"create: upstream 429", map[string]int{"GET /api/control/status": 429}, create, 429, "RATE_LIMITED"},
+		{"create: upstream 504", map[string]int{"GET /api/control/status": 504}, create, 504, "UPSTREAM_TIMEOUT"},
+		{"create: upstream 401 (profile key refused)", map[string]int{"GET /api/control/status": 401}, create, 409, "TENANT_NOT_READY"},
+		{"create: upstream 404 (no such route)", map[string]int{"GET /api/control/status": 404}, create, 501, "CAPABILITY_UNAVAILABLE"},
+		{"history: upstream 503", map[string]int{"GET /api/control/sessions/": 503}, history, 503, "BACKEND_UNAVAILABLE"},
+		{"history: upstream 404", map[string]int{"GET /api/control/sessions/": 404}, history, 501, "CAPABILITY_UNAVAILABLE"},
 	}
 	_ = send
 	for _, c := range cases {
@@ -513,7 +507,8 @@ func TestErrorMapping(t *testing.T) {
 		if res.code != c.status || !strings.Contains(res.body, `"code":"`+c.code+`"`) {
 			t.Errorf("%s: %d %s", c.name, res.code, res.body)
 		}
-		for _, secret := range []string{u.key, a.hx.srv.URL, strings.TrimPrefix(a.hx.srv.URL, "http://"), u.profile, "/p/"} {
+		org := a.hx.originFor(u.profile)
+		for _, secret := range []string{u.key, org, strings.TrimPrefix(org, "http://"), u.profile, "/p/"} {
 			if strings.Contains(res.body, secret) {
 				t.Errorf("%s: response leaks %q: %s", c.name, secret, res.body)
 			}
@@ -522,11 +517,11 @@ func TestErrorMapping(t *testing.T) {
 }
 
 func TestUpstreamTimeoutAndUnreachableAreMapped(t *testing.T) {
-	a := newApp(t, appOpts{client: hermes.ClientOptions{CallTimeout: 100 * time.Millisecond}})
+	a := newApp(t, appOpts{client: nouride.ClientOptions{CallTimeout: 100 * time.Millisecond}})
 	u := a.user("alice")
 	chat := u.newChat()
 	a.hx.mu.Lock()
-	a.hx.hang["POST /api/sessions"] = true
+	a.hx.hang["GET /api/control/status"] = true
 	a.hx.mu.Unlock()
 	w := u.do("POST", "/api/chats", nil, map[string]string{})
 	if w.Code != 504 || errCode(t, w) != "UPSTREAM_TIMEOUT" {
@@ -535,8 +530,8 @@ func TestUpstreamTimeoutAndUnreachableAreMapped(t *testing.T) {
 
 	// A run whose creation times out may have started upstream: TIMED_OUT, not replayed.
 	a.hx.mu.Lock()
-	delete(a.hx.hang, "POST /api/sessions")
-	a.hx.hang["POST /v1/runs"] = true
+	delete(a.hx.hang, "GET /api/control/status")
+	a.hx.hang["POST /api/control/chat/send"] = true
 	a.hx.mu.Unlock()
 	run := u.send(chat, "maybe started")
 	eventually(t, func() bool { return u.runStatus(run) == store.RunTimedOut }, "TIMED_OUT")
@@ -545,14 +540,14 @@ func TestUpstreamTimeoutAndUnreachableAreMapped(t *testing.T) {
 	if !s.has("run.failed") || s.has("run.completed") {
 		t.Errorf("timed-out run stream: %v", s.names())
 	}
-	if n := countReqs(a.hx, "POST", "/v1/runs"); n != 1 {
+	if n := countReqs(a.hx, "POST", "/api/control/chat/send"); n != 1 {
 		t.Errorf("run creation attempted %d times; a possibly-started run must not be replayed", n)
 	}
 
-	// Hermes down: connection refused.
-	a.hx.srv.Close()
+	// Nouride down: connection refused.
+	a.hx.closeAll()
 	w = u.do("POST", "/api/chats", nil, map[string]string{})
-	if w.Code != 503 || errCode(t, w) != "HERMES_UNAVAILABLE" {
+	if w.Code != 503 || errCode(t, w) != "BACKEND_UNAVAILABLE" {
 		t.Errorf("refused: %d %s", w.Code, w.Body.String())
 	}
 	if strings.Contains(w.Body.String(), "127.0.0.1") {
@@ -565,7 +560,7 @@ type httpResult struct {
 	body string
 }
 
-func countReqs(f *fakeHermes, method, suffix string) int {
+func countReqs(f *fakeNouride, method, suffix string) int {
 	n := 0
 	for _, r := range f.requests() {
 		if r.Method == method && strings.HasSuffix(r.Path, suffix) {
@@ -579,12 +574,12 @@ func TestRunCreateFailureIsAVisibleFailedRun(t *testing.T) {
 	for _, tc := range []struct {
 		upstream int
 		code     string
-	}{{503, "HERMES_UNAVAILABLE"}, {401, "TENANT_NOT_READY"}, {429, "RATE_LIMITED"}, {404, "CAPABILITY_UNAVAILABLE"}} {
+	}{{503, "BACKEND_UNAVAILABLE"}, {401, "TENANT_NOT_READY"}, {429, "RATE_LIMITED"}, {404, "CAPABILITY_UNAVAILABLE"}} {
 		a := newApp(t)
 		u := a.user("alice")
 		chat := u.newChat()
 		a.hx.mu.Lock()
-		a.hx.failNext["POST /v1/runs"] = tc.upstream
+		a.hx.failNext["POST /api/control/chat/send"] = tc.upstream
 		a.hx.mu.Unlock()
 		run := u.send(chat, "x")
 		eventually(t, func() bool { return u.runStatus(run) == store.RunFailed }, "FAILED")
@@ -608,7 +603,7 @@ func TestApprovalRequestFailsClosed(t *testing.T) {
 	_, fr := a.hx.runWithInput(t, "do something risky")
 	s := u.open(run, "")
 	recv(t, fr.opens, "upstream stream")
-	a.hx.push(fr, "approval.required", `{"request_id":"p1"}`)
+	a.hx.push(fr, "approval.required", `{"request_id":"p1","choices":["once"]}`)
 	s.waitFor(t, "run.failed")
 	if s.has("run.completed") {
 		t.Error("completed")
@@ -624,7 +619,7 @@ func TestApprovalRequestFailsClosed(t *testing.T) {
 		t.Error("the run was left running upstream")
 	}
 	for _, r := range a.hx.requests() {
-		if strings.HasSuffix(r.Path, "/approval") {
+		if strings.HasPrefix(r.Path, "/api/control/approvals/") {
 			t.Errorf("an approval decision was sent: %+v", r)
 		}
 	}
@@ -651,8 +646,8 @@ func TestSendIsIdempotent(t *testing.T) {
 	}
 	_, fr := a.hx.runWithInput(t, "once")
 	recv(t, fr.opens, "stream")
-	if n := countReqs(a.hx, "POST", "/v1/runs"); n != 1 {
-		t.Errorf("Hermes received %d run creations", n)
+	if n := countReqs(a.hx, "POST", "/api/control/chat/send"); n != 1 {
+		t.Errorf("Nouride received %d run creations", n)
 	}
 	// Malformed or missing keys are refused before anything is admitted.
 	for _, k := range []string{"", "short", strings.Repeat("a", 200), "has space in it"} {
@@ -681,8 +676,8 @@ func TestSendValidationAndLimits(t *testing.T) {
 	if w := u.do("POST", "/api/chats/"+chat+"/messages", h(), `{"input":"`+strings.Repeat("x", maxBodyBytes+10)+`"}`); w.Code != 413 {
 		t.Errorf("huge body: %d", w.Code)
 	}
-	if n := countReqs(a.hx, "POST", "/v1/runs"); n != 0 {
-		t.Errorf("%d invalid sends reached Hermes", n)
+	if n := countReqs(a.hx, "POST", "/api/control/chat/send"); n != 0 {
+		t.Errorf("%d invalid sends reached Nouride", n)
 	}
 	t.Run("CSRF preserves quotas", func(t *testing.T) {
 		for _, tc := range []struct {
@@ -991,7 +986,7 @@ func TestMessagesAreProxiedFromTheOwnedSessionOnly(t *testing.T) {
 
 	w := alice.get("/api/chats/" + chatA + "/messages")
 	m := decodeBody[struct {
-		Messages  []hermes.Message
+		Messages  []nouride.Message
 		Truncated bool
 	}](t, w)
 	if w.Code != 200 || len(m.Messages) != 2 || m.Messages[1].Text != "<script>alert(1)</script>" {
@@ -1001,8 +996,8 @@ func TestMessagesAreProxiedFromTheOwnedSessionOnly(t *testing.T) {
 		t.Error("another user's transcript was returned")
 	}
 	for _, r := range a.hx.requests() {
-		if strings.HasSuffix(r.Path, "/messages") && !strings.HasPrefix(r.Path, "/p/"+alice.profile+"/api/sessions/"+sessA) {
-			t.Errorf("transcript read from the wrong place: %s", r.Path)
+		if strings.HasSuffix(r.Path, "/turns") && (r.Profile != alice.profile || !strings.Contains(r.Path, sessA)) {
+			t.Errorf("transcript read from the wrong place: %+v", r)
 		}
 	}
 	if w := alice.get("/api/chats/" + chatB + "/messages"); w.Code != 404 {
@@ -1030,7 +1025,7 @@ func TestNoCredentialInResponsesLogsOrStoredState(t *testing.T) {
 	collect := func(w interface{ String() string }) { bodies = append(bodies, w.String()) }
 	// Success and failure paths, including upstream errors that echo the key.
 	a.hx.mu.Lock()
-	a.hx.failNext["POST /v1/runs"] = 503
+	a.hx.failNext["POST /api/control/chat/send"] = 503
 	a.hx.mu.Unlock()
 	run := alice.send(chat, "x")
 	eventually(t, func() bool { return alice.runStatus(run) == store.RunFailed }, "failed")
@@ -1042,7 +1037,7 @@ func TestNoCredentialInResponsesLogsOrStoredState(t *testing.T) {
 		collect(w.Body)
 	}
 	a.hx.mu.Lock()
-	a.hx.failNext["POST /api/sessions"] = 500
+	a.hx.failNext["GET /api/control/status"] = 500
 	a.hx.mu.Unlock()
 	collect(alice.do("POST", "/api/chats", nil, map[string]string{}).Body)
 	bodies = append(bodies, logBuf.String())
@@ -1063,7 +1058,7 @@ func TestNoCredentialInResponsesLogsOrStoredState(t *testing.T) {
 				t.Errorf("secret %q... appears in %q", sec[:8], truncate(b))
 			}
 		}
-		if strings.Contains(b, a.hx.srv.URL) || strings.Contains(b, "127.0.0.1") {
+		if org := a.hx.originFor(alice.profile); (org != "" && strings.Contains(b, org)) || strings.Contains(b, "127.0.0.1") {
 			t.Errorf("upstream address appears in %q", truncate(b))
 		}
 	}
@@ -1132,7 +1127,7 @@ func TestRateLimitedStatusInvariant(t *testing.T) {
 			t.Fatal("RATE_LIMITED with a non-429 status was silently accepted")
 		}
 	}()
-	apiError(httptest.NewRecorder(), http.StatusServiceUnavailable, hermes.CodeRateLimited, "test limit")
+	apiError(httptest.NewRecorder(), http.StatusServiceUnavailable, nouride.CodeRateLimited, "test limit")
 }
 
 // A tool that never returns, on a stream Hermes keeps alive with comments, used to leave the run RUNNING until the

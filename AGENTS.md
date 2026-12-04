@@ -4,9 +4,9 @@ Instructions for coding agents working in this repository. Read this file first,
 
 ## What this repository is
 
-**Antares** is a multi-user web chat for an already-deployed **Hermes Agent**. It is a front end:
-every answer, tool call and piece of generative UI markup comes from Hermes. Antares never
-orchestrates LLMs, never calls a model provider directly, and never forks Hermes.
+**Antares** is a multi-user web chat for per-user **Nouride** containers (`ghcr.io/nouverse/nouride`). It is a front end:
+every answer, tool call and piece of generative UI markup comes from Nouride. Antares never
+orchestrates LLMs, never calls a model provider directly, and keeps vanilla Nouride source untouched.
 
 The complete specification is [`docs/PRD.md`](docs/PRD.md) (v2.4). It is the baseline for
 development. **After the baseline is delivered, features follow the owner's requests** — the PRD is
@@ -37,32 +37,27 @@ code.
   the design to hide a bug, and do not weaken a security rule because a frame shows otherwise.
 - The security rules below, and every rule in this file, apply to design work as they do to code.
 
-## The one gate that blocks everything
+## Tenant isolation invariant
 
-**Phase 0 must pass before any multi-user work is merged.** Two distinct Hermes profile bindings in
-the existing container, user A unable to read user B's sessions or memory through any allowed API or
-tool, and the admin auth/status matrix passing.
-
-Until that is demonstrated, the product may be used by **one trusted user**. It must never be
-described, documented or released as secure for multiple mutually untrusted users.
-
-If Phase 0 fails, **stop and report** — do not build around it, and do not weaken the test that
-proves it.
+Two distinct per-user Nouride container bindings must verify via `nouride.Verifier` before READY:
+user A unable to access user B's container, sessions, memory, or `media-mcp` assets, with `exec`
+disabled on tenant containers.
 
 ## Non-negotiable rules
 
-1. **Default deny.** No approved account with a healthy tenant binding means no Hermes request. Not
+1. **Default deny.** No approved account with a healthy tenant binding means no Nouride request. Not
    a degraded request, not a cached one — none.
-2. **The backend selects the profile.** A user never supplies a profile name, route prefix, API key,
+2. **The backend selects the container.** A user never supplies a profile name, route prefix, API key,
    header or session id. If a request carries one, reject it.
 3. **Ownership on every query.** Every database query touching user resources enforces ownership.
    Negative IDOR tests with two test users are part of the definition of done, not an extra.
 4. **No agent clone.** Do not write a second LLM framework, a prompt pipeline, or a tool executor.
-   Hermes does the work.
+   Vanilla Nouride does the work.
 5. **Capability-driven UI.** Nothing unconfigured or unsupported is displayed as available. An
    `unsupported` state is a correct answer; a fabricated one is not.
 6. **Failure is visible.** A failed, cancelled or disconnected run is never presented as completed.
-7. **Small footprint.** Two containers, SQLite, no Redis/Kafka/Postgres/extra orchestration in v1.
+7. **Small footprint.** Go monolith + SQLite + isolated `media-mcp` + 1-Nouride-per-user containers,
+   no Redis/Kafka/Postgres in v1.
 8. **Admin is blind by default.** An admin can approve, revoke and suspend. An admin cannot read a
    user's conversations, memories, files or blog drafts. The one exception is a published blog post (already public): an
    admin may read its published version and take it down with a reason.
@@ -85,8 +80,7 @@ do not copy its data model, and do not treat "aixell does it this way" as a reas
   separately.
 - **Never rebase, amend or force-push a branch under review.** If the PR is behind, `git fetch origin
   && git merge origin/main` and resolve keeping both sides.
-- **Read the real Hermes API, do not guess it.** Phase 0 records fixtures from the deployed version
-  with keys redacted. An endpoint whose shape you assumed is a bug waiting for production.
+- **Read the real Nouride API, do not guess it.** Phase 0 records fixtures (`docs/nouride/fixtures/`) with keys redacted. An endpoint whose shape you assumed is a bug waiting for production.
 - **Tests are the deliverable, not the afterthought.** A change without a test that fails before it
   and passes after is not done.
 - **Never narrow a guard to make it pass.** If a guard excludes the case you changed, list the case
@@ -117,19 +111,18 @@ A test earns its place by guarding one behaviour that nothing else guards. Lean,
 ## Secrets
 
 - No credential in a file you commit, in a log, in an error string, or in a read model.
-- Hermes API keys, Google client secrets, session signing keys and push keys come from runtime
+- Control tokens, Media MCP secrets, Google client secrets, session signing keys and push keys come from runtime
   secrets, never from the repository.
 - `.env.example` lists variable **names** with placeholder values. It never holds a real value.
 - A test fixture is sanitized: real response shapes, fabricated values.
 
 ## What you must not do
 
-- Do not add Docker socket access to Antares, and do not let it modify Hermes' data directories.
+- Do not add Docker socket access to Antares or `media-mcp`, do not let Antares directly modify tenant Nouride data directories, and keep Nouride source vanilla (`tools/nouride-provisioner` is the only Docker-talking component).
 - Do not deploy, restart a service, or touch production without the owner's explicit approval.
 - Do not post, message or publish anything outside this machine.
 - Do not rewrite git history, delete branches or tags, or force-push.
 - Do not merge your own PR. The lead does that.
-- Inside the running Hermes container, profile create/delete is the only authorised mutation, and only when the ticket says so; root writes and hand-deleting a profile directory need explicit owner approval. Full rule: [`docs/runbooks/deployment.md`](docs/runbooks/deployment.md).
 
 ## Reporting
 

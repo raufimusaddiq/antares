@@ -1,7 +1,7 @@
-"""Offline tests for smoke_fixtures.py (#144): the real migrations build the database, a fake `hermes` CLI keeps
-profiles in a JSON file, and a fake smoke command provisions fixtures the way the tenant sweep does. No network,
-no Hermes, no real account."""
-import contextlib, hashlib, io, json, os, signal, sqlite3, subprocess, sys, tempfile, textwrap, time, unittest
+"""Offline tests for smoke_fixtures.py (#144): the real migrations build the database, a fake local
+`nouride-provisioner` HTTP server keeps tenant state in a JSON file, and a fake smoke command provisions
+fixtures the way the tenant sweep does. No network, no Docker, no real account."""
+import contextlib, hashlib, http.server, io, json, os, signal, sqlite3, subprocess, sys, tempfile, textwrap, threading, time, unittest
 from pathlib import Path
 
 import smoke_fixtures as sf
@@ -9,31 +9,59 @@ import smoke_fixtures as sf
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "scripts" / "smoke_fixtures.py"
 REAL_ISSUER = "https://accounts.google.com"
+TEST_PROV_TOKEN = "test-smoke-fixtures-provisioner-token-32bytes"
 
-FAKE_HERMES = textwrap.dedent('''
-    import json, sys
-    state_path, args = sys.argv[1], sys.argv[2:]
-    st = json.load(open(state_path))
-    def save(): json.dump(st, open(state_path, "w"))
-    if args[:2] == ["profile", "list"]:
-        print("  Profile   Model"); print("◆default  x")
-        for p in st["profiles"]: print(f"  {p}  x")
-    elif args[:2] == ["profile", "delete"]:
-        slug = args[2]
-        if slug in st.get("stuck", []): sys.exit(1)
-        if slug in st["profiles"]: st["profiles"].remove(slug)
-        if st.get("reappear", {}).get(slug, 0) > 0:        # a provision that was already in flight
-            st["reappear"][slug] -= 1; st["profiles"].append(slug)
-        save()
-    elif args[:2] == ["gateway", "restart"]:
-        st["restarts"] = st.get("restarts", 0) + 1; save()
-    elif args[:2] == ["profile", "purge-identity"]:
-        slug = args[2]
-        if st.get("fail_purge", {}).get(slug, 0) > 0:
-            st["fail_purge"][slug] -= 1; save(); sys.exit(1)
-    else:
-        sys.exit(2)
-''')
+
+def start_fake_provisioner(state_path):
+    lock = threading.Lock()
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, fmt, *args):
+            return
+
+        def _send(self, code, payload):
+            body = json.dumps(payload).encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_POST(self):
+            if self.headers.get("Authorization") != f"Bearer {TEST_PROV_TOKEN}":
+                self._send(401, {"error": "unauthorized"})
+                return
+            length = int(self.headers.get("Content-Length", "0"))
+            req = json.loads(self.rfile.read(length).decode("utf-8"))
+            slug = req.get("slug", "")
+            with lock:
+                st = json.loads(Path(state_path).read_text())
+                if self.path == "/exists":
+                    self._send(200, {"profile": slug, "exists": slug in st["profiles"]})
+                    return
+                if self.path == "/deprovision":
+                    if slug in st.get("stuck", []):
+                        self._send(502, {"error": "stuck"})
+                        return
+                    if st.get("fail_purge", {}).get(slug, 0) > 0:
+                        st["fail_purge"][slug] -= 1
+                        Path(state_path).write_text(json.dumps(st))
+                        self._send(502, {"error": "transient failure"})
+                        return
+                    if slug in st["profiles"]:
+                        st["profiles"].remove(slug)
+                    if st.get("reappear", {}).get(slug, 0) > 0:  # a provision that was already in flight
+                        st["reappear"][slug] -= 1
+                        st["profiles"].append(slug)
+                    Path(state_path).write_text(json.dumps(st))
+                    self._send(200, {"profile": slug, "status": "deprovisioned"})
+                    return
+            self._send(404, {"error": "not found"})
+
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    return srv
 
 # Stands in for antares-smoke: finds its own account by the cookie it was given, then does what the tenant sweep
 # and a chat do (a profile, a binding, a chat, a run, a search doc, an audit row).
@@ -116,13 +144,21 @@ class Env(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         d = Path(self.tmp.name)
-        self.db, self.work, self.state = str(d / "a.sqlite"), str(d / "work"), str(d / "hermes.json")
-        (d / "hermes.py").write_text(FAKE_HERMES)
+        self.db, self.work, self.state = str(d / "a.sqlite"), str(d / "work"), str(d / "provisioner.json")
         (d / "smoke.py").write_text(FAKE_SMOKE)
-        self.hermes = [sys.executable, str(d / "hermes.py"), self.state]
         self.smoke = [sys.executable, str(d / "smoke.py")]
         build_db(self.db)
         self.set_state({"profiles": ["u_real00000000", "u_real11111111"]})
+        self.prov_srv = start_fake_provisioner(self.state)
+        self.addCleanup(self.prov_srv.shutdown)
+        self.addCleanup(self.prov_srv.server_close)
+        self.prov_url = f"http://127.0.0.1:{self.prov_srv.server_port}"
+        prev = os.environ.get("ANTARES_PROVISIONER_TOKEN")
+        os.environ["ANTARES_PROVISIONER_TOKEN"] = TEST_PROV_TOKEN
+        if prev is None:
+            self.addCleanup(lambda: os.environ.pop("ANTARES_PROVISIONER_TOKEN", None))
+        else:
+            self.addCleanup(lambda: os.environ.__setitem__("ANTARES_PROVISIONER_TOKEN", prev))
         self.seed = dump(self.db)
 
     def set_state(self, st):
@@ -132,7 +168,7 @@ class Env(unittest.TestCase):
         return json.loads(Path(self.state).read_text())
 
     def args(self, cmd, *extra, recheck="0"):
-        return [cmd, "--db", self.db, "--hermes-cmd", " ".join(self.hermes), "--recheck", recheck, "--recheck-interval", "0", *extra]
+        return [cmd, "--db", self.db, "--provisioner-url", self.prov_url, "--recheck", recheck, "--recheck-interval", "0", *extra]
 
     def main(self, argv):
         out, err = io.StringIO(), io.StringIO()
@@ -248,7 +284,7 @@ class Run(Env):
         self.assertEqual(code, 0)
         for v in cookies.values():
             self.assertNotIn(v, blob)
-        for word in ("@synthetic-test.invalid", "owner@example.com", "u_real"):
+        for word in ("@synthetic-test.invalid", "owner@example.com", "u_real", TEST_PROV_TOKEN):
             self.assertNotIn(word, blob)
 
 
@@ -341,31 +377,20 @@ class Partial(Env):
         conn.execute("UPDATE users SET tenant_profile=? WHERE id=?", (slug, m["fixtures"][0]["id"]))
         conn.commit()
         self.set_state({"profiles": [slug]})
-        real = sf.Hermes.remove
+        real = sf.Provisioner.remove
 
         def die(self_, s):
             raise RuntimeError("process died")
-        sf.Hermes.remove = die
+        sf.Provisioner.remove = die
         try:
             with self.assertRaises(RuntimeError):
                 self.main(self.args("cleanup", "--manifest", str(path)))
         finally:
-            sf.Hermes.remove = real
+            sf.Provisioner.remove = real
         self.assertEqual(conn.execute("SELECT COUNT(*) FROM users WHERE tenant_profile=?", (slug,)).fetchone()[0], 0)
         self.assertEqual(self.get_state()["profiles"], [slug])  # rows are gone; only the manifest still knows the slug
         self.assertEqual(self.main(self.args("cleanup", "--manifest", str(path)))[0], 0)
         self.assertEqual(self.get_state()["profiles"], [])
-
-    def test_gateway_is_restarted_once_when_profiles_were_removed(self):
-        path, m = sf.plan_manifest(self.work)
-        sf.mint(self.db, path, m)
-        slug = "u_gateway00001"
-        conn = sqlite3.connect(self.db)
-        conn.execute("UPDATE users SET tenant_profile=? WHERE id=?", (slug, m["fixtures"][0]["id"]))
-        conn.commit()
-        self.set_state({"profiles": [slug]})
-        self.assertEqual(self.main(self.args("cleanup", "--manifest", str(path)))[0], 0)
-        self.assertEqual(self.get_state()["restarts"], 1)
 
     def test_cleanup_twice_is_a_no_op(self):
         path, m = sf.plan_manifest(self.work)

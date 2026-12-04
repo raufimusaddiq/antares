@@ -19,7 +19,7 @@ import (
 	"time"
 
 	"github.com/raufimusaddiq/antares/internal/auth"
-	"github.com/raufimusaddiq/antares/internal/hermes"
+	"github.com/raufimusaddiq/antares/internal/nouride"
 	"github.com/raufimusaddiq/antares/internal/push"
 	"github.com/raufimusaddiq/antares/internal/secrets"
 	"github.com/raufimusaddiq/antares/internal/server"
@@ -29,79 +29,153 @@ import (
 
 const testOrigin = "https://chat.example.test"
 
-// ---- a fake Hermes ----------------------------------------------------------------
+// ---- a fake Nouride ---------------------------------------------------------------
 //
-// It speaks the documented shapes (PRD §9A), enforces a per-profile key like
-// the real multiplexed API, and records every request so tests can prove what
-// did and did not reach it. All values are fabricated.
+// Each user gets their own httptest.Server reachable via client.OriginFor(profile),
+// enforcing x-nouride-token and speaking Nouride Event Protocol 1.10 and /api/control/*
+// routes so tests can prove isolation, streaming, prompts, transcripts, and cron.
 
 type rec struct {
-	Method, Path, Auth, SessionKey, Idem, Body string
-	Header                                     http.Header
+	Profile, Method, Path, Auth, Body string
+	Header                            http.Header
 }
 
 type fakeRun struct {
-	profile string
-	input   string
-	frames  chan string
-	status  string // what GET /v1/runs/{id} reports
-	output  string
-	usage   string // raw JSON for GET /v1/runs/{id} "usage"; "" omits it
-	stopped bool
-	opens   chan struct{} // one token per upstream stream subscription
-	ended   chan struct{} // one token per upstream stream that ended
-	prompts *fakePrompts  // decisions this run is blocked on (prompts_test.go)
+	id        string
+	chatID    string
+	profile   string
+	input     string
+	provider  string
+	model     string
+	reasoning string
+	tier      string
+	files     int
+	frames    chan string
+	status    string // what GET /api/control/sessions/{id}/live reports
+	output    string
+	usage     string // raw JSON fields for /live (e.g. `,"inputTokens":10,"outputTokens":5,"model":"m"`)
+	stopped   bool
+	steers    []string
+	opens     chan struct{} // one token per upstream stream subscription
+	ended     chan struct{} // one token per upstream stream that ended
+	prompts   *fakePrompts  // decisions this run is blocked on (prompts_test.go)
 }
 
-type fakeHermes struct {
-	t    testing.TB
-	srv  *httptest.Server
-	mu   sync.Mutex
-	keys map[string]string // profile -> key
-	reqs []rec
-	runs map[string]*fakeRun
-	msgs map[string][]map[string]any
-	n    int
-	// mem models Hermes' per-profile memory for the memory-scoping tests: "remember X"
-	// stores X under the calling profile, "recall…" answers with what that profile holds.
-	// It is a model of the property under test, not Hermes itself (docs/runbooks/memory-scoping.md).
-	mem map[string]string
+type fakeNouride struct {
+	t       testing.TB
+	mu      sync.Mutex
+	servers map[string]*httptest.Server
+	origins map[string]string
+	keys    map[string]string // profile -> x-nouride-token
+	reqs    []rec
+	runs    map[string]*fakeRun // nr.<chatID>.<since> -> run
+	byChat  map[string]*fakeRun // profile+":"+chatID -> latest run
+	msgs    map[string][]map[string]any
+	mem     map[string]string // profile -> markdown content returned by /api/control/memory/agents/assistant
+	memDoc  map[string]string // profile -> raw /api/control/memory/agents/assistant JSON body
+	souls   map[string]string // profile -> latest SOUL.md written
+	seq     map[string]int64  // profile -> latest event seq
+	n       int
 
-	options map[string]string // profile -> raw GET /api/model/options body; defaultOptions if unset
-	canned  map[string]string // GET path -> JSON body, for the discovery routes
+	options  map[string]string // profile -> canned /api/control/providers JSON (or legacy fallback)
+	canned   map[string]string // GET path -> JSON body
+	cannedBy map[string]map[string]string
 
-	holdDelete chan struct{}     // when set, DELETE /api/sessions/ waits for it to close before answering
-	sessions   map[string]string // session id -> owning profile, for DELETE /api/sessions/{id}
+	holdDelete chan struct{}     // when set, DELETE /api/control/sessions/ waits for it to close
+	sessions   map[string]string // chatID or sessionID -> owning profile
 
 	jobs     map[string]map[string]map[string]any // profile -> job id -> record (jobs_test.go)
-	jobsList string                               // when set, the raw body of GET /api/jobs
+	jobsList string                               // when set, the raw body of GET /api/control/cron
 
-	failNext map[string]int // "METHOD suffix" -> status to return once (sticky when negative)
-	hang     map[string]bool
+	failNext  map[string]int // "METHOD prefix" -> status to return once (sticky when negative)
+	hang      map[string]bool
+	closed    chan struct{}
+	closeOnce sync.Once
 }
 
-func newFakeHermes(t testing.TB) *fakeHermes {
-	f := &fakeHermes{t: t, keys: map[string]string{}, runs: map[string]*fakeRun{}, msgs: map[string][]map[string]any{}, mem: map[string]string{}, sessions: map[string]string{},
-		failNext: map[string]int{}, hang: map[string]bool{}, canned: map[string]string{}}
-	f.srv = httptest.NewServer(http.HandlerFunc(f.serve))
-	t.Cleanup(f.srv.Close)
+func newFakeNouride(t testing.TB) *fakeNouride {
+	f := &fakeNouride{
+		t:        t,
+		servers:  map[string]*httptest.Server{},
+		origins:  map[string]string{},
+		keys:     map[string]string{},
+		runs:     map[string]*fakeRun{},
+		byChat:   map[string]*fakeRun{},
+		msgs:     map[string][]map[string]any{},
+		mem:      map[string]string{},
+		memDoc:   map[string]string{},
+		souls:    map[string]string{},
+		seq:      map[string]int64{},
+		options:  map[string]string{},
+		canned:   map[string]string{},
+		cannedBy: map[string]map[string]string{},
+		sessions: map[string]string{},
+		failNext: map[string]int{},
+		hang:     map[string]bool{},
+		closed:   make(chan struct{}),
+	}
+	t.Cleanup(f.closeAll)
 	return f
 }
 
-func (f *fakeHermes) requests() []rec {
+func (f *fakeNouride) ensureProfile(profile, key string) string {
+	f.mu.Lock()
+	f.keys[profile] = key
+	if org, ok := f.origins[profile]; ok {
+		f.mu.Unlock()
+		return org
+	}
+	f.mu.Unlock()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		f.serve(profile, w, r)
+	}))
+
+	f.mu.Lock()
+	if org, ok := f.origins[profile]; ok {
+		f.mu.Unlock()
+		srv.Close()
+		return org
+	}
+	f.servers[profile] = srv
+	f.origins[profile] = srv.URL
+	f.mu.Unlock()
+	return srv.URL
+}
+
+func (f *fakeNouride) originFor(profile string) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.origins[profile]
+}
+
+func (f *fakeNouride) closeAll() {
+	f.closeOnce.Do(func() { close(f.closed) })
+	f.mu.Lock()
+	servers := make([]*httptest.Server, 0, len(f.servers))
+	for _, s := range f.servers {
+		servers = append(servers, s)
+	}
+	f.mu.Unlock()
+	for _, s := range servers {
+		s.Close()
+	}
+}
+
+func (f *fakeNouride) requests() []rec {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]rec(nil), f.reqs...)
 }
 
-func (f *fakeHermes) run(id string) *fakeRun {
+func (f *fakeNouride) run(id string) *fakeRun {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.runs[id]
 }
 
 // runWithInput waits for a run with this input to exist (the worker is async).
-func (f *fakeHermes) runWithInput(t testing.TB, input string) (string, *fakeRun) {
+func (f *fakeNouride) runWithInput(t testing.TB, input string) (string, *fakeRun) {
 	t.Helper()
 	var id string
 	var fr *fakeRun
@@ -115,20 +189,135 @@ func (f *fakeHermes) runWithInput(t testing.TB, input string) (string, *fakeRun)
 			}
 		}
 		return false
-	}, "fake Hermes to receive the run")
+	}, "fake Nouride to receive the run")
 	return id, fr
 }
 
-func (f *fakeHermes) push(r *fakeRun, name, data string) {
+func (f *fakeNouride) push(r *fakeRun, name, data string) {
+	var parsed map[string]any
+	if err := json.Unmarshal([]byte(data), &parsed); err != nil || parsed == nil {
+		parsed = map[string]any{}
+	}
+	evName, env := toNourideEnvelope(name, parsed)
+	raw, _ := json.Marshal(env)
 	f.mu.Lock()
+	switch name {
+	case "run.completed":
+		r.status = "done"
+	case "run.failed":
+		r.status = "failed"
+	case "run.cancelled":
+		r.status = "cancelled"
+	case "run.interrupted":
+		r.status = "interrupted"
+	}
 	ch := r.frames
 	f.mu.Unlock()
-	ch <- "event: " + name + "\ndata: " + data + "\n\n"
+	if evName != "" {
+		ch <- "event: " + evName + "\ndata: " + string(raw) + "\n\n"
+	} else {
+		ch <- "data: " + string(raw) + "\n\n"
+	}
+}
+
+func toNourideEnvelope(name string, d map[string]any) (string, map[string]any) {
+	if _, hasKind := d["kind"]; hasKind && name == "message" {
+		return "message", d
+	}
+	cp := map[string]any{}
+	for k, v := range d {
+		cp[k] = v
+	}
+	switch name {
+	case "assistant.delta":
+		if _, ok := cp["text"]; !ok {
+			cp["text"] = cp["delta"]
+		}
+		return "message", map[string]any{"kind": "reply", "data": cp}
+	case "tool.started":
+		if _, ok := cp["callId"]; !ok {
+			cp["callId"] = cp["tool_call_id"]
+		}
+		if _, ok := cp["name"]; !ok {
+			cp["name"] = cp["tool"]
+		}
+		if _, ok := cp["text"]; !ok {
+			cp["text"] = cp["preview"]
+		}
+		return "message", map[string]any{"kind": "tool", "data": cp}
+	case "tool.completed":
+		if _, ok := cp["callId"]; !ok {
+			cp["callId"] = cp["tool_call_id"]
+		}
+		if _, ok := cp["text"]; !ok {
+			if s, ok := cp["summary"]; ok {
+				cp["text"] = s
+			} else {
+				cp["text"] = cp["preview"]
+			}
+		}
+		return "message", map[string]any{"kind": "tool_done", "data": cp}
+	case "approval.request", "approval.required":
+		if _, ok := cp["approvalId"]; !ok {
+			cp["approvalId"] = cp["request_id"]
+		}
+		if _, ok := cp["name"]; !ok {
+			cp["name"] = cp["tool"]
+		}
+		if _, ok := cp["text"]; !ok {
+			if c, ok := cp["command"]; ok {
+				cp["text"] = c
+			}
+		}
+		return "message", map[string]any{"kind": "waiting", "data": cp}
+	case "reasoning.available":
+		return "thinking", map[string]any{"turnId": "t1", "text": cp["text"]}
+	case "run.completed":
+		cp["phase"] = "end"
+		cp["status"] = "done"
+		if _, ok := cp["reply"]; !ok && cp["output"] != nil {
+			cp["reply"] = cp["output"]
+		}
+		if u, ok := cp["usage"].(map[string]any); ok {
+			if _, ok := cp["inputTokens"]; !ok && u["input_tokens"] != nil {
+				cp["inputTokens"] = u["input_tokens"]
+			}
+			if _, ok := cp["outputTokens"]; !ok && u["output_tokens"] != nil {
+				cp["outputTokens"] = u["output_tokens"]
+			}
+			if _, ok := cp["cachedInputTokens"]; !ok && u["cache_read_tokens"] != nil {
+				cp["cachedInputTokens"] = u["cache_read_tokens"]
+			}
+			if _, ok := cp["cacheCreationInputTokens"]; !ok && u["cache_write_tokens"] != nil {
+				cp["cacheCreationInputTokens"] = u["cache_write_tokens"]
+			}
+		}
+		if rt, ok := cp["runtime"].(map[string]any); ok {
+			if _, ok := cp["model"]; !ok && rt["model"] != nil {
+				cp["model"] = rt["model"]
+			}
+		}
+		return "message", map[string]any{"kind": "turn", "data": cp}
+	case "run.failed":
+		cp["phase"] = "end"
+		cp["status"] = "failed"
+		return "message", map[string]any{"kind": "turn", "data": cp}
+	case "run.interrupted":
+		cp["phase"] = "end"
+		cp["status"] = "interrupted"
+		return "message", map[string]any{"kind": "turn", "data": cp}
+	case "run.cancelled":
+		cp["phase"] = "end"
+		cp["status"] = "cancelled"
+		return "message", map[string]any{"kind": "turn", "data": cp}
+	default:
+		return "message", map[string]any{"kind": name, "data": cp}
+	}
 }
 
 // dropStream ends the current upstream connection without a terminal frame, as
 // a broken network would, and arms a fresh channel for the next subscription.
-func (f *fakeHermes) dropStream(r *fakeRun) {
+func (f *fakeNouride) dropStream(r *fakeRun) {
 	f.mu.Lock()
 	old := r.frames
 	r.frames = make(chan string, 64)
@@ -136,8 +325,11 @@ func (f *fakeHermes) dropStream(r *fakeRun) {
 	close(old)
 }
 
-func (f *fakeHermes) setStatus(r *fakeRun, status, output string) {
+func (f *fakeNouride) setStatus(r *fakeRun, status, output string) {
 	f.mu.Lock()
+	if status == "completed" {
+		status = "done"
+	}
 	r.status, r.output = status, output
 	f.mu.Unlock()
 }
@@ -151,14 +343,19 @@ func recv(t testing.TB, ch chan struct{}, what string) {
 	}
 }
 
-func (f *fakeHermes) serve(w http.ResponseWriter, r *http.Request) {
+func (f *fakeNouride) serve(profile string, w http.ResponseWriter, r *http.Request) {
 	body, _ := io.ReadAll(r.Body)
-	rest, ok := strings.CutPrefix(r.URL.Path, "/p/")
-	profile, path, _ := strings.Cut(rest, "/")
-	path = "/" + path
+	path := r.URL.Path
+
 	f.mu.Lock()
-	f.reqs = append(f.reqs, rec{Method: r.Method, Path: r.URL.Path, Auth: r.Header.Get("Authorization"),
-		SessionKey: r.Header.Get("X-Hermes-Session-Key"), Idem: r.Header.Get("Idempotency-Key"), Body: string(body), Header: r.Header.Clone()})
+	f.reqs = append(f.reqs, rec{
+		Profile: profile,
+		Method:  r.Method,
+		Path:    path,
+		Auth:    r.Header.Get("X-Nouride-Token"),
+		Body:    string(body),
+		Header:  r.Header.Clone(),
+	})
 	key, known := f.keys[profile]
 	holdDel := f.holdDelete
 	failKey := r.Method + " " + path
@@ -178,158 +375,330 @@ func (f *fakeHermes) serve(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	f.mu.Unlock()
-	if r.Method == "DELETE" && holdDel != nil {
+
+	if r.Method == http.MethodDelete && holdDel != nil {
 		<-holdDel
 	}
 	switch {
-	case !ok || !known:
+	case !known:
 		http.Error(w, "Unknown or unconfigured profile", http.StatusNotFound)
 		return
-	case r.Header.Get("Authorization") != "Bearer "+key:
+	case r.Header.Get("X-Nouride-Token") != key:
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	case hang:
 		<-r.Context().Done()
 		return
 	case forced != 0:
+		if forced < 0 {
+			forced = -forced
+		}
 		w.WriteHeader(forced)
 		fmt.Fprintf(w, `{"error":"upstream said no; key was %s"}`, key) // must never be echoed onward
 		return
 	}
+
 	w.Header().Set("Content-Type", "application/json")
 	switch {
-	case r.Method == "GET" && path == "/api/model/options":
-		f.mu.Lock()
-		opts, set := f.options[profile]
-		f.mu.Unlock()
-		if !set {
-			opts = f.cannedBody(path) // discovery tests serve their own
-		}
-		if opts == "" {
-			opts = defaultOptions
-		}
-		_, _ = io.WriteString(w, opts)
-	case r.Method == "POST" && path == "/api/sessions":
-		f.mu.Lock()
-		f.n++
-		id := fmt.Sprintf("sess_%s_%d", profile, f.n)
-		f.sessions[id] = profile
-		f.mu.Unlock()
-		fmt.Fprintf(w, `{"id":%q}`, id)
-	case r.Method == "DELETE" && strings.HasPrefix(path, "/api/sessions/"):
-		// gateway/platforms/api_server.py _handle_delete_session: 404 session_not_found for an id
-		// this profile does not hold, else 200 hermes.session.deleted.
-		sid := strings.TrimPrefix(path, "/api/sessions/")
-		f.mu.Lock()
-		owner, held := f.sessions[sid]
-		if held && owner == profile {
-			delete(f.sessions, sid)
-		}
-		f.mu.Unlock()
-		if !held || owner != profile {
-			w.WriteHeader(http.StatusNotFound)
-			fmt.Fprint(w, `{"error":{"message":"Session not found","type":"invalid_request_error","param":null,"code":"session_not_found"}}`)
+	case r.Method == http.MethodGet && path == "/api/control/status":
+		if body := f.cannedBody(profile, path); body != "" {
+			_, _ = io.WriteString(w, body)
 			return
 		}
-		fmt.Fprintf(w, `{"object":"hermes.session.deleted","id":%q,"deleted":true}`, sid)
-	case r.Method == "POST" && path == "/v1/runs":
-		var in struct{ SessionID, Input string }
-		var raw map[string]any
-		_ = json.Unmarshal(body, &raw)
-		in.SessionID, _ = raw["session_id"].(string)
-		in.Input, _ = raw["input"].(string)
+		_, _ = io.WriteString(w, defaultStatus)
+
+	case r.Method == http.MethodGet && path == "/api/control/providers":
+		if body := f.cannedBody(profile, path); body != "" {
+			_, _ = io.WriteString(w, body)
+			return
+		}
 		f.mu.Lock()
-		f.n++
-		id := fmt.Sprintf("run_%d", f.n)
+		opts := f.options[profile]
+		f.mu.Unlock()
+		if opts != "" {
+			_, _ = io.WriteString(w, opts)
+			return
+		}
+		_, _ = io.WriteString(w, defaultProviders)
+
+	case r.Method == http.MethodGet && strings.HasPrefix(path, "/api/control/providers/") && strings.HasSuffix(path, "/models"):
+		if body := f.cannedBody(profile, path); body != "" {
+			_, _ = io.WriteString(w, body)
+			return
+		}
+		prov := strings.TrimSuffix(strings.TrimPrefix(path, "/api/control/providers/"), "/models")
+		if prov == "alpha" {
+			_, _ = io.WriteString(w, `{"ok":true,"models":[{"id":"m-reason"},{"id":"m-plain"}]}`)
+			return
+		}
+		_, _ = io.WriteString(w, `{"ok":true,"models":[]}`)
+
+	case r.Method == http.MethodGet && path == "/api/control/mcp":
+		if body := f.cannedBody(profile, path); body != "" {
+			_, _ = io.WriteString(w, body)
+			return
+		}
+		_, _ = io.WriteString(w, `{"servers":[{"agentId":"assistant","server":"media","connected":true,"tools":2}]}`)
+
+	case r.Method == http.MethodGet && path == "/api/control/skills":
+		if body := f.cannedBody(profile, path); body != "" {
+			_, _ = io.WriteString(w, body)
+			return
+		}
+		_, _ = io.WriteString(w, `{"agents":[{"agentId":"assistant","skills":[]}]}`)
+
+	case r.Method == http.MethodGet && path == "/api/control/memory/agents/assistant":
+		if body := f.cannedBody(profile, path); body != "" {
+			_, _ = io.WriteString(w, body)
+			return
+		}
+		f.mu.Lock()
+		doc := f.memDoc[profile]
+		content := f.mem[profile]
+		f.mu.Unlock()
+		if doc != "" {
+			_, _ = io.WriteString(w, doc)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"content": content, "exists": content != ""})
+
+	case r.Method == http.MethodPost && path == "/api/control/agents/assistant/files/SOUL.md":
+		var in struct {
+			Content string `json:"content"`
+		}
+		_ = json.Unmarshal(body, &in)
+		f.mu.Lock()
+		f.souls[profile] = in.Content
+		f.mu.Unlock()
+		_, _ = io.WriteString(w, `{"ok":true}`)
+
+	case r.Method == http.MethodGet && path == "/api/control/approvals":
+		_, _ = io.WriteString(w, `{"approvals":[]}`)
+
+	case r.Method == http.MethodPost && strings.HasPrefix(path, "/api/control/approvals/"):
+		rest := strings.TrimPrefix(path, "/api/control/approvals/")
+		reqID, decision, _ := strings.Cut(rest, "/")
+		f.answerApproval(w, profile, reqID, decision)
+
+	case r.Method == http.MethodPost && path == "/api/control/chat/upload":
+		_, _ = io.WriteString(w, `{"files":[{"path":"/tmp/upload.png","name":"upload.png","mimeType":"image/png"}]}`)
+
+	case r.Method == http.MethodGet && path == "/api/control/events":
+		f.mu.Lock()
+		f.seq[profile]++
+		seq := f.seq[profile]
+		f.mu.Unlock()
+		_ = json.NewEncoder(w).Encode(map[string]any{"latest": seq})
+
+	case r.Method == http.MethodPost && path == "/api/control/chat/send":
+		var in struct {
+			ChatID          string `json:"chatId"`
+			Agent           string `json:"agent"`
+			Text            string `json:"text"`
+			Provider        string `json:"provider"`
+			Model           string `json:"model"`
+			ReasoningEffort string `json:"reasoningEffort"`
+			ServiceTier     string `json:"serviceTier"`
+			Attachments     []any  `json:"attachments"`
+		}
+		_ = json.Unmarshal(body, &in)
+		f.mu.Lock()
+		if cur := f.byChat[profile+":"+in.ChatID]; cur != nil && cur.status == "running" && !cur.stopped {
+			cur.steers = append(cur.steers, in.Text)
+			f.mu.Unlock()
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"sessionId": "ses_assistant:web:dashboard:" + in.ChatID,
+				"chatId":    in.ChatID,
+			})
+			return
+		}
+		seq := f.seq[profile]
+		runID := fmt.Sprintf("nr.%s.%d", in.ChatID, seq)
 		out := ""
-		if rest, ok := strings.CutPrefix(in.Input, "remember "); ok {
+		if rest, ok := strings.CutPrefix(in.Text, "remember "); ok {
 			f.mem[profile] = rest
-		} else if strings.HasPrefix(in.Input, "recall") {
+		} else if strings.HasPrefix(in.Text, "recall") {
 			out = f.mem[profile]
 		}
-		f.runs[id] = &fakeRun{profile: profile, input: in.Input, output: out, frames: make(chan string, 64), status: "running",
-			opens: make(chan struct{}, 16), ended: make(chan struct{}, 16)}
+		fr := &fakeRun{
+			id:        runID,
+			chatID:    in.ChatID,
+			profile:   profile,
+			input:     in.Text,
+			provider:  in.Provider,
+			model:     in.Model,
+			reasoning: in.ReasoningEffort,
+			tier:      in.ServiceTier,
+			files:     len(in.Attachments),
+			output:    out,
+			frames:    make(chan string, 64),
+			status:    "running",
+			opens:     make(chan struct{}, 16),
+			ended:     make(chan struct{}, 16),
+		}
+		f.runs[runID] = fr
+		f.byChat[profile+":"+in.ChatID] = fr
+		f.sessions[in.ChatID] = profile
 		f.mu.Unlock()
-		fmt.Fprintf(w, `{"run_id":%q,"status":"started"}`, id)
-	case r.Method == "GET" && strings.HasPrefix(path, "/api/sessions/") && strings.HasSuffix(path, "/messages"):
-		sid := strings.TrimSuffix(strings.TrimPrefix(path, "/api/sessions/"), "/messages")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"sessionId": "ses_assistant:web:dashboard:" + in.ChatID,
+			"chatId":    in.ChatID,
+		})
+
+	case r.Method == http.MethodGet && path == "/api/control/events/stream":
+		chatID := r.URL.Query().Get("chat")
+		since := r.URL.Query().Get("since")
+		runID := "nr." + chatID + "." + since
 		f.mu.Lock()
-		m := f.msgs[sid]
-		f.mu.Unlock()
-		_ = json.NewEncoder(w).Encode(map[string]any{"messages": m})
-	case strings.HasPrefix(path, "/v1/runs/"):
-		parts := strings.Split(strings.TrimPrefix(path, "/v1/runs/"), "/")
-		f.mu.Lock()
-		fr := f.runs[parts[0]]
+		fr := f.runs[runID]
+		if fr == nil {
+			fr = f.byChat[profile+":"+chatID]
+		}
 		f.mu.Unlock()
 		if fr == nil || fr.profile != profile {
 			http.NotFound(w, r)
 			return
 		}
-		switch {
-		case len(parts) == 1 && r.Method == "GET":
-			f.mu.Lock()
-			st, out, usage := fr.status, fr.output, fr.usage
-			f.mu.Unlock()
-			if usage != "" {
-				usage = `,"usage":` + usage
-			}
-			fmt.Fprintf(w, `{"run_id":%q,"status":%q,"output":%q%s}`, parts[0], st, out, usage)
-		case len(parts) == 2 && parts[1] == "stop" && r.Method == "POST":
-			f.mu.Lock()
-			fr.stopped, fr.status = true, "cancelled"
-			f.mu.Unlock()
-			fmt.Fprint(w, `{"status":"stopping"}`)
-		case len(parts) == 2 && parts[1] == "steer" && r.Method == "POST":
-			// Hermes: 200 {"object":"hermes.run.steer","accepted":true} while running, else 409
-			// run_not_accepting_steer (api_server_runs.py _steer_refused).
-			f.mu.Lock()
-			running := fr.status == "running" && !fr.stopped
-			f.mu.Unlock()
-			if !running {
-				w.WriteHeader(http.StatusConflict)
-				fmt.Fprint(w, `{"error":{"code":"run_not_accepting_steer"}}`)
-				return
-			}
-			fmt.Fprintf(w, `{"object":"hermes.run.steer","run_id":%q,"accepted":true}`, parts[0])
-		case len(parts) == 2 && parts[1] == "events" && r.Method == "GET":
-			w.Header().Set("Content-Type", "text/event-stream")
-			w.WriteHeader(200)
-			w.(http.Flusher).Flush()
-			f.mu.Lock()
-			frames := fr.frames
-			f.mu.Unlock()
-			fr.opens <- struct{}{}
-			defer func() { fr.ended <- struct{}{} }()
-			for {
-				select {
-				case fr_, ok := <-frames:
-					if !ok {
-						return
-					}
-					io.WriteString(w, fr_)
-					w.(http.Flusher).Flush()
-				case <-r.Context().Done():
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		w.(http.Flusher).Flush()
+		f.mu.Lock()
+		frames := fr.frames
+		f.mu.Unlock()
+		fr.opens <- struct{}{}
+		defer func() { fr.ended <- struct{}{} }()
+		for {
+			select {
+			case frame, ok := <-frames:
+				if !ok {
 					return
 				}
+				_, _ = io.WriteString(w, frame)
+				w.(http.Flusher).Flush()
+			case <-r.Context().Done():
+				return
+			case <-f.closed:
+				return
 			}
-		case len(parts) == 2 && (parts[1] == "approval" || parts[1] == "clarify") && r.Method == "POST":
-			f.answerPrompt(w, fr, parts[1], body)
-		default:
-			http.NotFound(w, r)
 		}
-	case strings.HasPrefix(path, "/api/jobs"):
+
+	case r.Method == http.MethodPost && path == "/api/control/stop":
+		var in struct {
+			ChatID string `json:"chatId"`
+		}
+		_ = json.Unmarshal(body, &in)
+		f.mu.Lock()
+		if fr := f.byChat[profile+":"+in.ChatID]; fr != nil {
+			fr.stopped = true
+			fr.status = "cancelled"
+		}
+		f.mu.Unlock()
+		_, _ = io.WriteString(w, `{"stopped":1}`)
+
+	case r.Method == http.MethodGet && strings.HasPrefix(path, "/api/control/sessions/") && strings.HasSuffix(path, "/live"):
+		rawSID := strings.TrimSuffix(strings.TrimPrefix(path, "/api/control/sessions/"), "/live")
+		chatID := trimSessionPrefix(rawSID)
+		f.mu.Lock()
+		fr := f.byChat[profile+":"+chatID]
+		if fr == nil || fr.status == "gone" {
+			f.mu.Unlock()
+			_, _ = io.WriteString(w, `{"turn":null}`)
+			return
+		}
+		st, out, usage := fr.status, fr.output, fr.usage
+		f.mu.Unlock()
+		fmt.Fprintf(w, `{"turn":{"status":%q,"reply":%q%s}}`, st, out, usage)
+
+	case r.Method == http.MethodGet && strings.HasPrefix(path, "/api/control/sessions/") && strings.HasSuffix(path, "/turns"):
+		rawSID := strings.TrimSuffix(strings.TrimPrefix(path, "/api/control/sessions/"), "/turns")
+		chatID := trimSessionPrefix(rawSID)
+		f.mu.Lock()
+		list, hasMsgs := f.msgs[chatID]
+		if !hasMsgs {
+			list = f.msgs[rawSID]
+		}
+		fr := f.byChat[profile+":"+chatID]
+		f.mu.Unlock()
+
+		var earlier []map[string]any
+		for _, m := range list {
+			role, _ := m["role"].(string)
+			if role != "user" && role != "assistant" {
+				continue
+			}
+			ts := int64(0)
+			if v, ok := m["timestamp"].(int64); ok {
+				ts = v
+			} else if v, ok := m["timestamp"].(float64); ok {
+				ts = int64(v)
+			} else if v, ok := m["timestamp"].(int); ok {
+				ts = int64(v)
+			} else if s, ok := m["created_at"].(string); ok && s != "" {
+				if parsed, err := time.Parse(time.RFC3339, s); err == nil {
+					ts = parsed.UnixMilli()
+				}
+			}
+			if ts > 0 && ts < 1_000_000_000_000 {
+				ts *= 1000 // convert seconds fixtures to Nouride epoch ms
+			}
+			earlier = append(earlier, map[string]any{
+				"role":      role,
+				"content":   m["content"],
+				"timestamp": ts,
+			})
+		}
+		var turns []map[string]any
+		if !hasMsgs && len(list) == 0 && fr != nil && fr.status != "gone" {
+			turns = []map[string]any{{
+				"id":     fr.id,
+				"prompt": fr.input,
+				"reply":  fr.output,
+				"status": fr.status,
+			}}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"earlier": earlier, "turns": turns})
+
+	case r.Method == http.MethodDelete && strings.HasPrefix(path, "/api/control/sessions/"):
+		rawSID := strings.TrimPrefix(path, "/api/control/sessions/")
+		chatID := trimSessionPrefix(rawSID)
+		f.mu.Lock()
+		owner, held := f.sessions[chatID]
+		if !held {
+			owner, held = f.sessions[rawSID]
+		}
+		if held && owner == profile {
+			delete(f.sessions, chatID)
+			delete(f.sessions, rawSID)
+		}
+		f.mu.Unlock()
+		if !held || owner != profile {
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = io.WriteString(w, `{"error":"session not found"}`)
+			return
+		}
+		_, _ = io.WriteString(w, `{"ok":true,"turns":1,"stopped":0}`)
+
+	case strings.HasPrefix(path, "/api/control/cron"):
 		f.serveJobs(w, r.Method, profile, path, body)
-	case r.Method == "GET" && f.cannedBody(path) != "":
-		io.WriteString(w, f.cannedBody(path))
+
+	case r.Method == http.MethodGet && f.cannedBody(profile, path) != "":
+		_, _ = io.WriteString(w, f.cannedBody(profile, path))
+
 	default:
 		http.NotFound(w, r)
 	}
 }
 
-func (f *fakeHermes) cannedBody(path string) string {
+func trimSessionPrefix(sid string) string {
+	return strings.TrimPrefix(sid, "ses_assistant:web:dashboard:")
+}
+
+func (f *fakeNouride) cannedBody(profile, path string) string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if m := f.cannedBy[profile]; m != nil && m[path] != "" {
+		return m[path]
+	}
 	return f.canned[path]
 }
 
@@ -340,7 +709,7 @@ type app struct {
 	db     *sql.DB
 	box    *secrets.Box
 	svc    *Service
-	hx     *fakeHermes
+	hx     *fakeNouride
 	h      http.Handler
 	users  map[string]*person
 	limits *auth.Limits
@@ -376,14 +745,13 @@ func init() { log.SetOutput(logBuf) }
 type appOpts struct {
 	limits    *auth.Limits
 	backoff   func(int) time.Duration
-	client    hermes.ClientOptions
+	client    nouride.ClientOptions
 	heartbeat time.Duration
 	stall     time.Duration
 	noJobs    bool // the scheduled-task routes off, as by default in production
 	titler    Titler
 	summary   Summarizer
-	skills    SkillSource
-	memory    MemorySource
+	media     MediaSource
 }
 
 func newApp(t testing.TB, o ...appOpts) *app {
@@ -404,12 +772,24 @@ func newApp(t testing.TB, o ...appOpts) *app {
 	if err != nil {
 		t.Fatal(err)
 	}
-	hx := newFakeHermes(t)
-	cl, err := hermes.NewClient(hx.srv.URL, opt.client)
-	if err != nil {
-		t.Fatal(err)
+	hx := newFakeNouride(t)
+	co := opt.client
+	if co.OriginFor == nil {
+		co.OriginFor = hx.originFor
 	}
-	svc, err := New(Options{DB: db, Box: box, Hermes: cl, Backoff: opt.backoff, Heartbeat: opt.heartbeat, RunStall: opt.stall, Jobs: !opt.noJobs, Titler: opt.titler, Summarizer: opt.summary, Skills: opt.skills, Memory: opt.memory})
+	cl := nouride.NewClient(co)
+	svc, err := New(Options{
+		DB:         db,
+		Box:        box,
+		Nouride:    cl,
+		Backoff:    opt.backoff,
+		Heartbeat:  opt.heartbeat,
+		RunStall:   opt.stall,
+		Jobs:       !opt.noJobs,
+		Media:      opt.media,
+		Titler:     opt.titler,
+		Summarizer: opt.summary,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -445,7 +825,7 @@ func newHTTPServer(h http.Handler) *httptest.Server {
 }
 
 // user creates an approved account with a verified, READY binding on the fake
-// Hermes and a live session. sub must be lower-case letters/digits.
+// Nouride and a live session. sub must be lower-case letters/digits.
 func (a *app) user(sub string) *person {
 	a.t.Helper()
 	id := store.NewID()
@@ -461,7 +841,7 @@ func (a *app) user(sub string) *person {
 	}
 	if _, err := a.db.Exec(`INSERT INTO tenant_bindings (id,user_id,profile_name,routing_mode,upstream_endpoint_id,credential_ciphertext,
 		credential_key_version,credential_fingerprint,memory_scope_key,status,verified_at,created_at)
-		VALUES (?,?,?,'MUX_PREFIX','ep',?,1,?,?, 'READY','2026-01-01T00:00:00.000000000Z','x')`,
+		VALUES (?,?,?,'MUX_PREFIX','nouride-per-user',?,1,?,?, 'READY','2026-01-01T00:00:00.000000000Z','x')`,
 		bid, id, p.profile, sealed, a.box.Fingerprint(p.key), "mem-"+sub); err != nil {
 		a.t.Fatal(err)
 	}
@@ -470,9 +850,7 @@ func (a *app) user(sub string) *person {
 	if err := store.CreateSession(context.Background(), a.db, id, hex.EncodeToString(sum[:]), time.Now(), time.Hour); err != nil {
 		a.t.Fatal(err)
 	}
-	a.hx.mu.Lock()
-	a.hx.keys[p.profile] = p.key
-	a.hx.mu.Unlock()
+	a.hx.ensureProfile(p.profile, p.key)
 	a.users[sub] = p
 	return p
 }
@@ -516,7 +894,7 @@ func (a *app) anon(method, path string) *httptest.ResponseRecorder {
 	return w
 }
 
-// account creates a signed-in account in any state, with no Hermes binding.
+// account creates a signed-in account in any state, with no Nouride binding.
 func (a *app) account(sub, role, approval, tenant string) *person {
 	a.t.Helper()
 	id := store.NewID()
@@ -722,13 +1100,6 @@ func pushHandlers(a *app) auth.ChatHandlers {
 	return a.push
 }
 
-// defaultOptions has the shape of GET /api/model/options (hermes_cli/inventory.py
-// build_model_options_payload); every value is fabricated. "alpha" is configured with
-// one reasoning model that lists a priority tier, one that does not, and a quota; "beta"
-// is an unconfigured skeleton row, which Hermes marks authenticated:false with no models.
-const defaultOptions = `{"model":"m-reason","provider":"alpha","providers":[
- {"slug":"alpha","name":"Alpha","is_current":true,"models":["m-reason","m-plain"],
-  "capabilities":{"m-reason":{"fast":true,"reasoning":true},"m-plain":{"fast":false,"reasoning":false}},
-  "pricing":{"m-reason":{"input":"$1.00","output":"$2.00","cache":null,"free":false}},
-  "usage":{"windows":[{"label":"5h","used_percent":42.5,"resets_at":"2026-10-24T10:00:00+00:00","scope":"account"}]}},
- {"slug":"beta","name":"Beta","is_current":false,"authenticated":false,"models":[],"warning":"paste BETA_KEY to activate"}]}`
+const defaultStatus = `{"status":"ok","agents":[{"id":"assistant","enabled":true,"provider":"alpha","model":"m-reason","tools":["web_search","memory","notes","files","skills","cron"]}]}`
+
+const defaultProviders = `{"providers":[{"name":"alpha","kind":"openai-compatible"},{"name":"beta","kind":"anthropic"}]}`

@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/raufimusaddiq/antares/internal/hermes"
+	"github.com/raufimusaddiq/antares/internal/nouride"
 )
 
 func readFixture(t *testing.T, path string) string {
@@ -21,18 +21,6 @@ func readFixture(t *testing.T, path string) string {
 	return string(b)
 }
 
-// serveDiscovery makes the fake Hermes answer the discovery routes with the real
-// captured /v1/capabilities and /v1/toolsets, and source-shaped skills and model
-// options (internal/hermes/testdata/README.md).
-func serveDiscovery(a *app, capsBody string) {
-	a.hx.mu.Lock()
-	defer a.hx.mu.Unlock()
-	a.hx.canned["/v1/capabilities"] = capsBody
-	a.hx.canned["/v1/toolsets"] = readFixtureNoT("../../docs/hermes/fixtures/toolsets.body.json")
-	a.hx.canned["/v1/skills"] = readFixtureNoT("../hermes/testdata/skills.body.json")
-	a.hx.canned["/api/model/options"] = readFixtureNoT("../hermes/testdata/model-options.body.json")
-}
-
 func readFixtureNoT(path string) string {
 	b, err := os.ReadFile(path)
 	if err != nil {
@@ -41,47 +29,59 @@ func readFixtureNoT(path string) string {
 	return string(b)
 }
 
-func decodeInv(t *testing.T, body string) hermes.Inventory {
+// serveDiscovery configures the fake Nouride with captured fixtures.
+func serveDiscovery(a *app, statusBody string) {
+	a.hx.mu.Lock()
+	defer a.hx.mu.Unlock()
+	a.hx.canned["/api/control/status"] = statusBody
+	a.hx.canned["/api/control/providers"] = readFixtureNoT("../../docs/nouride/fixtures/providers.body.json")
+	a.hx.canned["/api/control/providers/mock/models"] = readFixtureNoT("../../docs/nouride/fixtures/providers-models.body.json")
+	a.hx.canned["/api/control/providers/nougate-openai/models"] = `{"ok":false,"models":[]}`
+	a.hx.canned["/api/control/providers/nougate-anthropic/models"] = `{"ok":false,"models":[]}`
+	a.hx.canned["/api/control/mcp"] = readFixtureNoT("../../docs/nouride/fixtures/mcp.body.json")
+	a.hx.canned["/api/control/skills"] = readFixtureNoT("../../docs/nouride/fixtures/skills.body.json")
+}
+
+func decodeInv(t *testing.T, body string) nouride.Inventory {
 	t.Helper()
-	var inv hermes.Inventory
+	var inv nouride.Inventory
 	if err := json.Unmarshal([]byte(body), &inv); err != nil {
 		t.Fatalf("%v: %s", err, body)
 	}
 	return inv
 }
 
-func capByID(inv hermes.Inventory, id string) hermes.Capability {
+func capByID(inv nouride.Inventory, id string) nouride.Capability {
 	for _, c := range inv.Capabilities {
 		if c.ID == id {
 			return c
 		}
 	}
-	return hermes.Capability{}
+	return nouride.Capability{}
 }
 
-func TestCapabilitiesReportsWhatHermesConfirmsAndNoMore(t *testing.T) {
+func TestCapabilitiesReportsWhatBackendConfirmsAndNoMore(t *testing.T) {
 	a := newApp(t)
 	alice := a.user("alice")
-	serveDiscovery(a, readFixture(t, "../../docs/hermes/fixtures/capabilities.body.json"))
+	serveDiscovery(a, readFixture(t, "../../docs/nouride/fixtures/status.body.json"))
 
 	w := alice.get("/api/capabilities")
 	if w.Code != 200 {
 		t.Fatalf("%d %s", w.Code, w.Body.String())
 	}
 	inv := decodeInv(t, w.Body.String())
-	if got := capByID(inv, hermes.CapSkills); got.Status != hermes.StatusAvailable {
+	if got := capByID(inv, nouride.CapSkills); got.Status != nouride.StatusAvailable {
 		t.Errorf("skills = %+v", got)
 	}
-	// The captured document has admin_config_rw=false: that must reach the browser as unsupported, with why.
-	if got := capByID(inv, hermes.CapSettings); got.Status != hermes.StatusUnsupported || got.Reason == "" {
+	if got := capByID(inv, nouride.CapSettings); got.Status != nouride.StatusUnsupported || got.Reason == "" {
 		t.Errorf("settings = %+v", got)
 	}
-	// Discovery used the caller's own profile and key, and nothing else.
+	if got := capByID(inv, nouride.CapClarify); got.Status != nouride.StatusUnsupported || got.Reason == "" {
+		t.Errorf("clarify = %+v", got)
+	}
 	for _, r := range a.hx.requests() {
-		// The one non-GET: the clarify route probe, about a run that cannot exist, on the caller's own profile.
-		probe := r.Method == "POST" && r.Path == "/p/"+alice.profile+"/v1/runs/run_0000000000000000antaresprobe/clarify"
-		if (r.Method != "GET" && !probe) || !strings.HasPrefix(r.Path, "/p/"+alice.profile+"/") || r.Auth != "Bearer "+alice.key {
-			t.Errorf("unexpected Hermes request %s %s", r.Method, r.Path)
+		if r.Method != "GET" || r.Profile != alice.profile || r.Auth != alice.key {
+			t.Errorf("unexpected backend request %+v", r)
 		}
 	}
 	if strings.Contains(w.Body.String(), alice.key) || strings.Contains(w.Body.String(), alice.profile) {
@@ -92,12 +92,16 @@ func TestCapabilitiesReportsWhatHermesConfirmsAndNoMore(t *testing.T) {
 func TestCapabilitiesUnconfiguredIsUnsupportedNotAvailable(t *testing.T) {
 	a := newApp(t)
 	alice := a.user("alice")
-	// A Hermes that reports skills off, no model options, and no tool progress.
-	serveDiscovery(a, `{"object":"hermes.api_server.capabilities","features":{"skills_api":false,"model_options":false,"tool_progress_events":false,"run_events_sse":true},"endpoints":{}}`)
+	a.hx.mu.Lock()
+	a.hx.canned["/api/control/status"] = `{"status":"ok","agents":[]}`
+	a.hx.canned["/api/control/providers"] = `{"providers":[]}`
+	a.hx.canned["/api/control/mcp"] = `{"servers":[]}`
+	a.hx.canned["/api/control/skills"] = `{"agents":[]}`
+	a.hx.mu.Unlock()
 	inv := decodeInv(t, alice.get("/api/capabilities").Body.String())
-	for _, id := range []string{hermes.CapSkills, hermes.CapModels, hermes.CapModelLock, hermes.CapToolProgress, hermes.CapSettings, hermes.CapToolsets} {
+	for _, id := range []string{nouride.CapSkills, nouride.CapModels, nouride.CapModelLock, nouride.CapToolProgress, nouride.CapSettings, nouride.CapToolsets, nouride.CapApprovals, nouride.CapChatDelete, nouride.CapSteer} {
 		c := capByID(inv, id)
-		if c.Status != hermes.StatusUnsupported || c.Reason == "" {
+		if c.Status != nouride.StatusUnsupported || c.Reason == "" {
 			t.Errorf("%s = %+v, want unsupported with a reason", id, c)
 		}
 	}
@@ -108,7 +112,7 @@ func TestCapabilitiesUnconfiguredIsUnsupportedNotAvailable(t *testing.T) {
 
 func TestCapabilitiesDefaultDeny(t *testing.T) {
 	a := newApp(t)
-	serveDiscovery(a, readFixture(t, "../../docs/hermes/fixtures/capabilities.body.json"))
+	serveDiscovery(a, readFixture(t, "../../docs/nouride/fixtures/status.body.json"))
 	for who, p := range map[string]*person{
 		"pending":    a.account("pend", "USER", "PENDING", "UNPROVISIONED"),
 		"suspended":  a.account("susp", "USER", "SUSPENDED", "DISABLED"),
@@ -119,9 +123,8 @@ func TestCapabilitiesDefaultDeny(t *testing.T) {
 		}
 	}
 	if n := len(a.hx.requests()); n != 0 {
-		t.Errorf("%d request(s) reached Hermes for accounts that may not use it", n)
+		t.Errorf("%d request(s) reached upstream for accounts that may not use it", n)
 	}
-	// A key Hermes refuses yields an error, not an inventory.
 	alice := a.user("alice")
 	a.hx.mu.Lock()
 	a.hx.keys[alice.profile] = "rotated-away"
@@ -137,11 +140,11 @@ func TestCapabilitiesDefaultDeny(t *testing.T) {
 func TestCapabilitiesEmptyCatalogsMatchTheClientGolden(t *testing.T) {
 	a := newApp(t)
 	alice := a.user("alice")
-	serveDiscovery(a, `{"object":"hermes.api_server.capabilities","features":{"model_options":true,"session_model_lock":true,"tool_progress_events":true,"run_events_sse":true,"skills_api":true},"endpoints":{"model_options":{"method":"GET","path":"/api/model/options"},"toolsets":{"method":"GET","path":"/v1/toolsets"},"skills":{"method":"GET","path":"/v1/skills"}}}`)
 	a.hx.mu.Lock()
-	a.hx.canned["/api/model/options"] = `{"providers":[]}`
-	a.hx.canned["/v1/toolsets"] = `{"object":"list","data":[]}`
-	a.hx.canned["/v1/skills"] = `{"object":"list","data":[]}`
+	a.hx.canned["/api/control/status"] = `{"status":"ok","agents":[]}`
+	a.hx.canned["/api/control/providers"] = `{"providers":[]}`
+	a.hx.canned["/api/control/mcp"] = `{"servers":[]}`
+	a.hx.canned["/api/control/skills"] = `{"agents":[]}`
 	a.hx.mu.Unlock()
 	w := alice.get("/api/capabilities")
 	if w.Code != 200 {
@@ -163,7 +166,7 @@ func TestCapabilitiesEmptyCatalogsMatchTheClientGolden(t *testing.T) {
 func TestCapabilitiesRepeatCallIsServedFromTheCache(t *testing.T) {
 	a := newApp(t)
 	alice := a.user("alice")
-	serveDiscovery(a, readFixture(t, "../../docs/hermes/fixtures/capabilities.body.json"))
+	serveDiscovery(a, readFixture(t, "../../docs/nouride/fixtures/status.body.json"))
 
 	first := alice.get("/api/capabilities")
 	if first.Code != 200 {
@@ -175,7 +178,7 @@ func TestCapabilitiesRepeatCallIsServedFromTheCache(t *testing.T) {
 		t.Fatalf("%d %s", second.Code, second.Body.String())
 	}
 	if got := len(a.hx.requests()); got != n {
-		t.Errorf("second call made %d more Hermes request(s); want the cached inventory", got-n)
+		t.Errorf("second call made %d more upstream request(s); want the cached inventory", got-n)
 	}
 	if first.Body.String() != second.Body.String() {
 		t.Error("the cached answer differs from the first")
@@ -187,8 +190,8 @@ func TestCapabilitiesRepeatCallIsServedFromTheCache(t *testing.T) {
 func TestCapabilitiesCachedInventoryIsNotSharedWithCallers(t *testing.T) {
 	a := newApp(t)
 	alice := a.user("alice")
-	serveDiscovery(a, readFixture(t, "../../docs/hermes/fixtures/capabilities.body.json"))
-	b := hermes.Binding{Profile: alice.profile, Key: alice.key}
+	serveDiscovery(a, readFixture(t, "../../docs/nouride/fixtures/status.body.json"))
+	b := nouride.Binding{Profile: alice.profile, Key: alice.key}
 
 	first, err := a.svc.discover(context.Background(), b)
 	if err != nil {
@@ -199,7 +202,7 @@ func TestCapabilitiesCachedInventoryIsNotSharedWithCallers(t *testing.T) {
 	}
 	wantCap, wantName := first.Capabilities[0].Status, first.Toolsets[0].Name
 	wantTool, wantModel := first.Toolsets[0].Tools[0], first.Providers[0].Models[0]
-	first.Capabilities[0].Status = hermes.StatusUnsupported
+	first.Capabilities[0].Status = nouride.StatusUnsupported
 	first.Toolsets[0].Name = "edited"
 	first.Toolsets[0].Tools[0] = "edited"
 	first.Providers[0].Models[0] = "edited"
@@ -221,7 +224,7 @@ func TestCapabilitiesCachedInventoryIsNotSharedWithCallers(t *testing.T) {
 func TestCapabilitiesCacheExpires(t *testing.T) {
 	a := newApp(t)
 	alice := a.user("alice")
-	serveDiscovery(a, readFixture(t, "../../docs/hermes/fixtures/capabilities.body.json"))
+	serveDiscovery(a, readFixture(t, "../../docs/nouride/fixtures/status.body.json"))
 
 	alice.get("/api/capabilities")
 	n := len(a.hx.requests())
@@ -244,7 +247,7 @@ func TestCapabilitiesCacheNeverOutlivesTheRightToAsk(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			a := newApp(t)
 			alice := a.user("alice")
-			serveDiscovery(a, readFixture(t, "../../docs/hermes/fixtures/capabilities.body.json"))
+			serveDiscovery(a, readFixture(t, "../../docs/nouride/fixtures/status.body.json"))
 			if w := alice.get("/api/capabilities"); w.Code != 200 {
 				t.Fatalf("%d %s", w.Code, w.Body.String())
 			}
@@ -263,7 +266,7 @@ func TestCapabilitiesCacheIsPerProfile(t *testing.T) {
 	a := newApp(t)
 	alice := a.user("alice")
 	bob := a.user("bob")
-	serveDiscovery(a, readFixture(t, "../../docs/hermes/fixtures/capabilities.body.json"))
+	serveDiscovery(a, readFixture(t, "../../docs/nouride/fixtures/status.body.json"))
 
 	alice.get("/api/capabilities")
 	n := len(a.hx.requests())
@@ -275,19 +278,19 @@ func TestCapabilitiesCacheIsPerProfile(t *testing.T) {
 		t.Fatal("bob was served alice's cached inventory")
 	}
 	for _, r := range fresh {
-		if !strings.HasPrefix(r.Path, "/p/"+bob.profile+"/") {
-			t.Errorf("bob's discovery used %s", r.Path)
+		if r.Profile != bob.profile || r.Auth != bob.key {
+			t.Errorf("bob's discovery used %+v", r)
 		}
 	}
 }
 
-// A secondary read refused after capabilities succeeded yields no inventory.
+// A secondary read refused yields TENANT_NOT_READY and no inventory.
 func TestCapabilitiesSecondaryRefusalIsTenantNotReady(t *testing.T) {
-	for _, path := range []string{"/v1/toolsets", "/v1/skills", "/api/model/options"} {
+	for _, path := range []string{"/api/control/status", "/api/control/providers", "/api/control/mcp", "/api/control/skills"} {
 		for _, st := range []int{401, 403} {
 			a := newApp(t)
 			alice := a.user("alice")
-			serveDiscovery(a, readFixture(t, "../../docs/hermes/fixtures/capabilities.body.json"))
+			serveDiscovery(a, readFixture(t, "../../docs/nouride/fixtures/status.body.json"))
 			a.hx.mu.Lock()
 			a.hx.failNext["GET "+path] = st // one-shot; each route is read once
 			a.hx.mu.Unlock()

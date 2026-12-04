@@ -9,12 +9,12 @@ afterEach(() => vi.unstubAllGlobals());
 const body = {
   capabilities: [
     { id: "skills", label: "Skills", status: "available" },
-    { id: "settings", label: "Change Hermes settings", status: "unsupported", reason: "Hermes does not report admin_config_rw as enabled" },
+    { id: "settings", label: "Change backend settings", status: "unsupported", reason: "Managed by Antares provisioning policy" },
     { id: "tool_progress", label: "Live tool progress", status: "enabled" },
   ],
   toolsets: [
     { name: "web", status: "available", tools: ["web_search"] },
-    { name: "browser", status: "unsupported", reason: "Not enabled on this Hermes", tools: [] },
+    { name: "browser", status: "unsupported", reason: "Not enabled on this backend", tools: [] },
   ],
   providers: [{ slug: "example-ai", name: "Example AI", models: ["m1"], totalModels: 1 }],
   skills: [{ name: "s1", description: "d", category: "" }],
@@ -46,14 +46,14 @@ describe("capability discovery on the client", () => {
 
   it("the admin table labels unsupported capabilities as such, with the reason, and never as available", () => {
     const html = renderToStaticMarkup(<CapabilitiesTable inv={parseInventory(body)!} />);
-    const settingsRow = html.split("<tr>").find((r) => r.includes("Change Hermes settings"))!;
+    const settingsRow = html.split("<tr>").find((r) => r.includes("Change backend settings"))!;
     expect(settingsRow).toContain("Unsupported");
     expect(settingsRow).not.toContain("Available");
-    expect(settingsRow).toContain("admin_config_rw");
+    expect(settingsRow).toContain("provisioning policy");
     const unknown = html.split("<tr>").find((r) => r.includes("Live tool progress"))!;
     expect(unknown).toContain("Unsupported");
     const browser = html.split("<tr>").find((r) => r.includes("browser"))!;
-    expect(browser).toContain("Not enabled on this Hermes");
+    expect(browser).toContain("Not enabled on this backend");
     expect(browser).not.toContain("Available");
   });
 
@@ -85,7 +85,8 @@ describe("server-to-client: empty catalogs", () => {
     const inv = parseInventory(golden);
     expect(inv).not.toBeNull();
     expect(inv!.providers).toEqual([]);
-    expect(offers(inv, "model_lock")).toBe(true);
+    expect(offers(inv, "jobs")).toBe(true);
+    expect(offers(inv, "model_lock")).toBe(false);
     expect(offers(inv, "models")).toBe(false);
     expect(offers(inv, "skills")).toBe(false);
   });

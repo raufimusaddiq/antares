@@ -13,7 +13,7 @@ func TestToolPolicyIsAdminOnlyOfferedOnlyAndReverifiesReadyAccounts(t *testing.T
 	admin := h.userIn("adm", "APPROVED", "READY", "ADMIN", true)
 	user := h.userIn("usr", "APPROVED", "READY", "USER", true)
 	anon := h.browser()
-	body := `{"allowed":["web","tts"]}`
+	body := `{"allowed":["web","notes"]}`
 	for name, b := range map[string]*browser{"ordinary user": user, "anonymous": anon} {
 		if w := b.send("PUT", "/api/admin/tool-policy", body, sameOriginHdr); w.Code != 403 && w.Code != 401 {
 			t.Errorf("%s PUT = %d", name, w.Code)
@@ -26,8 +26,7 @@ func TestToolPolicyIsAdminOnlyOfferedOnlyAndReverifiesReadyAccounts(t *testing.T
 		t.Errorf("cross-origin PUT = %d", w.Code)
 	}
 	for name, bad := range map[string]string{"no list": `{}`, "empty": `{"allowed":[]}`, "extra field": `{"allowed":["web"],"userId":"x"}`,
-		"floor": `{"allowed":["terminal"]}`, "browser": `{"allowed":["web","browser"]}`, "not reviewed": `{"allowed":["computer_use"]}`,
-		"twice": `{"allowed":["web","web"]}`, "unknown": `{"allowed":["zz"]}`} {
+		"floor": `{"allowed":["exec"]}`, "twice": `{"allowed":["web","web"]}`, "unknown": `{"allowed":["zz"]}`} {
 		if w := admin.send("PUT", "/api/admin/tool-policy", bad, sameOriginHdr); w.Code != 400 {
 			t.Errorf("%s = %d", name, w.Code)
 		}
@@ -55,7 +54,7 @@ func TestToolPolicyIsAdminOnlyOfferedOnlyAndReverifiesReadyAccounts(t *testing.T
 			t.Errorf("%s is locked without a reason", tl.Name)
 		}
 	}
-	for name, want := range map[string]string{"web": "on", "tts": "on", "memory": "off", "terminal": "locked", "browser": "locked", "computer_use": "locked"} {
+	for name, want := range map[string]string{"web": "on", "notes": "on", "memory": "off", "exec": "locked"} {
 		if states[name] != want {
 			t.Errorf("%s = %q, want %q", name, states[name], want)
 		}
@@ -66,7 +65,8 @@ func TestToolPolicyIsAdminOnlyOfferedOnlyAndReverifiesReadyAccounts(t *testing.T
 	if n := h.count(`SELECT COUNT(*) FROM audit_log WHERE action = 'tool_policy.set'`); n != 1 {
 		t.Fatalf("%d audit rows, want 1", n)
 	}
-	if strings.Contains(strings.ToLower(w.Body.String()), "hermes") {
-		t.Errorf("the response names the gateway: %s", w.Body.String())
+	lower := strings.ToLower(w.Body.String())
+	if strings.Contains(lower, "hermes") || strings.Contains(lower, "nouride") {
+		t.Errorf("the response names the backend: %s", w.Body.String())
 	}
 }

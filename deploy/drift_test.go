@@ -36,12 +36,12 @@ func unitValue(t *testing.T, unit, key string) string {
 // TestDeployDocsAndUnitDoNotDrift fails when the documented install sequence, the unit's
 // requirements and the health revision field stop agreeing.
 func TestDeployDocsAndUnitDoNotDrift(t *testing.T) {
-	unit := read(t, "deploy/hermes-provisioner.service")
+	unit := read(t, "deploy/nouride-provisioner.service")
 	readme := read(t, "deploy/README.md")
 	runbook := read(t, "docs/runbooks/deployment.md")
 	installer := read(t, "deploy/install-provisioner.sh")
 	verify := read(t, "deploy/verify-helper-revision.sh")
-	helper := read(t, "tools/hermes-provisioner/main.go") + read(t, "tools/hermes-provisioner/buildinfo.go")
+	helper := read(t, "tools/nouride-provisioner/main.go") + read(t, "tools/nouride-provisioner/buildinfo.go")
 
 	bin := unitValue(t, unit, "ExecStart")
 	svcUser := unitValue(t, unit, "User")
@@ -56,8 +56,8 @@ func TestDeployDocsAndUnitDoNotDrift(t *testing.T) {
 		if name != "installer" && !strings.Contains(doc, bin) {
 			t.Errorf("%s does not mention ExecStart path %s", name, bin)
 		}
-		if name == "installer" && !strings.Contains(doc, `"$opt/bin/hermes-provisioner"`) {
-			t.Errorf("installer does not install to $opt/bin/hermes-provisioner")
+		if name == "installer" && !strings.Contains(doc, `"$opt/bin/nouride-provisioner"`) {
+			t.Errorf("installer does not install to $opt/bin/nouride-provisioner")
 		}
 	}
 	if !strings.Contains(readme, svcUser) {
@@ -74,10 +74,10 @@ func TestDeployDocsAndUnitDoNotDrift(t *testing.T) {
 
 	// The runbook sequence is build -> stop -> install -> start -> verify, in that order.
 	steps := []string{
-		"go build -o /tmp/hermes-provisioner .",
-		"systemctl stop hermes-provisioner",
-		"install -m 0755 -o root -g root /tmp/hermes-provisioner " + bin,
-		"systemctl start hermes-provisioner",
+		"go build -o /tmp/nouride-provisioner .",
+		"systemctl stop nouride-provisioner",
+		"install -m 0755 -o root -g root /tmp/nouride-provisioner " + bin,
+		"systemctl start nouride-provisioner",
 		"verify-helper-revision.sh",
 	}
 	for name, doc := range map[string]string{"deploy/README.md": readme, "runbook": runbook} {
@@ -101,6 +101,9 @@ func TestDeployDocsAndUnitDoNotDrift(t *testing.T) {
 	// The installer must hand its health URL to the verifier, and both default to the unit's address.
 	unitAddr := unitValue(t, unit, "Environment=PROVISIONER_ADDR")
 	def := "http://" + unitAddr + "/health"
+	if gotTenants, gotRW := unitValue(t, unit, "Environment=PROVISIONER_TENANTS_DIR"), unitValue(t, unit, "ReadWritePaths"); gotTenants != gotRW {
+		t.Errorf("unit PROVISIONER_TENANTS_DIR=%q disagrees with ReadWritePaths=%q", gotTenants, gotRW)
+	}
 	if !strings.Contains(installer, `"$sha" "$health_url"`) ||
 		!strings.Contains(installer, "PROVISIONER_HEALTH_URL:-"+def) ||
 		!strings.Contains(verify, "url=${2:-"+def+"}") {
@@ -156,8 +159,8 @@ func TestVerifyHelperRevision(t *testing.T) {
 		{"pre-#50 helper", `{"status":"ok"}`, 200, false},
 		{"unavailable", `{"status":"ok","revision":"unavailable","modified":false}`, 200, false},
 		{"dirty", `{"status":"ok","revision":"` + sha + `","modified":true}`, 200, false},
-		{"right revision, hermes down", `{"status":"hermes unreachable","revision":"` + sha + `","modified":false}`, 503, false},
-		{"stale and down", `{"status":"hermes unreachable","revision":"` + stale + `","modified":false}`, 503, false},
+		{"right revision, docker down", `{"status":"docker unreachable","revision":"` + sha + `","modified":false}`, 503, false},
+		{"stale and down", `{"status":"docker unreachable","revision":"` + stale + `","modified":false}`, 503, false},
 	}
 	for _, c := range cases {
 		out, err := runVerify(t, c.body, c.code, sha)

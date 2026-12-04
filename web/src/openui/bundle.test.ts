@@ -67,7 +67,7 @@ describe("the built bundle", () => {
     expect(staticClosure(entryChunk()), "every page load would fetch the icon chunk").not.toContain(icons[0]);
     const validate = files.find((f) => f.startsWith("validate-"))!;
     expect(staticClosure(validate), "a rich reply would fetch the icon chunk up front").not.toContain(icons[0]);
-    // Hermes can name any lucide icon, and legacy aliases still resolve to the real icon file.
+    // The assistant can name any lucide icon, and legacy aliases still resolve to the real icon file.
     const map = readFileSync(join(assets, validate), "utf8");
     for (const [name, file] of [["home", "house.js"], ["check-circle", "circle-check-big.js"], ["alert-triangle", "triangle-alert.js"]]) {
       const at = map.search(new RegExp(String.raw`[{,]"?${name}"?:\(\)=>`));

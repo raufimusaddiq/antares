@@ -1,0 +1,26 @@
+{
+  "status": "ok",
+  "edition": "basic",
+  "appliance": false,
+  "uptime": 1,
+  "version": "0.8.58",
+  "eventProtocol": "1.10",
+  "agents": 1,
+  "install": "<redacted>",
+  "gateways": {
+    "web:dashboard": "<redacted>"
+  },
+  "memory": {
+    "rssBytes": 1,
+    "heapUsedBytes": 1
+  },
+  "commands": {
+    "isolated": false,
+    "systemd": false,
+    "reason": "<redacted>"
+  },
+  "agentUsers": {
+    "through": null,
+    "reason": "<redacted>"
+  }
+}

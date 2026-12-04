@@ -11,7 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/raufimusaddiq/antares/internal/hermes"
+	"github.com/raufimusaddiq/antares/internal/nouride"
 	"github.com/raufimusaddiq/antares/internal/store"
 )
 
@@ -238,7 +238,7 @@ func (s *Service) sendNext(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, store.ErrNoItem):
 		apiError(w, http.StatusConflict, "QUEUE_EMPTY", "Nothing is queued in this chat")
 	case errors.Is(err, store.ErrQueueBusy):
-		apiError(w, http.StatusConflict, hermes.CodeRunConflict, "A queued message is already being sent")
+		apiError(w, http.StatusConflict, nouride.CodeRunConflict, "A queued message is already being sent")
 	case err != nil:
 		internalError(w, "send next", err)
 	case rf != nil:
@@ -275,7 +275,7 @@ func (s *Service) dispatchNext(ctx context.Context, uid, chatID string, explicit
 		rf := &refusal{}
 		r := (&http.Request{Header: http.Header{}}).WithContext(ctx)
 		run, ok := s.admit(rf, r, uid, chatID, item.IdempotencyKey(), item.Input, nil)
-		if !ok && s.queueConflictHook != nil && rf.code() == hermes.CodeRunConflict {
+		if !ok && s.queueConflictHook != nil && rf.code() == nouride.CodeRunConflict {
 			s.queueConflictHook()
 		}
 		// The settle runs even if ctx ended: a claim must not stay SUBMITTING behind a dropped request.
@@ -287,7 +287,7 @@ func (s *Service) dispatchNext(ctx context.Context, uid, chatID string, explicit
 			cancel()
 			return run, item, nil, nil
 		}
-		if code := rf.code(); code != hermes.CodeRunConflict {
+		if code := rf.code(); code != nouride.CodeRunConflict {
 			if err := store.PauseQueueIfWaiting(settle, s.db, uid, chatID, code); err != nil {
 				log.Printf("chat: queue for chat %s: could not pause: %v", chatID, err)
 			}
@@ -349,7 +349,7 @@ func (f *refusal) Write(b []byte) (int, error) {
 	return f.body.Write(b)
 }
 
-// code is the API error code admit wrote, or HERMES_UNAVAILABLE if it cannot be read.
+// code is the API error code admit wrote, or BACKEND_UNAVAILABLE if it cannot be read.
 func (f *refusal) code() string {
 	var e struct {
 		Error struct {
@@ -357,7 +357,7 @@ func (f *refusal) code() string {
 		} `json:"error"`
 	}
 	if json.Unmarshal(f.body.Bytes(), &e) != nil || e.Error.Code == "" {
-		return hermes.CodeHermesUnavailable
+		return nouride.CodeBackendUnavailable
 	}
 	return e.Error.Code
 }

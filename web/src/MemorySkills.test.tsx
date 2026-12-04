@@ -81,7 +81,7 @@ describe("Memory & Skills", () => {
     vi.stubGlobal(
       "fetch",
       withMemory(async (path: string) => {
-        if (path === "/api/capabilities") return fail ? json(503, { error: { code: "HERMES_UNAVAILABLE", message: "x" } }) : json(200, inventory);
+        if (path === "/api/capabilities") return fail ? json(503, { error: { code: "BACKEND_UNAVAILABLE", message: "x" } }) : json(200, inventory);
         return json(200, { text: "", max: 2000 });
       }),
     );
@@ -118,7 +118,7 @@ describe("Memory & Skills", () => {
       "fetch",
       withMemory(async (path: string) => {
         if (path === "/api/capabilities") return json(200, inventory);
-        return failRead ? json(503, { error: { code: "HERMES_UNAVAILABLE", message: "x" } }) : json(200, { text: "old", max: 2000 });
+        return failRead ? json(503, { error: { code: "BACKEND_UNAVAILABLE", message: "x" } }) : json(200, { text: "old", max: 2000 });
       }),
     );
     const { container } = render(<MemorySkillsPanel />);
@@ -163,7 +163,7 @@ describe("Memory & Skills", () => {
       await screen.findByText("arxiv");
       expect(reads).toBe(1); // no second read
       expect(box().value).toBe("new");
-      put!(outcome === "saved" ? json(200, { text: "new", max: 2000 }) : json(503, { error: { code: "HERMES_UNAVAILABLE", message: "x" } }));
+      put!(outcome === "saved" ? json(200, { text: "new", max: 2000 }) : json(503, { error: { code: "BACKEND_UNAVAILABLE", message: "x" } }));
       await waitFor(() => expect(box().readOnly).toBe(false));
       expect(box().value).toBe("new"); // saved, or kept to retry
       if (outcome === "failed") {

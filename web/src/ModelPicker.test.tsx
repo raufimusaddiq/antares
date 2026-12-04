@@ -366,7 +366,7 @@ describe("ModelPicker on demand (#145)", () => {
     render(<ModelPicker chatId="A" disabled={false} />);
     await answerGet(d, "/api/chats/A", 0, chatOf("A", null));
     await toggle(true);
-    await answerModels(d, 0, 503, { error: { code: "HERMES_UNAVAILABLE" } });
+    await answerModels(d, 0, 503, { error: { code: "BACKEND_UNAVAILABLE" } });
     expect(screen.getByRole("alert")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await answerModels(d, 1, 200, catalog);
@@ -383,7 +383,7 @@ describe("ModelPicker on demand (#145)", () => {
     await answerModels(d, 0, 200, catalog);
     await toggle(false);
     await toggle(true);
-    await answerModels(d, 1, 503, { error: { code: "HERMES_UNAVAILABLE" } });
+    await answerModels(d, 1, 503, { error: { code: "BACKEND_UNAVAILABLE" } });
     expect(screen.getAllByRole("radio").length).toBeGreaterThan(0); // the earlier list is still choosable
     expect(screen.getByRole("alert").textContent).toMatch(/may be out of date/i);
     expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();

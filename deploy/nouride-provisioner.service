@@ -1,0 +1,33 @@
+# Host-side helper (tools/nouride-provisioner). Install to /etc/systemd/system/.
+# It runs on the host, never in the antares container, which has no Docker access.
+[Unit]
+Description=Antares Nouride provisioner
+After=docker.service network-online.target
+Requires=docker.service
+
+[Service]
+# A normal host user in the `docker` group, nothing more. Not root.
+User=antares-prov
+Group=antares-prov
+SupplementaryGroups=docker
+# Holds PROVISIONER_TOKEN, PROVISIONER_INFERENCE_API_KEY, PROVISIONER_INFERENCE_BASE_URL,
+# PROVISIONER_DOCKER_NETWORK, PROVISIONER_TENANTS_DIR, and optional PROVISIONER_MEDIA_*.
+# Root-owned 0600, outside the repository.
+EnvironmentFile=/opt/antares/provisioner.env
+# Bind to the docker bridge gateway so the antares container (host.docker.internal) can reach it
+# and the edge cannot: never 0.0.0.0, never a public address.
+Environment=PROVISIONER_ADDR=172.17.0.1:8750
+# Default tenant directory; if overridden in provisioner.env, update ReadWritePaths below to match.
+Environment=PROVISIONER_TENANTS_DIR=/opt/data/nouride-tenants
+ExecStart=/opt/antares/bin/nouride-provisioner
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+# Allow writing per-tenant Nouride state under PROVISIONER_TENANTS_DIR:
+ReadWritePaths=/opt/data/nouride-tenants
+
+[Install]
+WantedBy=multi-user.target

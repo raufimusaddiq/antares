@@ -1,22 +1,20 @@
 <!--
 Sync Impact Report
-Version change: 1.2.0 -> 1.2.1 (PATCH: the no-overclaim constraint now points at the one known accepted isolation risk, #161)
+Version change: 1.2.1 -> 2.0.0 (MAJOR: migrated agent runtime backend from shared Hermes to 1-Nouride-per-user containers + isolated media-mcp)
 
-Previous: 1.1.0 -> 1.2.0
-Modified principles: I (admin blindness now names its one exception: the published version of a public blog post, which an
-admin may read and take down)
+Previous: 1.2.0 -> 1.2.1
+Modified principles: I, II, V and Additional Constraints (Hermes replaced outright by vanilla per-user Nouride containers + host nouride-provisioner + isolated media-mcp; no Docker socket in Antares or media-mcp)
 Added sections: none
 Removed sections: none
-Follow-up TODOs: none. Justification: specs/004-admin-full-control/plan.md (Complexity Tracking, owner decisions 2026-11-10);
-detail in docs/runbooks/security-invariants.md section 6 and AGENTS.md.
+Follow-up TODOs: none.
 -->
 # Antares Constitution
 
 ## Core Principles
 
 ### I. Default Deny and Backend-Selected Identity (NON-NEGOTIABLE)
-No approved account with a healthy tenant binding means no Hermes request: not degraded, not
-cached. The backend alone selects the Hermes profile; a request that carries a profile name, route
+No approved account with a healthy tenant binding means no Nouride request: not degraded, not
+cached. The backend alone selects the tenant container and binding; a request that carries a profile name, route
 prefix, API key, header or session id is rejected, never ignored or overridden. Every database
 query touching user resources enforces ownership in the query itself. An admin can approve, revoke
 and suspend but MUST NOT read a user's conversations, memories, files or blog drafts. The one exception is the published
@@ -24,17 +22,17 @@ version of a blog post, which is already public: an admin may read it and take i
 a draft, a later unpublished version, a post check or who reads what.
 The only routes that answer without a session are reads of content its owner chose to make public: a
 chat shared by link (`/api/shared/{token}`) and published blog posts (`/b`, `/b/{slug}`,
-`/api/public/blog/*`). They never reach Hermes, select exactly the published rows in one query, carry
+`/api/public/blog/*`). They never reach Nouride, select exactly the published rows in one query, carry
 no account, profile, chat or run identity, are rate limited, and are listed in
 `auth.PublicRoutes` / `auth.PublicBlogRoutes`; a kept test fails if any other route is added.
 Rationale: a user-supplied profile name is a cross-tenant read; these rules make multi-user safe.
 
 ### II. Antares Is a Front End, Not an Agent
-Every answer, tool call and piece of generative UI comes from Hermes. Antares MUST NOT add a second
+Every answer, tool call and piece of generative UI comes from vanilla Nouride (`ghcr.io/nouverse/nouride`). Antares MUST NOT add a second
 LLM framework, prompt pipeline or tool executor, MUST NOT call a model provider on the user's
-behalf for chat, and MUST NOT fork Hermes. Narrow helper calls (titles, summaries) go through the
+behalf for chat, and MUST NOT fork or modify Nouride source code. Narrow helper calls (titles, summaries) go through the
 configured gateway and are never presented as agent work.
-Rationale: duplicating Hermes creates two sources of truth and an unreviewed trust boundary.
+Rationale: duplicating Nouride creates two sources of truth and an unreviewed trust boundary.
 
 ### III. Honest, Capability-Driven UI
 Nothing unconfigured or unsupported is shown as available; "unsupported" is a correct answer and a
@@ -51,7 +49,7 @@ a test MUST NOT be skipped or disabled, to get green.
 Rationale: untested isolation claims are not isolation.
 
 ### V. Small Footprint
-Two containers and SQLite. No Redis, Kafka, Postgres or extra orchestration without a PRD change.
+Go monolith + SQLite + isolated `media-mcp` + 1-Nouride-per-user containers (`tools/nouride-provisioner` on the host). No Redis, Kafka, Postgres or extra orchestration without a PRD change.
 Complexity MUST be justified in the plan.
 Rationale: the system is operated by one owner; every moving part is a recurring cost.
 
@@ -60,11 +58,10 @@ Rationale: the system is operated by one owner; every moving part is a recurring
 - **Secrets:** no credential in a committed file, log, error string, URL or read model. Keys come
   from runtime secrets; `.env.example` holds names and placeholders only; fixtures are sanitized.
 - **No security overclaim:** Antares MUST NOT be described as secure for mutually untrusted users
-  until the Phase 0 isolation gate is demonstrated. One cross-profile read is known and accepted by the owner for the invited group
-  (media tools can read another profile's image given its path; #161, `docs/runbooks/security-invariants.md` section 8).
-- **Hermes API fidelity:** shapes come from recorded fixtures of the deployed version, never guesses.
-- **Production boundaries:** no Docker socket access for Antares; Antares does not modify Hermes
-  data directories; inside the Hermes container only profile create/delete is authorised.
+  until the tenant isolation invariant is verified.
+- **Nouride API fidelity:** shapes come from recorded fixtures of the deployed version (`docs/nouride/fixtures/`), never guesses.
+- **Production boundaries:** no Docker socket access for Antares or `media-mcp`; Antares does not modify
+  tenant Nouride data directories; `tools/nouride-provisioner` is the sole Docker-talking component.
 - **Stack:** Go server, React/Vite web app; the committed bundle in `internal/webui/dist` MUST be
   rebuilt with the web change (enforced by `TestBundleIsNotStale`).
 
@@ -87,4 +84,4 @@ adding one or materially expanding guidance, PATCH for wording. Every plan and P
 check compliance with Principles I-V; deviations are recorded in the plan with justification. Use
 `AGENTS.md` for runtime development guidance.
 
-**Version**: 1.2.1 | **Ratified**: 2026-11-08 | **Last Amended**: 2026-11-10
+**Version**: 2.0.0 | **Ratified**: 2026-11-08 | **Last Amended**: 2026-12-04

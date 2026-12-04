@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/raufimusaddiq/antares/internal/hermes"
+	"github.com/raufimusaddiq/antares/internal/nouride"
 	"github.com/raufimusaddiq/antares/internal/store"
 )
 
@@ -225,7 +225,7 @@ func (s *Service) chatUsage(w http.ResponseWriter, r *http.Request) {
 
 // recordUsage stores what Hermes reported for a finished run. Nothing reported
 // stores nothing: the run stays "unknown", it is not recorded as zero.
-func (s *Service) recordUsage(userID, runID string, u *hermes.Usage) {
+func (s *Service) recordUsage(userID, runID string, u *nouride.Usage) {
 	if u == nil {
 		return
 	}

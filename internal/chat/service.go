@@ -1,6 +1,6 @@
-// Package chat is the run lifecycle between the browser and Hermes: create,
+// Package chat is the run lifecycle between the browser and the assistant backend: create,
 // stream, cancel, reconnect (PRD §6.2, §6.3, §9). It owns no model logic. Every
-// Hermes call passes through gate, and the profile and key it uses are derived
+// backend call passes through gate, and the tenant binding it uses is derived
 // from the account in the database, never from the request.
 package chat
 
@@ -14,8 +14,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/raufimusaddiq/antares/internal/hermes"
 	"github.com/raufimusaddiq/antares/internal/kenari"
+	"github.com/raufimusaddiq/antares/internal/nouride"
 	"github.com/raufimusaddiq/antares/internal/secrets"
 	"github.com/raufimusaddiq/antares/internal/store"
 	"github.com/raufimusaddiq/antares/internal/writing"
@@ -32,10 +32,10 @@ const (
 
 // Options configures Service. All fields except Now and Backoff are required.
 type Options struct {
-	DB     *sql.DB
-	Box    *secrets.Box
-	Hermes *hermes.Client
-	Now    func() time.Time
+	DB      *sql.DB
+	Box     *secrets.Box
+	Nouride *nouride.Client
+	Now     func() time.Time
 	// Backoff is the wait before re-subscribing to a dropped stream; tests
 	// shorten it.
 	Backoff func(attempt int) time.Duration
@@ -49,34 +49,19 @@ type Options struct {
 	Kenari *kenari.Catalogue
 	// Notifier, if set, is told when a run reaches a terminal status (UXP-002).
 	Notifier Notifier
-	// Jobs turns the scheduled-task routes on (PRD §12 rule 6: only once owner isolation and suspension are proven on
-	// the deployed Hermes). Off, the routes stay the 501 placeholder and the capability is reported unsupported;
-	// suspension still pauses any jobs an account has.
+	// Jobs turns the scheduled-task routes on (PRD §12 rule 6: gated on per-user isolation). Off, the routes
+	// stay the 501 placeholder and the capability is reported unsupported; suspension still pauses any jobs an account has.
 	Jobs bool
-	// Media, if set, reads files Hermes generated (MEDIA:<path> in a reply) from the caller's own profile cache.
+	// Media, if set, reads generated files (MEDIA:<path> in a reply) from the isolated media-mcp service.
 	// Nil: /api/media answers 404 and the UI says the media is not available.
 	Media MediaSource
 	// Titler, if set, writes a chat's automatic title from its first message (title.go). Nil: the first words.
 	Titler Titler
 	// Summarizer, if set, writes the summary on a shared picture (summary.go). Nil: no summary, the picture is the answer.
 	Summarizer Summarizer
-	// Skills, if set, lists a profile's skills when Hermes' own skills route does not (capabilities.go).
-	Skills SkillSource
-	// Memory, if set, reads a profile's memory (memory.go). Nil: GET /api/me/memory says it is not available.
-	Memory MemorySource
 }
 
-// MemorySource reads what the assistant remembers in one profile (hermes.Helper.Memory).
-type MemorySource interface {
-	Memory(ctx context.Context, slug string) (hermes.Memory, error)
-}
-
-// SkillSource lists the skills one profile can load (hermes.Helper.Skills).
-type SkillSource interface {
-	Skills(ctx context.Context, slug string) ([]hermes.Skill, error)
-}
-
-// MediaSource reads a generated media file from one profile's cache (hermes.Helper.Media).
+// MediaSource reads a generated media file from the caller's tenant bucket on media-mcp.
 type MediaSource interface {
 	Media(ctx context.Context, slug, path string) ([]byte, string, error)
 }
@@ -92,7 +77,7 @@ type Notifier interface {
 type Service struct {
 	db        *sql.DB
 	box       *secrets.Box
-	hx        *hermes.Client
+	hx        *nouride.Client
 	now       func() time.Time
 	backoff   func(int) time.Duration
 	heartbeat time.Duration
@@ -115,8 +100,6 @@ type Service struct {
 	media         MediaSource
 	titler        Titler
 	summarizer    Summarizer
-	skills        SkillSource
-	memory        MemorySource
 	capsMu        sync.Mutex
 	caps          map[string]capsEntry // profile -> last discovered inventory (capabilities.go)
 	titling       map[string]bool      // chats with a title job in flight (title.go); guarded by mu
@@ -134,8 +117,8 @@ type Service struct {
 }
 
 func New(o Options) (*Service, error) {
-	if o.DB == nil || o.Box == nil || o.Hermes == nil {
-		return nil, errors.New("chat: database, secret box and Hermes client are required")
+	if o.DB == nil || o.Box == nil || o.Nouride == nil {
+		return nil, errors.New("chat: database, secret box and Nouride client are required")
 	}
 	if o.Now == nil {
 		o.Now = time.Now
@@ -150,7 +133,7 @@ func New(o Options) (*Service, error) {
 		o.Heartbeat = 15 * time.Second
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	s := &Service{db: o.DB, box: o.Box, hx: o.Hermes, now: o.Now, backoff: o.Backoff, heartbeat: o.Heartbeat, stall: o.RunStall, notifier: o.Notifier, kenari: o.Kenari, jobs: o.Jobs, media: o.Media, titler: o.Titler, summarizer: o.Summarizer, skills: o.Skills, memory: o.Memory,
+	s := &Service{db: o.DB, box: o.Box, hx: o.Nouride, now: o.Now, backoff: o.Backoff, heartbeat: o.Heartbeat, stall: o.RunStall, notifier: o.Notifier, kenari: o.Kenari, jobs: o.Jobs, media: o.Media, titler: o.Titler, summarizer: o.Summarizer,
 		base: ctx, stop: cancel, live: map[string]*liveRun{}}
 	s.wg.Add(1)
 	go s.jobShutdownLoop()
@@ -169,19 +152,19 @@ func (s *Service) Close() {
 // database, with no cache. The session check happened in the HTTP guard; a
 // background worker repeats the part that can change under it. A "no" is
 // TENANT_NOT_READY and no request is made.
-func (s *Service) gate(ctx context.Context, userID string) (hermes.Binding, string, error) {
+func (s *Service) gate(ctx context.Context, userID string) (nouride.Binding, string, error) {
 	cred, err := store.ActiveBinding(ctx, s.db, userID)
 	if err != nil {
 		if errors.Is(err, store.ErrGate) {
-			return hermes.Binding{}, "", &hermes.Error{Code: hermes.CodeTenantNotReady}
+			return nouride.Binding{}, "", &nouride.Error{Code: nouride.CodeTenantNotReady}
 		}
-		return hermes.Binding{}, "", err
+		return nouride.Binding{}, "", err
 	}
 	key, err := s.box.Open(cred.Ciphertext, cred.BindingID)
 	if err != nil {
-		return hermes.Binding{}, "", &hermes.Error{Code: hermes.CodeTenantNotReady}
+		return nouride.Binding{}, "", &nouride.Error{Code: nouride.CodeTenantNotReady}
 	}
-	return hermes.Binding{Profile: cred.Profile, Key: key}, cred.BindingID, nil
+	return nouride.Binding{Profile: cred.Profile, Key: key}, cred.BindingID, nil
 }
 
 func (s *Service) liveFor(runID string) *liveRun {
@@ -227,12 +210,12 @@ func (s *Service) start(run store.Run, input string, imgs *turnImages) *liveRun 
 func (s *Service) runNew(ctx context.Context, l *liveRun, run store.Run, input string, imgs *turnImages) {
 	b, _, err := s.gate(ctx, run.UserID)
 	if err != nil {
-		s.finish(l, store.RunFailed, hermes.CodeOf(err), "")
+		s.finish(l, store.RunFailed, nouride.CodeOf(err), "")
 		return
 	}
 	choice, err := store.GetChatModel(ctx, s.db, run.UserID, run.ChatID)
 	if err != nil {
-		s.finish(l, store.RunFailed, hermes.CodeHermesUnavailable, "")
+		s.finish(l, store.RunFailed, nouride.CodeBackendUnavailable, "")
 		return
 	}
 	if choice.Model == "" { // no model of the chat's own: the administrator's default for chat, when it can run; else the profile default
@@ -242,12 +225,12 @@ func (s *Service) runNew(ctx context.Context, l *liveRun, run store.Run, input s
 	}
 	personality, err := store.Personality(ctx, s.db, run.UserID)
 	if err != nil {
-		s.finish(l, store.RunFailed, hermes.CodeHermesUnavailable, "")
+		s.finish(l, store.RunFailed, nouride.CodeBackendUnavailable, "")
 		return
 	}
 	chat, err := store.GetChat(ctx, s.db, run.UserID, run.ChatID)
 	if err != nil {
-		s.finish(l, store.RunFailed, hermes.CodeHermesUnavailable, "")
+		s.finish(l, store.RunFailed, nouride.CodeBackendUnavailable, "")
 		return
 	}
 	visualize := chat.Visualize
@@ -268,7 +251,7 @@ func (s *Service) runNew(ctx context.Context, l *liveRun, run store.Run, input s
 	if err := store.SetRunWritingRules(ctx, s.db, run.UserID, run.ID, rulesState); err != nil {
 		log.Printf("chat: record writing rules: %v", err)
 	}
-	req := hermes.RunRequest{
+	req := nouride.RunRequest{
 		SessionID: run.HermesSession, Input: input, SessionKey: sessionKey(run.UserID), IdempotencyKey: "antares-" + run.ID,
 		Provider: choice.Provider, Model: choice.Model, Reasoning: choice.Reasoning, ServiceTier: choice.ServiceTier,
 		Instructions: runInstructions(rules, personality, visualize),
@@ -276,13 +259,13 @@ func (s *Service) runNew(ctx context.Context, l *liveRun, run store.Run, input s
 	if imgs != nil {
 		// The model that was checked for image input is the model that runs: named explicitly,
 		// so a profile default that changed in between cannot swap in one that was not checked.
-		req.Provider, req.Model, req.Images = imgs.provider, imgs.model, imgs.hermesImages()
+		req.Provider, req.Model, req.Images = imgs.provider, imgs.model, imgs.nourideImages()
 	}
 	// Last gate before dispatch: policy applies to the model that will actually run. A chat on the
 	// profile default has it resolved and named explicitly, so a default changed or blocked since
 	// admission can neither run nor be swapped for another.
 	if blocked, err := store.BlockedModels(ctx, s.db); err != nil {
-		s.finish(l, store.RunFailed, hermes.CodeHermesUnavailable, "")
+		s.finish(l, store.RunFailed, nouride.CodeBackendUnavailable, "")
 		return
 	} else if len(blocked) > 0 {
 		if req.Model == "" {
@@ -304,9 +287,9 @@ func (s *Service) runNew(ctx context.Context, l *liveRun, run store.Run, input s
 			s.finish(l, store.RunCancelled, "", "")
 			return
 		}
-		code := hermes.CodeOf(err)
-		if code == hermes.CodeUpstreamTimeout {
-			// Hermes may have started it: not "failed to start", and not safe to replay.
+		code := nouride.CodeOf(err)
+		if code == nouride.CodeUpstreamTimeout {
+			// The assistant may have started it: not "failed to start", and not safe to replay.
 			s.finish(l, store.RunTimedOut, code, "")
 			return
 		}
@@ -315,7 +298,7 @@ func (s *Service) runNew(ctx context.Context, l *liveRun, run store.Run, input s
 	}
 	moved, err := store.MoveRun(s.base, s.db, run.UserID, run.ID, []string{store.RunPending}, store.RunRunning, hid, "", s.now())
 	if err != nil || !moved {
-		// Cancelled (or otherwise ended) while Hermes was accepting it: make sure
+		// Cancelled (or otherwise ended) while accepting it: make sure
 		// the upstream run does not outlive the decision.
 		s.stopUpstream(run.UserID, hid)
 		s.finish(l, "", "", "")
@@ -325,11 +308,11 @@ func (s *Service) runNew(ctx context.Context, l *liveRun, run store.Run, input s
 	s.follow(ctx, l, run.UserID, run.ID, b, hid)
 }
 
-// follow relays Hermes' event stream into the journal until the run ends, the
+// follow relays Nouride's event stream into the journal until the run ends, the
 // stream breaks for good, or the run is cancelled. A stream that ends without
-// a terminal frame proves nothing: the run's state is read back from Hermes.
-func (s *Service) follow(ctx context.Context, l *liveRun, userID, runID string, b hermes.Binding, hid string) {
-	var terminal *hermes.Normalized
+// a terminal frame proves nothing: the run's state is read back from Nouride.
+func (s *Service) follow(ctx context.Context, l *liveRun, userID, runID string, b nouride.Binding, hid string) {
+	var terminal *nouride.Normalized
 	failClosed := false
 	hold := "" // the tail of the reply that may be an unfinished MEDIA: tag (streamMedia)
 	for attempt := 0; ; attempt++ {
@@ -338,7 +321,7 @@ func (s *Service) follow(ctx context.Context, l *liveRun, userID, runID string, 
 		var stalled atomic.Bool
 		var quiet *time.Timer
 		quiet = time.AfterFunc(s.stall, func() {
-			// Hermes is legitimately silent while a person decides: an open prompt is not a stall.
+			// The assistant is legitimately silent while a person decides: an open prompt is not a stall.
 			if open, perr := store.OpenPrompts(s.base, s.db, userID, runID); perr == nil && len(open) > 0 {
 				quiet.Reset(s.stall)
 				return
@@ -346,35 +329,35 @@ func (s *Service) follow(ctx context.Context, l *liveRun, userID, runID string, 
 			stalled.Store(true)
 			scancel()
 		})
-		err := s.hx.StreamEvents(sctx, b, hid, func(ev hermes.Event) error {
-			quiet.Stop() // the timer only measures Hermes' silence between events; an open prompt is handled where it fires
+		err := s.hx.StreamEvents(sctx, b, hid, func(ev nouride.Event) error {
+			quiet.Stop() // the timer only measures silence between events; an open prompt is handled where it fires
 			defer quiet.Reset(s.stall)
-			n := hermes.Normalize(ev)
+			n := nouride.Normalize(ev)
 			switch n.Kind {
-			case hermes.KindDelta:
+			case nouride.KindDelta:
 				var text string
 				text, hold = streamMedia(hold, n.Text)
 				if text != "" {
 					l.emit("assistant.delta", map[string]string{"text": text}, false)
 				}
-			case hermes.KindToolStarted:
+			case nouride.KindToolStarted:
 				l.emit("tool.started", map[string]string{"toolCallId": n.ToolID, "label": n.Label, "detail": n.Detail}, false)
-			case hermes.KindToolCompleted:
+			case nouride.KindToolCompleted:
 				l.emit("tool.completed", map[string]any{"toolCallId": n.ToolID, "summary": n.Summary, "failed": n.Failed, "durationMs": n.DurationMs}, false)
-			case hermes.KindThinking:
+			case nouride.KindThinking:
 				l.emit("run.thinking", map[string]any{}, false)
-			case hermes.KindApproval, hermes.KindClarify:
+			case nouride.KindApproval, nouride.KindClarify:
 				if !s.holdPrompt(ctx, l, userID, runID, b, n) {
 					failClosed = true
 					return errStop
 				}
-			case hermes.KindPromptSettled:
+			case nouride.KindPromptSettled:
 				if n.PromptID != "" {
 					if err := store.SettlePrompt(s.base, s.db, userID, runID, n.PromptID, s.now()); err != nil {
 						log.Printf("chat: run %s: could not settle a prompt: %v", runID, err)
 					}
 				}
-			case hermes.KindTerminal:
+			case nouride.KindTerminal:
 				if rest := stripMediaTags(hold); rest != "" {
 					l.emit("assistant.delta", map[string]string{"text": rest}, false)
 				}
@@ -385,22 +368,19 @@ func (s *Service) follow(ctx context.Context, l *liveRun, userID, runID string, 
 			}
 			return nil
 		})
-		quiet.Stop() // the timer only measures Hermes' silence between events; an open prompt is handled where it fires
+		quiet.Stop()
 		scancel()
 		switch {
 		case ctx.Err() != nil || l.wasCancelled():
 			return // the cancel path owns the outcome
 		case stalled.Load() && terminal == nil && !failClosed:
-			log.Printf("chat: run %s: no event from Hermes for %s, ending it", runID, s.stall)
+			log.Printf("chat: run %s: no event from assistant for %s, ending it", runID, s.stall)
 			s.stopUpstream(userID, hid)
-			s.finish(l, store.RunTimedOut, hermes.CodeUpstreamTimeout, "")
+			s.finish(l, store.RunTimedOut, nouride.CodeUpstreamTimeout, "")
 			return
 		case failClosed:
-			// Hermes is waiting for a decision Antares cannot collect (no request id to answer,
-			// a route Hermes does not advertise, nothing the user may safely choose). Nothing is
-			// approved or denied on the user's behalf: the run is stopped and ends failed, visibly.
 			s.stopUpstream(userID, hid)
-			s.finish(l, store.RunFailed, hermes.CodeCapabilityNA, "")
+			s.finish(l, store.RunFailed, nouride.CodeCapabilityNA, "")
 			return
 		case terminal != nil:
 			u := terminal.Usage
@@ -410,7 +390,7 @@ func (s *Service) follow(ctx context.Context, l *liveRun, userID, runID string, 
 				}
 			}
 			s.recordUsage(userID, runID, u)
-			s.finishFromUpstream(l, hermes.RunStatus{State: terminal.State, Output: terminal.Output, Interrupted: terminal.Intr})
+			s.finishFromUpstream(l, nouride.RunStatus{State: terminal.State, Output: terminal.Output, Interrupted: terminal.Intr})
 			return
 		}
 		_ = err // the code is not needed: the state is read back below
@@ -422,10 +402,10 @@ func (s *Service) follow(ctx context.Context, l *liveRun, userID, runID string, 
 			return
 		case ctx.Err() != nil:
 			return
-		case errors.Is(rerr, hermes.ErrRunGone):
-			s.finish(l, store.RunFailed, hermes.CodeHermesUnavailable, "") // Hermes no longer knows the run
+		case errors.Is(rerr, nouride.ErrRunGone):
+			s.finish(l, store.RunFailed, nouride.CodeBackendUnavailable, "")
 			return
-		case attempt < reattachTries-1 && rerr == nil && st.State == hermes.StateRunning:
+		case attempt < reattachTries-1 && rerr == nil && st.State == nouride.StateRunning:
 			l.emit("run.resumed", map[string]any{"runId": runID, "replace": true}, false)
 			select {
 			case <-time.After(s.backoff(attempt)):
@@ -434,7 +414,7 @@ func (s *Service) follow(ctx context.Context, l *liveRun, userID, runID string, 
 			}
 			var gerr error
 			if b, _, gerr = s.gate(ctx, userID); gerr != nil {
-				s.finish(l, store.RunFailed, hermes.CodeOf(gerr), "")
+				s.finish(l, store.RunFailed, nouride.CodeOf(gerr), "")
 				return
 			}
 		default:
@@ -447,22 +427,22 @@ func (s *Service) follow(ctx context.Context, l *liveRun, userID, runID string, 
 
 var errStop = errors.New("stop")
 
-// reconcile reads the run's state from Hermes with a fresh credential check.
-func (s *Service) reconcile(ctx context.Context, userID, hid string) (hermes.RunStatus, error) {
+// reconcile reads the run's state from Nouride with a fresh credential check.
+func (s *Service) reconcile(ctx context.Context, userID, hid string) (nouride.RunStatus, error) {
 	b, _, err := s.gate(ctx, userID)
 	if err != nil {
-		return hermes.RunStatus{}, err
+		return nouride.RunStatus{}, err
 	}
 	cctx, cancel := context.WithTimeout(ctx, reconcileTimeout)
 	defer cancel()
 	return s.hx.GetRun(cctx, b, hid)
 }
 
-func (s *Service) finishFromUpstream(l *liveRun, st hermes.RunStatus) {
+func (s *Service) finishFromUpstream(l *liveRun, st nouride.RunStatus) {
 	switch st.State {
-	case hermes.StateCompleted:
+	case nouride.StateCompleted:
 		s.finish(l, store.RunCompleted, "", st.Output)
-	case hermes.StateCancelled:
+	case nouride.StateCancelled:
 		s.finish(l, store.RunCancelled, "", "")
 	default: // failed, interrupted
 		code := "RUN_FAILED"
@@ -489,7 +469,7 @@ func (s *Service) finish(l *liveRun, to, code, output string) {
 	run, err := store.GetRun(ctx, s.db, l.userID, l.runID)
 	if err != nil {
 		log.Printf("chat: run %s: could not read back its status: %v", l.runID, err)
-		l.emit("run.failed", map[string]string{"runId": l.runID, "status": store.RunFailed, "code": hermes.CodeHermesUnavailable}, true)
+		l.emit("run.failed", map[string]string{"runId": l.runID, "status": store.RunFailed, "code": nouride.CodeBackendUnavailable}, true)
 		return
 	}
 	logRunState(run)
@@ -563,7 +543,7 @@ func (s *Service) stopUpstream(userID, hid string) bool {
 		return false
 	}
 	if err := s.hx.StopRun(ctx, b, hid); err != nil {
-		log.Printf("chat: upstream stop failed: %s", hermes.CodeOf(err))
+		log.Printf("chat: upstream stop failed: %s", nouride.CodeOf(err))
 		return false
 	}
 	return true
@@ -662,7 +642,7 @@ func (s *Service) attach(ctx context.Context, run store.Run) (*liveRun, error) {
 	if store.RunTerminal(run.Status) {
 		out := ""
 		if run.Status == store.RunCompleted {
-			if st, err := s.reconcile(ctx, run.UserID, run.HermesRunID); err == nil && st.State == hermes.StateCompleted {
+			if st, err := s.reconcile(ctx, run.UserID, run.HermesRunID); err == nil && st.State == nouride.StateCompleted {
 				out = st.Output
 			}
 		}
@@ -671,8 +651,8 @@ func (s *Service) attach(ctx context.Context, run store.Run) (*liveRun, error) {
 		return l, nil
 	}
 	if run.HermesRunID == "" {
-		// Never confirmed by Hermes. Not replayed (it may have side effects).
-		s.finish(l, store.RunFailed, hermes.CodeHermesUnavailable, "")
+		// Never confirmed upstream. Not replayed (it may have side effects).
+		s.finish(l, store.RunFailed, nouride.CodeBackendUnavailable, "")
 		s.register(l)
 		return l, nil
 	}
@@ -681,8 +661,8 @@ func (s *Service) attach(ctx context.Context, run store.Run) (*liveRun, error) {
 		return nil, err
 	}
 	st, err := s.reconcile(ctx, run.UserID, run.HermesRunID)
-	if errors.Is(err, hermes.ErrRunGone) {
-		s.finish(l, store.RunFailed, hermes.CodeHermesUnavailable, "")
+	if errors.Is(err, nouride.ErrRunGone) {
+		s.finish(l, store.RunFailed, nouride.CodeBackendUnavailable, "")
 		s.register(l)
 		return l, nil
 	}
@@ -695,7 +675,7 @@ func (s *Service) attach(ctx context.Context, run store.Run) (*liveRun, error) {
 		s.finishFromUpstream(l, st)
 		s.register(l)
 		return l, nil
-	case st.State != hermes.StateRunning:
+	case st.State != nouride.StateRunning:
 		// unknown: neither finished nor failed (RUN-001). Stay resumable.
 		l.emit("run.disconnected", map[string]string{"runId": run.ID, "status": store.RunDisconnected}, false)
 		l.markDetached()

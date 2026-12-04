@@ -9,10 +9,11 @@ import (
 	"log/slog"
 	"net/url"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 
-	"github.com/raufimusaddiq/antares/internal/hermes"
+	"github.com/raufimusaddiq/antares/internal/nouride"
 	"github.com/raufimusaddiq/antares/internal/quota"
 )
 
@@ -40,10 +41,7 @@ type Config struct {
 	Addr      string
 	DBPath    string
 	StaticDir string // development override; empty serves the embedded bundle
-	// WireCaptureDir, when set, records sanitized Hermes wire fixtures for synthetic smoke accounts only (#169,
-	// docs/runbooks/wire-fixtures.md). Empty (the default) records nothing.
-	WireCaptureDir string
-	SecretKey      Secret // 32-byte master key for secrets at rest
+	SecretKey Secret // 32-byte master key for secrets at rest
 
 	// Google OIDC login (AUTH-001). All three are required: there is no
 	// degraded mode without a way to sign in.
@@ -51,14 +49,18 @@ type Config struct {
 	GoogleClientSecret Secret
 	PublicOrigin       string // https origin the browser reaches Antares on, e.g. https://chat.example.test
 
-	// Hermes and its host-side provisioning helper (PRD §5.3). Required: without
-	// them no approved account could ever reach READY.
-	HermesURL        string // private origin of the Hermes API, e.g. http://hermes:8642
-	ProvisionerURL   string // origin of tools/hermes-provisioner as reachable from this container
-	ProvisionerToken Secret // its bearer token
-	// TenantToolsets are the toolsets a tenant profile may have enabled. The
-	// floor in hermes.DeniedToolsets cannot be allowed by configuration.
+	// Nouride container naming & host-side provisioning helper (PRD §5.3).
+	NourideContainerPrefix string // container name prefix, default "antares-nouride-"
+	ProvisionerURL         string // origin of tools/nouride-provisioner as reachable from this container
+	ProvisionerToken       Secret // its bearer token
+	// TenantToolsets are the toolsets a tenant container may have enabled. The
+	// floor in nouride.DeniedToolsets cannot be allowed by configuration.
 	TenantToolsets []string
+
+	// Isolated Media MCP server (tools/media-mcp). Both set, or neither: with neither,
+	// generated media serving and admin media model sync are reported unavailable.
+	MediaMCPURL           string
+	MediaMCPInternalToken Secret
 
 	// Web Push (UXP-002). Both set, or neither: with neither, notifications are
 	// reported as not configured and nothing is ever sent.
@@ -84,7 +86,12 @@ type Config struct {
 	AdminEmail  string
 }
 
-const defaultIssuer = "https://accounts.google.com"
+const (
+	defaultIssuer          = "https://accounts.google.com"
+	defaultContainerPrefix = "antares-nouride-"
+)
+
+var containerPrefixRE = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,40}$`)
 
 // Load reads configuration through getenv and reports every problem at once.
 func Load(getenv func(string) string) (Config, error) {
@@ -93,10 +100,10 @@ func Load(getenv func(string) string) (Config, error) {
 		DBPath:    getenv("ANTARES_DB_PATH"),
 		StaticDir: getenv("ANTARES_STATIC_DIR"),
 
-		WireCaptureDir: getenv("ANTARES_WIRE_CAPTURE_DIR"),
-		AdminIssuer:    orDefault(getenv("ANTARES_ADMIN_GOOGLE_ISSUER"), defaultIssuer),
-		AdminSub:       getenv("ANTARES_ADMIN_GOOGLE_SUB"),
-		AdminEmail:     getenv("ANTARES_ADMIN_EMAIL"),
+		NourideContainerPrefix: orDefault(strings.TrimSpace(getenv("ANTARES_NOURIDE_CONTAINER_PREFIX")), defaultContainerPrefix),
+		AdminIssuer:            orDefault(getenv("ANTARES_ADMIN_GOOGLE_ISSUER"), defaultIssuer),
+		AdminSub:               getenv("ANTARES_ADMIN_GOOGLE_SUB"),
+		AdminEmail:             getenv("ANTARES_ADMIN_EMAIL"),
 
 		GoogleClientID: getenv("ANTARES_GOOGLE_CLIENT_ID"),
 	}
@@ -123,8 +130,8 @@ func Load(getenv func(string) string) (Config, error) {
 			}
 		}
 	}
-	if c.WireCaptureDir != "" && !filepath.IsAbs(c.WireCaptureDir) {
-		problems = append(problems, "ANTARES_WIRE_CAPTURE_DIR must be an absolute path")
+	if !containerPrefixRE.MatchString(c.NourideContainerPrefix) {
+		problems = append(problems, "ANTARES_NOURIDE_CONTAINER_PREFIX must match ^[a-z0-9][a-z0-9_-]{0,40}$")
 	}
 	switch {
 	case c.DBPath == "":
@@ -159,29 +166,38 @@ func Load(getenv func(string) string) (Config, error) {
 	default:
 		c.PublicOrigin = origin
 	}
-	for _, u := range []struct {
-		name, raw string
-		dst       *string
-	}{
-		{"ANTARES_HERMES_URL", getenv("ANTARES_HERMES_URL"), &c.HermesURL},
-		{"ANTARES_PROVISIONER_URL", getenv("ANTARES_PROVISIONER_URL"), &c.ProvisionerURL},
-	} {
-		switch err := hermes.ValidateOrigin(u.raw); {
-		case u.raw == "":
-			problems = append(problems, u.name+" is required (http(s) origin, no path)")
-		case err != nil:
-			problems = append(problems, u.name+" "+err.Error())
-		default:
-			*u.dst = strings.TrimRight(u.raw, "/")
-		}
+	switch rawProv := getenv("ANTARES_PROVISIONER_URL"); {
+	case rawProv == "":
+		problems = append(problems, "ANTARES_PROVISIONER_URL is required (http(s) origin, no path)")
+	case nouride.ValidateOrigin(rawProv) != nil:
+		problems = append(problems, "ANTARES_PROVISIONER_URL "+nouride.ValidateOrigin(rawProv).Error())
+	default:
+		c.ProvisionerURL = strings.TrimRight(rawProv, "/")
 	}
 	switch tok := getenv("ANTARES_PROVISIONER_TOKEN"); {
 	case tok == "":
 		problems = append(problems, "ANTARES_PROVISIONER_TOKEN is required")
-	case len(tok) < hermes.MinTokenLen:
-		problems = append(problems, fmt.Sprintf("ANTARES_PROVISIONER_TOKEN must be at least %d characters", hermes.MinTokenLen))
+	case len(tok) < nouride.MinTokenLen:
+		problems = append(problems, fmt.Sprintf("ANTARES_PROVISIONER_TOKEN must be at least %d characters", nouride.MinTokenLen))
 	default:
 		c.ProvisionerToken = Secret(tok)
+	}
+	rawMediaURL, rawMediaTok := strings.TrimSpace(getenv("ANTARES_MEDIA_MCP_URL")), strings.TrimSpace(getenv("ANTARES_MEDIA_MCP_INTERNAL_TOKEN"))
+	switch {
+	case rawMediaURL == "" && rawMediaTok == "":
+	case rawMediaURL == "" || rawMediaTok == "":
+		problems = append(problems, "ANTARES_MEDIA_MCP_URL and ANTARES_MEDIA_MCP_INTERNAL_TOKEN must be set together")
+	default:
+		if err := nouride.ValidateOrigin(rawMediaURL); err != nil {
+			problems = append(problems, "ANTARES_MEDIA_MCP_URL "+err.Error())
+		} else {
+			c.MediaMCPURL = strings.TrimRight(rawMediaURL, "/")
+		}
+		if len(rawMediaTok) < nouride.MinTokenLen {
+			problems = append(problems, fmt.Sprintf("ANTARES_MEDIA_MCP_INTERNAL_TOKEN must be at least %d characters", nouride.MinTokenLen))
+		} else {
+			c.MediaMCPInternalToken = Secret(rawMediaTok)
+		}
 	}
 	if raw := strings.TrimSpace(getenv("ANTARES_KENARI_API_KEY")); raw != "" {
 		c.KenariAPIKey = Secret(raw)
@@ -201,7 +217,7 @@ func Load(getenv func(string) string) (Config, error) {
 	if raw := strings.TrimSpace(getenv("ANTARES_TITLE_MODEL")); raw != "" {
 		c.TitleModel = raw
 	}
-	c.TenantToolsets = hermes.DefaultAllowedToolsets
+	c.TenantToolsets = nouride.DefaultAllowedToolsets
 	if raw := getenv("ANTARES_TENANT_ALLOWED_TOOLSETS"); raw != "" {
 		c.TenantToolsets = nil
 		for _, n := range strings.Split(raw, ",") {
@@ -210,7 +226,7 @@ func Load(getenv func(string) string) (Config, error) {
 			}
 		}
 	}
-	if err := hermes.ValidateAllowedToolsets(c.TenantToolsets); err != nil {
+	if err := nouride.ValidateAllowedToolsets(c.TenantToolsets); err != nil {
 		problems = append(problems, "ANTARES_TENANT_ALLOWED_TOOLSETS: "+err.Error())
 	}
 	rawVAPID, subject := getenv("ANTARES_VAPID_PRIVATE_KEY"), getenv("ANTARES_VAPID_SUBJECT")
@@ -254,6 +270,11 @@ func normalizeOrigin(raw string) (string, error) {
 
 // PushConfigured reports whether a VAPID key pair is set.
 func (c Config) PushConfigured() bool { return len(c.VAPIDPrivateKey) > 0 }
+
+// MediaMCPConfigured reports whether the isolated media-mcp client is configured.
+func (c Config) MediaMCPConfigured() bool {
+	return c.MediaMCPURL != "" && len(c.MediaMCPInternalToken) > 0
+}
 
 // BootstrapAdmin reports whether an admin identity is configured.
 func (c Config) BootstrapAdmin() bool { return c.AdminSub != "" }

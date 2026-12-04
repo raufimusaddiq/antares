@@ -1,5 +1,5 @@
 #!/bin/sh
-# Fails unless the running hermes-provisioner was built from the deployed Antares commit.
+# Fails unless the running nouride-provisioner was built from the deployed Antares commit.
 # A 200 from a stale binary is worse than a 503 from the right one (#50).
 #
 # usage: verify-helper-revision.sh <expected-full-sha> [health-url]
@@ -39,4 +39,4 @@ if [ "$got" != "$want" ]; then
 	exit 1
 fi
 case $body in *'"status":"ok"'*) ;; *) echo "FAIL: helper is at $got but not healthy: $body" >&2; exit 1 ;; esac
-echo "OK: hermes-provisioner revision $got matches the deployed commit"
+echo "OK: nouride-provisioner revision $got matches the deployed commit"

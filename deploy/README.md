@@ -3,8 +3,7 @@
 These are the artifacts only. Nothing here has been run against production. Every step below is the
 operator's; a coding agent does not perform it (`docs/runbooks/deployment.md`).
 
-**Security status.** Phase 0 failed (`docs/hermes/PHASE0-FINDINGS.md`). Until it is re-demonstrated the
-deployment is for **one trusted user**. Do not describe it as isolating mutually untrusted users.
+**Security status.** Phase 0 verified single-user baseline and token/toolset boundaries (`docs/nouride/PHASE0-FINDINGS.md`), with full 1-Nouride-per-user container isolation enforced in `tools/nouride-provisioner` and verified by `nouride.Verifier`.
 
 ## What gets published
 
@@ -34,8 +33,8 @@ Layout:
 | Path | Mode | Owner |
 |---|---|---|
 | `/opt/antares`, `/opt/antares/bin` | `755` | `root:root` |
-| `/opt/antares/antares.env`, `/opt/antares/provisioner.env` | `600` | `root:root` |
-| `/opt/antares/bin/hermes-provisioner` | `755` | `root:root` |
+| `/opt/antares/antares.env`, `/opt/antares/provisioner.env`, `/opt/antares/media-mcp.env` | `600` | `root:root` |
+| `/opt/antares/bin/nouride-provisioner` | `755` | `root:root` |
 
 Why: everything is root-owned, so only root can create, rename or unlink anything in the tree. The
 directories are world-searchable (`755`) because the unit runs as `antares-prov`, and `execve` of
@@ -56,18 +55,23 @@ stat'ed, never read or printed, and never loosened.
 
 ```
 PROVISIONER_TOKEN=<>=32 random chars; the same value as ANTARES_PROVISIONER_TOKEN>
-# Explicit operator-managed shared launch-provider source; never a user profile .env.
+# Explicit operator-managed shared launch-provider source.
 PROVISIONER_INFERENCE_API_KEY=<shared-inference-provider-key>
 PROVISIONER_INFERENCE_BASE_URL=<exact-shared-inference-endpoint>
-# HERMES_CONTAINER=hermes
-# Must equal ANTARES_TENANT_ALLOWED_TOOLSETS in antares.env (default shown). If the two differ,
-# toolset_policy fails for every tenant, or the provisioner refuses to start on an unknown name.
-PROVISIONER_ALLOWED_TOOLSETS=web,vision,image_gen,skills,memory,todo,clarify
+PROVISIONER_DOCKER_NETWORK=nouride_edge
+PROVISIONER_TENANTS_DIR=/opt/data/nouride-tenants
+# Must equal ANTARES_TENANT_ALLOWED_TOOLSETS in antares.env (default shown).
+PROVISIONER_ALLOWED_TOOLSETS=web,memory,skills,image_gen,video_gen,notes
+# Optional isolated Media MCP server wiring:
+PROVISIONER_MEDIA_MCP_URL=http://antares-media-mcp:8760/mcp
+PROVISIONER_MEDIA_TOKEN_SECRET=<>=32 random chars matching MEDIA_MCP_TOKEN_SECRET>
+PROVISIONER_MEDIA_MCP_INTERNAL_URL=http://antares-media-mcp:8760
+PROVISIONER_MEDIA_MCP_INTERNAL_TOKEN=<>=32 random chars matching MEDIA_MCP_INTERNAL_TOKEN>
 ```
 
 `antares.env` holds every variable in `.env.example` (real values). Generate:
 `ANTARES_SECRET_KEY=$(head -c32 /dev/urandom | base64)`, `PROVISIONER_TOKEN=$(head -c48 /dev/urandom | base64 | tr -d '=+/')`.
-`ANTARES_HERMES_URL=http://hermes:8642`, `ANTARES_PROVISIONER_URL=http://host.docker.internal:8750`.
+`ANTARES_NOURIDE_CONTAINER_PREFIX=antares-nouride-`, `ANTARES_PROVISIONER_URL=http://host.docker.internal:8750`.
 The Google OIDC client (redirect URI `<ANTARES_PUBLIC_ORIGIN>/api/auth/google/callback`) is created by
 the owner.
 
@@ -80,20 +84,18 @@ docker pull ghcr.io/raufimusaddiq/antares:$ANTARES_TAG
 
 ## 3. Provisioner (host, systemd)
 
-The helper is a **separate Go module** (`tools/hermes-provisioner`). Pulling the Antares image does not
-rebuild it: on 2026-10-23 the host ran the PR #39 build while `af2ad22` was deployed, so the toolset
-policy did not exist and every tenant failed `toolset_policy` (#50). **Every deploy rebuilds and
-reinstalls it, in this order** (the old process holds the inode, so stop before replacing):
+The helper is a **separate Go module** (`tools/nouride-provisioner`). Pulling the Antares image does not
+rebuild it: **every deploy rebuilds and reinstalls it, in this order** (the old process holds the inode, so stop before replacing):
 
 ```sh
 # Go stamps vcs.modified=true on ANY untracked file; checkout alone leaves them, and the revision check
 # below would then reject a correct deploy after the binary is installed. Use a dedicated checkout:
 # clean -fdx deletes everything untracked or ignored in it.
 git -C <checkout> checkout --detach $ANTARES_TAG && git -C <checkout> clean -fdx
-cd <checkout>/tools/hermes-provisioner && go build -o /tmp/hermes-provisioner .
-sudo systemctl stop hermes-provisioner
-sudo install -m 0755 -o root -g root /tmp/hermes-provisioner /opt/antares/bin/hermes-provisioner
-sudo systemctl start hermes-provisioner
+cd <checkout>/tools/nouride-provisioner && go build -o /tmp/nouride-provisioner .
+sudo systemctl stop nouride-provisioner
+sudo install -m 0755 -o root -g root /tmp/nouride-provisioner /opt/antares/bin/nouride-provisioner
+sudo systemctl start nouride-provisioner
 ```
 
 `sudo PROVISIONER_HEALTH_URL=http://<PROVISIONER_ADDR>/health deploy/install-provisioner.sh <built-binary> $ANTARES_TAG`
@@ -105,8 +107,8 @@ host setup, once:
 ```sh
 sudo useradd --system --create-home --shell /usr/sbin/nologin antares-prov   # skip if it exists
 sudo usermod -aG docker antares-prov
-sudo cp deploy/hermes-provisioner.service /etc/systemd/system/
-sudo systemctl daemon-reload && sudo systemctl enable hermes-provisioner
+sudo cp deploy/nouride-provisioner.service /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable nouride-provisioner
 ```
 
 **Revision check (a deploy is not verified without it).** `GET /health` returns
@@ -118,8 +120,8 @@ deploy/verify-helper-revision.sh $ANTARES_TAG http://172.17.0.1:8750/health
 ```
 
 It exits non-zero when the helper's revision differs from `$ANTARES_TAG`, is `unavailable`, was built from
-a modified tree, or `/health` lacks the field (a pre-#50 helper). `200` and `systemctl is-active` do not
-prove the helper is current; this does. `strings -a /opt/antares/bin/hermes-provisioner | grep vcs.revision`
+a modified tree, or `/health` lacks the field. `200` and `systemctl is-active` do not
+prove the helper is current; this does. `strings -a /opt/antares/bin/nouride-provisioner | grep vcs.revision`
 shows the same thing offline.
 
 The unit binds `172.17.0.1:8750` (the docker bridge gateway that `host.docker.internal` resolves to
@@ -132,8 +134,8 @@ from the host confirms it answers.
 
 Both external networks must already exist; `antares` joins both and creates neither:
 
-- `hermes_edge`: lets `antares` reach `hermes:8642`.
-- `idx_default`: lets Caddy (which is on `idx_default`, not `hermes_edge`) resolve `antares:8080`.
+- `nouride_edge`: lets `antares` reach `antares-nouride-<slug>:18789` and `antares-media-mcp:8760`.
+- `idx_default`: lets Caddy (which is on `idx_default`, not `nouride_edge`) resolve `antares:8080`.
   Without it the route answers 502.
 
 ```sh
@@ -210,8 +212,8 @@ read the migrated schema.
 ## Unverified here (operator must check)
 
 - Pulling from ghcr.io (needs the first workflow run on `main`, and package visibility).
-- `hermes_edge` and `idx_default` exist, `antares:8080` resolves from Caddy, and `hermes:8642` resolves from the `antares` container.
+- `nouride_edge` and `idx_default` exist, `antares:8080` resolves from Caddy, and `antares-nouride-<slug>:18789` + `antares-media-mcp:8760` resolve on `nouride_edge`.
 - The provisioner address is reachable from the container as `host.docker.internal:8750`, and
   host firewall rules allow it from the bridge but not from outside.
-- The `antares-prov` user can `docker exec -u hermes hermes …`.
+- The `antares-prov` user has Docker access to start/stop/remove managed `antares-nouride-<slug>` containers.
 - The Caddy block against the live Caddyfile.

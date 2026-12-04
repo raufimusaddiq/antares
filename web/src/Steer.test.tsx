@@ -20,7 +20,7 @@ const ok = <T,>(value: T) => ({ ok: true as const, value });
 const fail = (code: string, status: number) => ({ ok: false as const, code, status });
 const chat = (id: string, extra: Partial<ChatSummary> = {}): ChatSummary => ({ id, title: "Busy", createdAt: "", updatedAt: "", activeRunId: "", pinned: false, archived: false, deleteFailed: false, visualize: false, ...extra });
 const inventory = (steer: boolean): Inventory => ({
-  capabilities: [{ id: "steer", label: "Steer a running reply", available: steer, reason: steer ? "" : "Hermes does not report run_steer as enabled" }],
+  capabilities: [{ id: "steer", label: "Steer a running reply", available: steer, reason: steer ? "" : "The assistant does not report run_steer as enabled" }],
   toolsets: [],
   providers: [],
   skills: [],
@@ -115,14 +115,14 @@ describe("steer during a live reply (#149)", () => {
   });
 
   it("shows another failure in plain words and keeps the text", async () => {
-    api.steerRun.mockResolvedValue(fail("HERMES_UNAVAILABLE", 503));
+    api.steerRun.mockResolvedValue(fail("BACKEND_UNAVAILABLE", 503));
     await mountLive(true);
     fireEvent.click(await screen.findByRole("button", { name: "Steer" }));
     expect(await screen.findByText("The assistant is unavailable. Try again shortly.")).toBeTruthy();
     expect(box().value).toBe("use the second file");
   });
 
-  it("is not offered when Hermes does not support steering", async () => {
+  it("is not offered when the assistant does not support steering", async () => {
     await mountLive(false);
     expect(screen.queryByRole("button", { name: "Steer" })).toBeNull();
     expect(api.steerRun).not.toHaveBeenCalled();
