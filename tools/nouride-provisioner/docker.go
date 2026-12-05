@@ -393,6 +393,9 @@ func (m *Manager) startContainer(ctx context.Context, slug string, pol ResolvedP
 		"--label", "antares.tenant=" + slug,
 		"--security-opt", "no-new-privileges:true",
 		"--cap-drop", "ALL",
+		// DAC_OVERRIDE is required briefly at boot for Nouride's root entrypoint to traverse and
+		// chown host-seeded 0750/0640 dirs to bun:bun before `exec su-exec bun` drops all caps.
+		"--cap-add", "DAC_OVERRIDE",
 		"--cap-add", "CHOWN",
 		"--cap-add", "SETUID",
 		"--cap-add", "SETGID",

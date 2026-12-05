@@ -270,7 +270,7 @@ func main() {
 		_ = srv.Shutdown(shutCtx)
 	}()
 
-	log.Printf("nouride-provisioner listening on %s (prefix=%s network=%s)", addr, cfg.ContainerPrefix, cfg.Network)
+	log.Printf("nouride-provisioner listening on %s (prefix=%s network=%s)", addr, mgr.cfg.ContainerPrefix, mgr.cfg.Network)
 	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Fatalf("listen: %v", err)
 	}
