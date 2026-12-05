@@ -108,6 +108,11 @@ func Normalize(ev Event) Normalized {
 		rawStatus, _ := data["status"].(string)
 		st, intr := reduceState(rawStatus)
 		out := clip(firstString(data, "reply", "output", "text"), maxOutput)
+		// Nouride caps turn-end `reply` at 4000 chars while reporting full `replyChars`;
+		// clear truncated previews so callers fall back to accumulated deltas or /turns.
+		if rc, ok := data["replyChars"].(float64); ok && int(rc) > len([]rune(out)) {
+			out = ""
+		}
 		return Normalized{
 			Kind:   KindTerminal,
 			State:  st,

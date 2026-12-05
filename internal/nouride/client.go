@@ -39,10 +39,11 @@ const (
 )
 
 const (
-	defaultAgentID       = "assistant"
-	defaultGatewayID     = "web:dashboard"
-	defaultContainerPref = "antares-nouride-"
-	defaultPort          = "18254"
+	defaultAgentID          = "assistant"
+	defaultGatewayID        = "web:dashboard"
+	defaultContainerPref    = "antares-nouride-"
+	defaultPort             = "18254"
+	defaultSoulInstructions = "Be helpful, accurate, and concise."
 
 	maxLine            = 256 << 10
 	maxEventData       = 128 << 10
@@ -411,6 +412,15 @@ func (c *Client) CreateRun(ctx context.Context, b Binding, r RunRequest) (string
 	if r.Instructions != "" {
 		if err := c.syncSoulIfChanged(ctx, b, r.Instructions); err != nil {
 			return "", err
+		}
+	} else {
+		c.soulMu.Lock()
+		_, hadSoul := c.soulHashes[b.Profile]
+		c.soulMu.Unlock()
+		if hadSoul {
+			if err := c.syncSoulIfChanged(ctx, b, defaultSoulInstructions); err != nil {
+				return "", err
+			}
 		}
 	}
 

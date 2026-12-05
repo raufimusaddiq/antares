@@ -222,6 +222,9 @@ func TestProvisionRotateStopAndDeprovisionLifecycle(t *testing.T) {
 			t.Fatalf("read %s: %v", rel, err)
 		}
 		txt := string(b)
+		if (rel == "config.toml" || rel == "agents/assistant/config.toml") && !strings.Contains(txt, "max_tokens = 32000") {
+			t.Fatalf("%s missing max_tokens = 32000", rel)
+		}
 		for _, secret := range []string{testInferenceKey, testMediaSecret, testMediaIntToken, testProvToken} {
 			if strings.Contains(txt, secret) {
 				t.Fatalf("secret leaked in %s", rel)
