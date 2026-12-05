@@ -240,6 +240,7 @@ func TestProvisionRotateStopAndDeprovisionLifecycle(t *testing.T) {
 	joined := strings.Join(runArgs, " ")
 	for _, wantFlag := range []string{
 		"--cap-drop ALL",
+		"--cap-add DAC_OVERRIDE",
 		"--security-opt no-new-privileges:true",
 		"--memory 256m",
 		"--pids-limit 256",
