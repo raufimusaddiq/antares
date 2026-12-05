@@ -415,3 +415,59 @@ func TestAdvertisesAndRespondClarify(t *testing.T) {
 		t.Fatalf("RespondClarify code = %q, want %s", CodeOf(err), CodeCapabilityNA)
 	}
 }
+
+func TestNormalizeClearsTruncatedReplyAndCreateRunResetsSoul(t *testing.T) {
+	trunc := Normalize(Event{
+		Name: "message",
+		Data: []byte(`{"kind":"turn","data":{"phase":"end","status":"done","reply":"short","replyChars":5000}}`),
+	})
+	if trunc.Kind != KindTerminal || trunc.Output != "" {
+		t.Fatalf("truncated turn = %+v, want empty Output for /turns fallback", trunc)
+	}
+	full := Normalize(Event{
+		Name: "message",
+		Data: []byte(`{"kind":"turn","data":{"phase":"end","status":"done","reply":"exact","replyChars":5}}`),
+	})
+	if full.Kind != KindTerminal || full.Output != "exact" {
+		t.Fatalf("full turn = %+v, want Output='exact'", full)
+	}
+
+	var lastSoul string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/api/control/agents/assistant/files/SOUL.md":
+			var body struct {
+				Content string `json:"content"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			lastSoul = body.Content
+			_, _ = w.Write([]byte(`{"ok":true}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/control/mcp":
+			_, _ = w.Write([]byte(`{"servers":[]}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/control/approvals":
+			_, _ = w.Write([]byte(`{"approvals":[]}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/control/events":
+			_, _ = w.Write([]byte(`{"latest":1}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/api/control/chat/send":
+			_, _ = w.Write([]byte(`{"chatId":"ant_s1"}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	c := NewClient(ClientOptions{OriginFor: func(string) string { return srv.URL }})
+	b := Binding{Profile: "u_alice001", Key: "tok-a-secret-value-1234567890"}
+	if _, err := c.CreateRun(context.Background(), b, RunRequest{SessionID: "ant_s1", Input: "check", Instructions: "blog-check v3"}); err != nil {
+		t.Fatalf("CreateRun with instructions: %v", err)
+	}
+	if !strings.Contains(lastSoul, "blog-check v3") {
+		t.Fatalf("SOUL.md = %q, want blog-check v3", lastSoul)
+	}
+	if _, err := c.CreateRun(context.Background(), b, RunRequest{SessionID: "ant_s1", Input: "plain chat"}); err != nil {
+		t.Fatalf("CreateRun reset soul: %v", err)
+	}
+	if !strings.Contains(lastSoul, defaultSoulInstructions) || strings.Contains(lastSoul, "blog-check v3") {
+		t.Fatalf("SOUL.md after empty Instructions = %q, want default reset", lastSoul)
+	}
+}
