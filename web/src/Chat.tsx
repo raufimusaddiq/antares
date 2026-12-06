@@ -766,6 +766,8 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
     }
   };
   const [vizBusy, setVizBusy] = useState(false);
+  const [vizError, setVizError] = useState("");
+  useEffect(() => setVizError(""), [current]);
   // Phone layout: keep the open conversation's chip in view in the sideways-scrolling strip.
   useEffect(() => {
     document.querySelector<HTMLElement>(".side button.item.current")?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
@@ -1535,25 +1537,33 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
   const empty = turns.length === 0 && !pending && !run && !turnsError && current === null;
   const activeChatSummary = current ? chats.find((c) => c.id === current) ?? (openSummary?.id === current ? openSummary : undefined) : undefined;
   const currentTitle = current !== null ? activeChatSummary?.title || openTitle.current || "Conversation" : "New conversation";
-  const toggleQuickVisualize = () => {
+  const toggleVisualize = (next: boolean) => {
     if (!current) {
-      setDraftVisualize((v) => !v);
+      setDraftVisualize(next);
       return;
     }
     if (!activeChatSummary || vizBusy) return;
     setVizBusy(true);
-    const pendingSave = changeChat(activeChatSummary.id, { visualize: !activeChatSummary.visualize });
+    setVizError("");
+    const pendingSave = changeChat(activeChatSummary.id, { visualize: next });
     visualizeSaving.current++;
-    void pendingSave.finally(() => {
-      visualizeSaving.current--;
-      setVizBusy(false);
-    }).then((r) => {
-      if (r.ok) {
-        setChats((l) => l.map((x) => (x.id === r.value.id ? { ...x, visualize: r.value.visualize } : x)));
-        setOpenSummary((u) => (u?.id === r.value.id ? { ...u, visualize: r.value.visualize } : u));
-      }
-    });
+    void pendingSave
+      .finally(() => {
+        visualizeSaving.current--;
+        setVizBusy(false);
+      })
+      .then((r) => {
+        if (r.ok) {
+          setChats((l) => l.map((x) => (x.id === r.value.id ? { ...x, visualize: r.value.visualize } : x)));
+          setOpenSummary((u) => (u?.id === r.value.id ? { ...u, visualize: r.value.visualize } : u));
+        } else {
+          const msg = describeCode(r.code);
+          setVizError(msg);
+          setBanner(msg);
+        }
+      });
   };
+  const toggleQuickVisualize = () => toggleVisualize(current ? !activeChatSummary?.visualize : !draftVisualize);
   return (
     <div className="chat-app" data-sidebar={sidebarCollapsed ? "collapsed" : undefined}>
       <header
@@ -1570,6 +1580,8 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
             className="quiet sidebar-toggle"
             aria-label="Collapse sidebar"
             title="Collapse sidebar"
+            aria-expanded={!sidebarCollapsed}
+            aria-controls="chat-rail"
             onClick={() => toggleSidebar(true)}
           >
             <svg className="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
@@ -1613,7 +1625,7 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
         </div>
       </header>
       {settingsTab && <SettingsDialog tab={settingsTab} jobs={jobsTab} onClose={closeSettings} onTab={chooseSettingsTab} onSignOutEverywhere={() => onSignOut(true)} signOutError={signOutError} />}
-      <nav className="side" aria-label="Conversations">
+      <nav id="chat-rail" className="side" aria-label="Conversations">
         <button type="button" data-icon="plus" onClick={() => void startChat()}>
           New chat
         </button>
@@ -1665,6 +1677,8 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
                 className="quiet sidebar-toggle"
                 aria-label="Expand sidebar"
                 title="Expand sidebar"
+                aria-expanded={!sidebarCollapsed}
+                aria-controls="chat-rail"
                 onClick={() => toggleSidebar(false)}
               >
                 <svg className="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
@@ -1676,19 +1690,7 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
             <h1 className="chat-topbar-title">{currentTitle}</h1>
           </div>
           <div className="chat-topbar-actions">
-            {current !== null ? (
-              <button
-                type="button"
-                className="quiet chat-topbar-btn"
-                aria-expanded={moreOpen}
-                aria-controls="chat-extras"
-                onClick={() => setMoreOpen((o) => !o)}
-              >
-                Notes &amp; tools
-              </button>
-            ) : (
-              <span className="chat-topbar-status">Ready</span>
-            )}
+            <span className="chat-topbar-status">{run ? "Working…" : "Ready"}</span>
           </div>
         </div>
         {banner && (
@@ -1819,15 +1821,10 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
           {/* A new, still blank chat is real and listed: its toggle shows, so the first message can ask for visuals. */}
           {current ? (
             <OpenChatVisualize
-              onSaving={(p) => {
-                visualizeSaving.current++;
-                void p.finally(() => visualizeSaving.current--);
-              }}
-              chat={chats.find((c) => c.id === current) ?? (openSummary?.id === current ? openSummary : undefined)}
-              onChanged={(c) => {
-                setChats((l) => l.map((x) => (x.id === c.id ? { ...x, visualize: c.visualize } : x)));
-                setOpenSummary((u) => (u?.id === c.id ? { ...u, visualize: c.visualize } : u));
-              }}
+              chat={activeChatSummary}
+              busy={vizBusy}
+              error={vizError}
+              onToggle={toggleVisualize}
             />
           ) : (
             // No chat exists yet: the choice is held here and saved into the chat the first message creates.

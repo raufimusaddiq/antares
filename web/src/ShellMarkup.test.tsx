@@ -4,7 +4,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
-const api = vi.hoisted(() => ({ listChats: vi.fn(), getMessages: vi.fn(), getRun: vi.fn(), getUsage: vi.fn() }));
+const api = vi.hoisted(() => ({ listChats: vi.fn(), getMessages: vi.fn(), getRun: vi.fn(), getUsage: vi.fn(), changeChat: vi.fn() }));
 vi.mock("./chatApi", async (orig) => ({ ...(await orig<typeof import("./chatApi")>()), ...api }));
 import { Chat } from "./Chat";
 
@@ -59,10 +59,16 @@ describe("shell markup", () => {
     await waitFor(() => expect(screen.queryByText("Loading…")).toBeNull());
     const app = document.querySelector(".chat-app")!;
     expect(app.getAttribute("data-sidebar")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Collapse sidebar" }));
+    const collapse = screen.getByRole("button", { name: "Collapse sidebar" });
+    expect(collapse.getAttribute("aria-expanded")).toBe("true");
+    expect(collapse.getAttribute("aria-controls")).toBe("chat-rail");
+    fireEvent.click(collapse);
     expect(app.getAttribute("data-sidebar")).toBe("collapsed");
     expect(localStorage.getItem("antares.sidebar.collapsed")).toBe("1");
-    fireEvent.click(screen.getByRole("button", { name: "Expand sidebar" }));
+    const expand = screen.getByRole("button", { name: "Expand sidebar" });
+    expect(expand.getAttribute("aria-expanded")).toBe("false");
+    expect(expand.getAttribute("aria-controls")).toBe("chat-rail");
+    fireEvent.click(expand);
     expect(app.getAttribute("data-sidebar")).toBeNull();
     expect(localStorage.getItem("antares.sidebar.collapsed")).toBe("0");
   });
@@ -80,5 +86,27 @@ describe("shell markup", () => {
     fireEvent.click(pill);
     expect(pill.getAttribute("aria-pressed")).toBe("false");
     expect(checkbox.checked).toBe(false);
+  });
+
+  it("surfaces a failed inline Visualize save as a visible alert and shares busy state with the Options checkbox", async () => {
+    const c1 = { id: "c1", title: "Alpha", updatedAt: "2026-12-06T00:00:00Z", pinned: false, archived: false, visualize: false };
+    api.listChats.mockResolvedValue(ok({ chats: [c1], nextCursor: "" }));
+    let resolveSave!: (v: unknown) => void;
+    api.changeChat.mockReturnValue(new Promise((r) => (resolveSave = r)));
+    render(<Chat email="a@example.test" onSignOut={() => {}} />);
+    fireEvent.click(await screen.findByRole("link", { name: "Alpha" }));
+    const pill = screen.getByRole("button", { name: "Visualize" }) as HTMLButtonElement;
+    const checkbox = (await screen.findByRole("checkbox", { name: /Visualize/ })) as HTMLInputElement;
+    fireEvent.click(pill);
+    expect(pill.disabled).toBe(true);
+    expect(checkbox.disabled).toBe(true);
+    fireEvent.click(checkbox);
+    expect(api.changeChat).toHaveBeenCalledTimes(1);
+    resolveSave({ ok: false, code: "BACKEND_UNAVAILABLE", status: 503 });
+    await waitFor(() => expect(pill.disabled).toBe(false));
+    expect(checkbox.disabled).toBe(false);
+    expect(pill.getAttribute("aria-pressed")).toBe("false");
+    expect(checkbox.checked).toBe(false);
+    expect(screen.getAllByRole("alert").length).toBeGreaterThanOrEqual(1);
   });
 });

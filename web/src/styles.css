@@ -246,13 +246,6 @@ dd:where(:not(.openui-root *)):last-child { margin-bottom: 0; }
   height: 100vh;
   padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
 }
-@media (min-width: 40.01rem) {
-  .chat-app[data-sidebar="collapsed"] { grid-template-columns: minmax(0, 1fr); grid-template-areas: "pane" "pane" "pane"; }
-  .chat-app[data-sidebar="collapsed"]::before,
-  .chat-app[data-sidebar="collapsed"] .brand,
-  .chat-app[data-sidebar="collapsed"] > .side,
-  .chat-app[data-sidebar="collapsed"] .account { display: none; }
-}
 /* Soft linen sidebar surface with crisp 1px hairline right border. */
 .chat-app::before { content: ""; grid-area: 1 / 1 / -1 / 2; background-color: var(--rail); border-right: 1px solid var(--hair); }
 .chat-app > .bar { display: contents; }
@@ -353,7 +346,6 @@ button.danger:where(:not(.openui-root *)) { background: var(--blush); color: var
 .chat-topbar-left { display: flex; align-items: center; gap: 0.65rem; min-width: 0; flex: 1 1 0; }
 .chat-topbar-title { margin: 0; font-family: var(--font-ui); font-size: 0.95rem; font-weight: 700; letter-spacing: -0.015em; line-height: 1.3; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-topbar-actions { display: flex; align-items: center; gap: 0.5rem; flex: none; }
-.chat-topbar-btn { min-height: 2rem; padding: 0.25rem 0.75rem; font-size: 0.8rem; font-weight: 500; background: var(--card); border-radius: var(--r-sm); color: var(--ink-2); }
 .chat-topbar-status { display: inline-flex; align-items: center; padding: 0.2rem 0.65rem; background: var(--mint); color: var(--ink); border: 1px solid var(--hair); border-radius: var(--r-pill); font-family: var(--font-mono); font-size: 0.7rem; font-weight: 600; }
 .log { --log-pad: 1rem; flex: 1; min-height: 0; overflow: auto; padding: var(--log-pad) 0.25rem 0.5rem; position: relative; overflow-anchor: none; overscroll-behavior: contain; }
 
@@ -440,7 +432,8 @@ pre.plain { white-space: pre-wrap; overflow-wrap: anywhere; }
 .composer button { margin: 0; min-height: 2.15rem; }
 .composer button.quiet { border: 1px solid var(--hair); background: var(--canvas); border-radius: var(--r-sm); font-family: var(--font-ui); font-size: 0.8rem; font-weight: 500; color: var(--ink-2); padding: 0.25rem 0.65rem; }
 .composer button.quiet:hover:not(:disabled) { color: var(--ink); background: var(--rail); border-color: color-mix(in srgb, var(--ink) 25%, var(--hair)); }
-.composer button.viz-pill.on { background: color-mix(in srgb, var(--mark) 18%, var(--card)); border-color: var(--mark); color: var(--ink); font-weight: 600; }
+.composer button.viz-pill.on { background: var(--mark); border-color: var(--mark); color: var(--mark-ink); font-weight: 600; }
+.composer button.viz-pill.on:hover:not(:disabled) { background: var(--mark); border-color: var(--mark); color: var(--mark-ink); }
 .composer button[type="submit"] { padding: 0.35rem 1rem; background: var(--cobalt); color: var(--cobalt-ink); border-color: transparent; font-size: 0.875rem; font-weight: 600; box-shadow: var(--hard-sm); }
 .composer button[type="submit"]:hover:not(:disabled) { background: color-mix(in srgb, var(--ink) 14%, var(--cobalt)); color: var(--cobalt-ink); }
 .composer button[type="submit"]:active:not(:disabled) { transform: translateY(1px); box-shadow: none; }
@@ -858,7 +851,8 @@ textarea:where(:not(.openui-root *)) { font-family: var(--font-ui); color: var(-
   .composer button.quiet[data-icon] .btn-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; }
   .composer button.quiet[data-icon]::before { width: 1.3rem; height: 1.3rem; margin: 0; color: var(--ink-2); }
   .composer button.viz-pill { display: inline-flex; flex: 0 0 auto; width: auto; min-height: 2.75rem; padding: 0 0.7rem; border: 5px solid transparent; background-clip: padding-box; background-color: var(--canvas); color: var(--ink-2); box-shadow: inset 0 0 0 1px var(--hair); border-radius: var(--r-pill); font-size: 0.8rem; font-weight: 500; }
-  .composer button.viz-pill.on { background-color: color-mix(in srgb, var(--mark) 18%, var(--card)); color: var(--ink); border-color: transparent; box-shadow: inset 0 0 0 1px var(--mark); font-weight: 600; }
+  .composer button.viz-pill.on { background-color: var(--mark); color: var(--mark-ink); border-color: transparent; box-shadow: inset 0 0 0 1px var(--mark); font-weight: 600; }
+  .composer button.viz-pill.on:hover:not(:disabled) { background-color: var(--mark); color: var(--mark-ink); border-color: transparent; box-shadow: inset 0 0 0 1px var(--mark); }
   .composer button[type="submit"] { flex: 0 0 auto; min-height: 2.75rem; padding: 0 0.95rem; border: 4px solid transparent; background-clip: padding-box; border-radius: var(--r-pill); font-size: 0.9rem; box-shadow: none; }
   .composer [data-intent] { flex: 0 0 auto; min-height: 2.75rem; padding: 0 0.85rem; border: 4px solid transparent; background-clip: padding-box; background-color: var(--canvas); color: var(--ink); box-shadow: inset 0 0 0 1px var(--hair); border-radius: var(--r-pill); font-size: 0.85rem; font-weight: 600; }
   .composer:has([data-intent]) button[type="submit"] { display: none; }
@@ -1007,6 +1001,13 @@ textarea:where(:not(.openui-root *)) { font-family: var(--font-ui); color: var(-
   /* Focus: the conversation takes the whole width; brand above, account (and this menu) below, still reachable. */
   :root[data-focus] .chat-app { grid-template-columns: minmax(0, 1fr); grid-template-areas: "brand" "pane" "account"; }
   :root[data-focus] .chat-app::before, :root[data-focus] .chat-app > .side { display: none; }
+  /* Sidebar collapse wins over narrow/wide/focus preferences on desktop. */
+  :root .chat-app[data-sidebar="collapsed"],
+  :root[data-sidebar] .chat-app[data-sidebar="collapsed"] { grid-template-columns: minmax(0, 1fr); grid-template-areas: "pane" "pane" "pane"; }
+  :root .chat-app[data-sidebar="collapsed"]::before,
+  :root .chat-app[data-sidebar="collapsed"] .brand,
+  :root .chat-app[data-sidebar="collapsed"] > .side,
+  :root .chat-app[data-sidebar="collapsed"] .account { display: none; }
 }
 .settings { margin: 0.25rem 0; }
 .settings summary { cursor: pointer; }
