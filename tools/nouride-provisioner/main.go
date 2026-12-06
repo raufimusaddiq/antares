@@ -215,6 +215,19 @@ func writeErr(w http.ResponseWriter, code int, msg string) {
 	writeJSON(w, code, map[string]string{"error": msg})
 }
 
+func parseCSVEnv(raw string) []string {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	var out []string
+	for _, p := range strings.Split(raw, ",") {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
 func main() {
 	token := os.Getenv("PROVISIONER_TOKEN")
 	if len(token) < MinSecretLen {
@@ -235,6 +248,9 @@ func main() {
 		InferenceBaseURL:   os.Getenv("PROVISIONER_INFERENCE_BASE_URL"),
 		InferenceAPIKey:    os.Getenv("PROVISIONER_INFERENCE_API_KEY"),
 		DefaultModel:       os.Getenv("PROVISIONER_DEFAULT_MODEL"),
+		SmallModel:         strings.TrimSpace(os.Getenv("PROVISIONER_SMALL_MODEL")),
+		HighModel:          strings.TrimSpace(os.Getenv("PROVISIONER_HIGH_MODEL")),
+		FallbackModels:     parseCSVEnv(os.Getenv("PROVISIONER_FALLBACK_MODELS")),
 		Timezone:           os.Getenv("PROVISIONER_TIMEZONE"),
 		ApprovalsLevel:     os.Getenv("PROVISIONER_APPROVALS_LEVEL"),
 		MediaMCPURL:        os.Getenv("PROVISIONER_MEDIA_MCP_URL"),

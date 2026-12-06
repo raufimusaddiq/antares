@@ -125,13 +125,9 @@ func (v *Verifier) Verify(ctx context.Context, t Target) Report {
 		return rep
 	}
 	agentEnabled := false
-	everyTool := false
-	var enabledTools []string
 	for _, a := range status.Agents {
 		if a.ID == defaultAgentID {
 			agentEnabled = a.Enabled
-			everyTool = a.EveryTool
-			enabledTools = a.Tools
 			break
 		}
 	}
@@ -183,11 +179,7 @@ func (v *Verifier) Verify(ctx context.Context, t Target) Report {
 	}
 	appendRes(Result{Check: CheckSessions, Passed: true})
 
-	// 5. Toolset policy (fail closed on wildcard, denied tools, or any tool outside allowed allow-list)
-	if everyTool {
-		appendRes(Result{Check: CheckToolsets, Passed: false, Reason: "everyTool wildcard is enabled on tenant container", Remediation: ReapplyToolsetPolicy})
-		return rep
-	}
+	// 5. Toolset policy (fail closed on wildcard, denied tools, or any tool outside allowed allow-list across all enabled agents)
 	allowedNames := v.allowedList
 	if len(t.Allowed) > 0 {
 		if err := ValidateAllowedToolsets(t.Allowed); err != nil {
@@ -197,14 +189,23 @@ func (v *Verifier) Verify(ctx context.Context, t Target) Report {
 		allowedNames = t.Allowed
 	}
 	expected := ExpectedToolsForToolsets(allowedNames)
-	for _, tool := range enabledTools {
-		if slices.Contains(DeniedToolsets, tool) {
-			appendRes(Result{Check: CheckToolsets, Passed: false, Reason: "denied tool " + safeName(tool) + " is enabled on tenant container", Remediation: ReapplyToolsetPolicy})
+	for _, a := range status.Agents {
+		if !a.Enabled {
+			continue
+		}
+		if a.EveryTool {
+			appendRes(Result{Check: CheckToolsets, Passed: false, Reason: "everyTool wildcard is enabled on tenant container", Remediation: ReapplyToolsetPolicy})
 			return rep
 		}
-		if !expected[tool] {
-			appendRes(Result{Check: CheckToolsets, Passed: false, Reason: "tool " + safeName(tool) + " is enabled outside allowed policy", Remediation: ReapplyToolsetPolicy})
-			return rep
+		for _, tool := range a.Tools {
+			if slices.Contains(DeniedToolsets, tool) {
+				appendRes(Result{Check: CheckToolsets, Passed: false, Reason: "denied tool " + safeName(tool) + " is enabled on tenant container", Remediation: ReapplyToolsetPolicy})
+				return rep
+			}
+			if !expected[tool] {
+				appendRes(Result{Check: CheckToolsets, Passed: false, Reason: "tool " + safeName(tool) + " is enabled outside allowed policy", Remediation: ReapplyToolsetPolicy})
+				return rep
+			}
 		}
 	}
 	appendRes(Result{Check: CheckToolsets, Passed: true})

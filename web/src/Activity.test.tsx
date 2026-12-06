@@ -130,6 +130,7 @@ describe("the activity group", () => {
   it.each([
     ["nothing reported yet", [], "Working…"],
     ["reasoning", [ev("run.thinking")], "Thinking…"],
+    ["status note", [ev("run.status", { text: "Compacting conversation…" })], "Compacting conversation…"],
     ["a tool running, by its name", [started("a", "web_search")], "Using web search…"],
     ["the newest of two running tools", [started("a", "web_search"), started("b", "web_extract")], "Using web extract…"],
     ["between steps", [started("a", "web_search"), ended("a")], "Working…"],

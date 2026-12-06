@@ -59,6 +59,8 @@ type Skill struct {
 	Name        string `json:"name"`
 	Description string `json:"description"`
 	Category    string `json:"category"`
+	Enabled     *bool  `json:"enabled,omitempty"`
+	Toggleable  bool   `json:"toggleable,omitempty"`
 }
 
 type Inventory struct {

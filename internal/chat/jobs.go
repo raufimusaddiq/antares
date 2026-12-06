@@ -122,6 +122,7 @@ func (s *Service) jobHandlers() map[string]http.Handler {
 		"GET /api/jobs":                 http.HandlerFunc(s.listJobs),
 		"POST /api/jobs":                http.HandlerFunc(s.createJob),
 		"GET /api/jobs/{jobId}":         http.HandlerFunc(s.getJob),
+		"GET /api/jobs/{jobId}/runs":    http.HandlerFunc(s.getJobRuns),
 		"DELETE /api/jobs/{jobId}":      http.HandlerFunc(s.deleteJob),
 		"POST /api/jobs/{jobId}/pause":  s.jobAction("pause"),
 		"POST /api/jobs/{jobId}/resume": s.jobAction("resume"),
@@ -146,6 +147,29 @@ func (s *Service) listJobs(w http.ResponseWriter, r *http.Request) {
 		out = append(out, viewJob(j))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"jobs": out, "max": maxJobs})
+}
+
+func (s *Service) getJobRuns(w http.ResponseWriter, r *http.Request) {
+	uid, _ := user(r)
+	id := r.PathValue("jobId")
+	if !nouride.ValidJobID(id) {
+		notFound(w)
+		return
+	}
+	b, _, err := s.gate(r.Context(), uid)
+	if err != nil {
+		upstreamError(w, err)
+		return
+	}
+	runs, err := s.hx.ListJobRuns(r.Context(), b, id)
+	if err != nil {
+		jobError(w, err)
+		return
+	}
+	if runs == nil {
+		runs = []nouride.JobRun{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"runs": runs})
 }
 
 type jobText struct {

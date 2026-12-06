@@ -850,7 +850,7 @@ export interface Inventory {
   capabilities: CapabilityRow[];
   toolsets: ToolsetRow[];
   providers: { slug: string; name: string; models: string[]; totalModels: number }[];
-  skills: { name: string; description: string; category: string }[];
+  skills: { name: string; description: string; category: string; enabled?: boolean; toggleable?: boolean }[];
 }
 
 function rows<T>(v: unknown, one: (o: Record<string, unknown>) => T | null): T[] | null {
@@ -873,7 +873,17 @@ export function parseInventory(v: unknown): Inventory | null {
   const capabilities = rows(o.capabilities, (r) => (str(r.id) ? { id: str(r.id), label: str(r.label) || str(r.id), available: r.status === "available", reason: str(r.reason) } : null));
   const toolsets = rows(o.toolsets, (r) => (str(r.name) ? { name: str(r.name), available: r.status === "available", reason: str(r.reason), tools: strings(r.tools) } : null));
   const providers = rows(o.providers, (r) => (str(r.slug) ? { slug: str(r.slug), name: str(r.name) || str(r.slug), models: strings(r.models), totalModels: typeof r.totalModels === "number" ? r.totalModels : 0 } : null));
-  const skills = rows(o.skills, (r) => (str(r.name) ? { name: str(r.name), description: str(r.description), category: str(r.category) } : null));
+  const skills = rows(o.skills, (r) =>
+    str(r.name)
+      ? {
+          name: str(r.name),
+          description: str(r.description),
+          category: str(r.category),
+          ...(typeof r.enabled === "boolean" ? { enabled: r.enabled } : {}),
+          ...(r.toggleable === true ? { toggleable: true } : {}),
+        }
+      : null,
+  );
   return capabilities && toolsets && providers && skills ? { capabilities, toolsets, providers, skills } : null;
 }
 
@@ -896,12 +906,22 @@ export function parsePersonality(v: unknown): Personality | null {
 
 export const getPersonality = () => call("GET", "/api/me/personality", parsePersonality);
 export const putPersonality = (text: string) => call("PUT", "/api/me/personality", parsePersonality, { text });
-/** What the assistant remembers in the caller's own workspace, read only (#248): about the user, and its own notes. */
+export interface MemoryEpisode {
+  id: string;
+  date: string;
+  summary: string;
+  status?: string;
+}
+
+/** What the assistant remembers in the caller's own workspace (#248): about the user, its own notes, and recent episodes. */
 export interface Memory {
   user: string[];
   memory: string[];
   /** Lists whose file could be read only in part. */
   partial: string[];
+  raw?: string;
+  episodes?: MemoryEpisode[];
+  editable?: boolean;
 }
 
 export function parseMemory(v: unknown): Memory | null {
@@ -911,10 +931,151 @@ export function parseMemory(v: unknown): Memory | null {
   const user = list(o.user);
   const memory = list(o.memory);
   const partial = list(o.partial) ?? [];
-  return user && memory ? { user, memory, partial } : null;
+  if (!user || !memory) return null;
+  const episodes: MemoryEpisode[] | undefined = Array.isArray(o.episodes)
+    ? o.episodes
+        .map((item) => {
+          const eo = obj(item);
+          return eo && str(eo.id) ? { id: str(eo.id), date: str(eo.date), summary: str(eo.summary), ...(str(eo.status) ? { status: str(eo.status) } : {}) } : null;
+        })
+        .filter((e): e is MemoryEpisode => e !== null)
+    : undefined;
+  return {
+    user,
+    memory,
+    partial,
+    ...(typeof o.raw === "string" ? { raw: o.raw } : {}),
+    ...(episodes !== undefined ? { episodes } : {}),
+    ...(o.editable === true ? { editable: true } : {}),
+  };
 }
 
 export const getMemory = () => call("GET", "/api/me/memory", parseMemory);
+export const putMemory = (content: string) => call("PUT", "/api/me/memory", parseMemory, { content });
+export const deleteMemoryEpisode = (episodeId: string) =>
+  call("DELETE", `/api/me/memory/episodes/${encodeURIComponent(episodeId)}`, (b) => (obj(b)?.deleted === true ? true : null));
+export const toggleSkill = (name: string, enabled: boolean) =>
+  call("POST", `/api/me/skills/${encodeURIComponent(name)}`, (b) => {
+    const o = obj(b);
+    return o && str(o.name) && typeof o.enabled === "boolean" ? { name: str(o.name), enabled: o.enabled } : null;
+  }, { enabled });
+
+// ---- knowledge base (per-user collections & documents) -------------------------------------------------------------
+
+export interface KnowledgeCollection {
+  id: string;
+  name: string;
+  description: string;
+  documents: number;
+  sections: number;
+}
+
+export interface KnowledgeDocument {
+  path: string;
+  title: string;
+  status: string;
+  bytes: number;
+  note: string;
+}
+
+export interface KnowledgeHit {
+  collection: string;
+  collectionName: string;
+  path: string;
+  trail: string;
+  text: string;
+}
+
+const parseCollection = (v: unknown): KnowledgeCollection | null => {
+  const o = obj(v);
+  if (!o || !str(o.id) || !str(o.name)) return null;
+  return {
+    id: str(o.id),
+    name: str(o.name),
+    description: str(o.description),
+    documents: typeof o.documents === "number" ? o.documents : 0,
+    sections: typeof o.sections === "number" ? o.sections : 0,
+  };
+};
+
+export const listKnowledge = () =>
+  call("GET", "/api/me/knowledge", (b) => {
+    const o = obj(b);
+    if (!o || !Array.isArray(o.collections)) return null;
+    const cols = rows(o.collections, (r) => parseCollection(r));
+    return cols ? { collections: cols } : null;
+  });
+
+export const createKnowledge = (name: string, description: string) => call("POST", "/api/me/knowledge", parseCollection, { name, description });
+export const deleteKnowledge = (id: string) => call("DELETE", `/api/me/knowledge/${encodeURIComponent(id)}`, (b) => (obj(b)?.deleted === true ? true : null));
+
+export const listKnowledgeDocs = (collectionId: string) =>
+  call("GET", `/api/me/knowledge/${encodeURIComponent(collectionId)}/documents`, (b) => {
+    const o = obj(b);
+    if (!o || !Array.isArray(o.documents)) return null;
+    const docs = rows(o.documents, (r) =>
+      str(r.path)
+        ? { path: str(r.path), title: str(r.title), status: str(r.status), bytes: typeof r.bytes === "number" ? r.bytes : 0, note: str(r.note) }
+        : null,
+    );
+    return docs ? { documents: docs } : null;
+  });
+
+export const addKnowledgeText = (collectionId: string, name: string, text: string) =>
+  call("POST", `/api/me/knowledge/${encodeURIComponent(collectionId)}/documents`, (b) => (obj(b) ? true : null), { name, text });
+
+export async function addKnowledgeFile(collectionId: string, file: File): Promise<{ ok: true; value: boolean } | { ok: false; code: string }> {
+  const form = new FormData();
+  form.append("file", file);
+  let res: Response;
+  try {
+    res = await fetch(`/api/me/knowledge/${encodeURIComponent(collectionId)}/documents`, { method: "POST", body: form });
+  } catch {
+    return { ok: false, code: "NETWORK" };
+  }
+  const body = await res.json().catch(() => null);
+  if (!res.ok) return { ok: false, code: str(obj(obj(body)?.error)?.code) || "ERROR" };
+  return { ok: true, value: true };
+}
+
+export const deleteKnowledgeDoc = (collectionId: string, path: string) =>
+  call("DELETE", `/api/me/knowledge/${encodeURIComponent(collectionId)}/documents?path=${encodeURIComponent(path)}`, (b) => (obj(b)?.deleted === true ? true : null));
+
+export const searchKnowledge = (query: string, collectionId?: string) => {
+  const p = new URLSearchParams({ q: query });
+  if (collectionId) p.set("collection", collectionId);
+  return call("GET", `/api/me/knowledge/search?${p.toString()}`, (b) => {
+    const o = obj(b);
+    if (!o || !Array.isArray(o.hits)) return null;
+    const hits = rows(o.hits, (r) => (str(r.text) ? { collection: str(r.collection), collectionName: str(r.collectionName), path: str(r.path), trail: str(r.trail), text: str(r.text) } : null));
+    return hits ? { hits } : null;
+  });
+};
+
+// ---- chat notes (per-conversation scratchpad & plan) ---------------------------------------------------------------
+
+export interface ChatNotes {
+  text: string;
+  tasks: { text: string; done: boolean }[];
+  plan: string;
+}
+
+const parseChatNotes = (v: unknown): ChatNotes | null => {
+  const o = obj(v);
+  if (!o) return null;
+  const tasks = Array.isArray(o.tasks)
+    ? o.tasks
+        .map((t) => {
+          const to = obj(t);
+          return to && str(to.text) ? { text: str(to.text), done: to.done === true } : null;
+        })
+        .filter((t): t is { text: string; done: boolean } => t !== null)
+    : [];
+  return { text: str(o.text), tasks, plan: str(o.plan) };
+};
+
+export const getChatNotes = (chatId: string) => call("GET", `/api/chats/${encodeURIComponent(chatId)}/notes`, parseChatNotes);
+export const putChatNotes = (chatId: string, text: string) => call("PUT", `/api/chats/${encodeURIComponent(chatId)}/notes`, parseChatNotes, { text });
 /** One group of the usage dashboard (#151). estimate is null when nothing in it could be priced. */
 export interface UsageTotals {
   runs: number;
@@ -993,10 +1154,27 @@ export function parseJobs(v: unknown): { jobs: Job[]; max: number } | null {
   return { jobs: jobs as Job[], max: typeof max === "number" ? max : 10 };
 }
 
+export interface JobRun {
+  id: string;
+  startedAt: string;
+  finishedAt: string | null;
+  status: string;
+  result: string;
+}
+
 export const listJobs = () => call("GET", "/api/jobs", parseJobs);
 export const createJob = (j: { name: string; schedule: string; prompt: string }) => call("POST", "/api/jobs", parseJob, j);
 export const jobAction = (id: string, action: "pause" | "resume" | "run") => call("POST", `/api/jobs/${encodeURIComponent(id)}/${action}`, parseJob, {});
 export const deleteJob = (id: string) => call("DELETE", `/api/jobs/${encodeURIComponent(id)}`, () => true);
+export const listJobRuns = (id: string) =>
+  call("GET", `/api/jobs/${encodeURIComponent(id)}/runs`, (b) => {
+    const o = obj(b);
+    if (!o || !Array.isArray(o.runs)) return null;
+    const runs = rows(o.runs, (r) =>
+      str(r.id) ? { id: str(r.id), startedAt: str(r.startedAt), finishedAt: strOrNull(r.finishedAt), status: str(r.status), result: str(r.result) } : null,
+    );
+    return runs ? { runs } : null;
+  });
 
 /** Words for a scheduled-task failure; anything else is describeCode's. */
 export function describeJobCode(code: string): string {

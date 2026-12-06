@@ -216,14 +216,25 @@ func TestProvisionRotateStopAndDeprovisionLifecycle(t *testing.T) {
 	if err != nil || strings.TrimSpace(string(tokRaw)) != provResp.Key {
 		t.Fatalf(".control-token mismatch: err=%v raw=%q", err, string(tokRaw))
 	}
-	for _, rel := range []string{"config.toml", "agents/assistant/config.toml", "agents/mcp.toml", "agents/assistant/mcp.toml"} {
+	for _, rel := range []string{"config.toml", "agents/assistant/config.toml", "agents/blog-check/config.toml", "agents/mcp.toml", "agents/assistant/mcp.toml", "agents/blog-check/mcp.toml"} {
 		b, err := os.ReadFile(filepath.Join(aliceDir, rel))
 		if err != nil {
 			t.Fatalf("read %s: %v", rel, err)
 		}
 		txt := string(b)
-		if (rel == "config.toml" || rel == "agents/assistant/config.toml") && !strings.Contains(txt, "max_tokens = 0\n") {
+		if (rel == "config.toml" || rel == "agents/assistant/config.toml" || rel == "agents/blog-check/config.toml") && !strings.Contains(txt, "max_tokens = 0\n") {
 			t.Fatalf("%s missing max_tokens = 0", rel)
+		}
+		if rel == "agents/assistant/config.toml" && !strings.Contains(txt, `"memory_search"`) {
+			t.Fatalf("assistant config missing memory_search: %s", txt)
+		}
+		if rel == "agents/blog-check/config.toml" {
+			if !strings.Contains(txt, `enabled = ["web_search", "web_fetch"]`) || strings.Contains(txt, `"memory_read"`) {
+				t.Fatalf("blog-check tools unexpected: %s", txt)
+			}
+		}
+		if rel == "agents/blog-check/mcp.toml" && !strings.Contains(txt, "on = false") {
+			t.Fatalf("blog-check mcp.toml should disable media: %s", txt)
 		}
 		if rel == "config.toml" && !strings.Contains(txt, "max_tokens_per_turn = 1048576") {
 			t.Fatalf("config.toml missing max_tokens_per_turn")
@@ -417,4 +428,45 @@ func TestSkillsOnlyPolicyAndProvisionerHardening(t *testing.T) {
 		}
 	}
 	_ = os.Chmod(aliceData, 0o750)
+}
+
+func TestDaemonConfigTiersAndFallbacks(t *testing.T) {
+	fr := newFakeRunner()
+	pol, err := PolicyFromEnv("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := Config{
+		Image:            DefaultNourideImage,
+		Network:          "antares_edge",
+		TenantsDir:       t.TempDir(),
+		InferenceBaseURL: "http://literouter:20128/v1",
+		InferenceAPIKey:  testInferenceKey,
+		DefaultModel:     "kn/muse-ember-1-0:max",
+		SmallModel:       "hy4-flash",
+		HighModel:        "kn/muse-ember-1-0:max",
+		FallbackModels:   []string{"hy4-flash", "glm-5-3-flash"},
+		ApprovalsLevel:   "careful",
+		Policy:           pol,
+	}
+	mgr, err := NewManager(cfg, fr, nil)
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	toml := string(mgr.renderDaemonConfig("u_alice001", pol))
+	for _, want := range []string{
+		`small_model = "hy4-flash"`,
+		`high_model = "kn/muse-ember-1-0:max"`,
+		`fallbacks = [{ provider = "kenari", model = "hy4-flash" }, { provider = "kenari", model = "glm-5-3-flash" }]`,
+	} {
+		if !strings.Contains(toml, want) {
+			t.Fatalf("renderDaemonConfig missing %s:\n%s", want, toml)
+		}
+	}
+
+	bad := cfg
+	bad.SmallModel = "../bad model"
+	if _, err := NewManager(bad, fr, nil); err == nil {
+		t.Fatal("expected invalid SmallModel to fail validation")
+	}
 }

@@ -46,6 +46,7 @@ import { MessageBody } from "./MessageBody";
 import { Markdown } from "./Markdown";
 import { MAX_REPLY, ReplyContext } from "./openui/reply";
 import { Artifacts } from "./Artifacts";
+import { ChatNotesPanel } from "./ChatNotes";
 import { ExportChat } from "./ExportChat";
 import { ShareChat, ShareImageDialog } from "./ShareChat";
 import { SettingsDialog, SETTINGS_TABS, type SettingsTab } from "./SettingsDialog";
@@ -1683,6 +1684,7 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
           <div className="chat-actions-slot" ref={setActionsSlot} />
           {current !== null && <ExportChat chatId={current} title={chats.find((c) => c.id === current)?.title ?? openTitle.current} />}
           {current !== null && <ShareChat chatId={current} />}
+          {current !== null && <ChatNotesPanel chatId={current} />}
           {usage && (
             <details className="usage" open={usage.budget.reached}>
               <summary>{usage.budget.reached ? "Token limit reached" : usage.spending?.hardReached ? "Daily spending limit reached" : usage.spending?.warnings.length ? "Usage: spending warning reached" : "Usage details and limits"}</summary>

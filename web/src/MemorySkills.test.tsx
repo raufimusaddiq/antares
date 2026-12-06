@@ -182,4 +182,62 @@ describe("Memory & Skills", () => {
     open(container);
     expect(await screen.findByText(/No skills are available/)).toBeTruthy();
   });
+
+  it("edits memory notes, forgets an episode, and toggles a skill", async () => {
+    const calls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (path: string, init?: RequestInit) => {
+        const method = init?.method ?? "GET";
+        calls.push(`${method} ${path}`);
+        if (path === "/api/me/memory" && method === "GET") {
+          return json(200, {
+            user: ["Alice"],
+            memory: ["Likes Go"],
+            partial: [],
+            raw: "- Likes Go",
+            editable: true,
+            episodes: [{ id: "ep_1", date: "2026-12-06", summary: "Planned release" }],
+          });
+        }
+        if (path === "/api/me/memory" && method === "PUT") {
+          return json(200, {
+            user: ["Alice"],
+            memory: ["Likes Go & Rust"],
+            partial: [],
+            raw: "- Likes Go & Rust",
+            editable: true,
+            episodes: [{ id: "ep_1", date: "2026-12-06", summary: "Planned release" }],
+          });
+        }
+        if (path === "/api/me/memory/episodes/ep_1" && method === "DELETE") return json(200, { deleted: true });
+        if (path === "/api/capabilities") {
+          return json(200, {
+            capabilities: [{ id: "skills", label: "Skills", status: "available" }],
+            toolsets: [],
+            providers: [],
+            skills: [{ name: "research", description: "Search", category: "builtin", enabled: true, toggleable: true }],
+          });
+        }
+        if (path === "/api/me/skills/research" && method === "POST") return json(200, { name: "research", enabled: false });
+        return json(200, { text: "", max: 2000 });
+      }),
+    );
+    vi.stubGlobal("confirm", () => true);
+
+    const { container } = render(<MemorySkillsPanel />);
+    open(container);
+    await screen.findByText("Planned release");
+
+    fireEvent.click(screen.getByRole("button", { name: "Edit notes" }));
+    fireEvent.change(screen.getByLabelText("Memory notes (Markdown)"), { target: { value: "- Likes Go & Rust" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save notes" }));
+    await waitFor(() => expect(calls).toContain("PUT /api/me/memory"));
+
+    fireEvent.click(screen.getByRole("button", { name: "Forget" }));
+    await waitFor(() => expect(calls).toContain("DELETE /api/me/memory/episodes/ep_1"));
+
+    fireEvent.click(screen.getByRole("button", { name: "Disable research" }));
+    await waitFor(() => expect(calls).toContain("POST /api/me/skills/research"));
+  });
 });

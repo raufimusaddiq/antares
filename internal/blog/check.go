@@ -720,7 +720,7 @@ func (s *Service) driveRun(ctx context.Context, id, author, input string, draft 
 	if _, err := s.db.ExecContext(context.WithoutCancel(ctx), `UPDATE post_checks SET writing_rules = ? WHERE id = ? AND author_id = ?`, rulesArg(rulesState), id, author); err != nil {
 		log.Printf("blog: record writing rules: %v", err)
 	}
-	req := nouride.RunRequest{SessionID: sid, Provider: provider, Model: model, Input: input, SessionKey: "chatui:user:" + author, IdempotencyKey: "antares-blog-" + id, Instructions: instructions}
+	req := nouride.RunRequest{SessionID: sid, Agent: nouride.AgentBlogCheck, Provider: provider, Model: model, Input: input, SessionKey: "chatui:user:" + author, IdempotencyKey: "antares-blog-" + id, Instructions: instructions}
 	runID, err := s.hx.CreateRun(ctx, b, req)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -731,6 +731,7 @@ func (s *Service) driveRun(ctx context.Context, id, author, input string, draft 
 		}
 		return failed("error")
 	}
+	sid = nouride.SessionForRun(runID, sid)
 	_, _ = s.db.ExecContext(context.WithoutCancel(ctx), `UPDATE post_checks SET hermes_session = ?, hermes_run = ? WHERE id = ? AND state = 'running'`, sid, runID, id)
 
 	var terminal *nouride.Normalized
