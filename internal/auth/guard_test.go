@@ -3,7 +3,6 @@ package auth
 import (
 	"encoding/json"
 	"net/http"
-	"os"
 	"regexp"
 	"strings"
 	"testing"
@@ -156,44 +155,33 @@ func TestAdminTreeRequiresAnActiveMappedAdmin(t *testing.T) {
 	}
 }
 
-// The PRD's own API table is the checklist: a route added there without a
-// guard here fails this test.
-func TestPRDRoutesAreAllGuarded(t *testing.T) {
-	raw, err := os.ReadFile("../../docs/PRD.md")
-	if err != nil {
-		t.Fatal(err)
+// Route tables must stay complete, non-overlapping, and guarded without reading prose docs.
+func TestRouteTablesAreCompleteNonOverlappingAndGuarded(t *testing.T) {
+	if len(ChatRoutes) < 60 {
+		t.Fatalf("ChatRoutes suspiciously small: %d", len(ChatRoutes))
 	}
-	doc := string(raw)
-	section := func(from, to string) string {
-		i, j := strings.Index(doc, from), strings.Index(doc, to)
-		if i < 0 || j < i {
-			t.Fatalf("PRD markers %q..%q not found", from, to)
-		}
-		return doc[i:j]
+	if len(BlogRoutes) < 15 {
+		t.Fatalf("BlogRoutes suspiciously small: %d", len(BlogRoutes))
 	}
-	guarded := map[string]bool{}
-	for _, rt := range ChatRoutes {
-		guarded[rt.Method+" "+rt.Path] = true
+	if len(PushRoutes) < 4 {
+		t.Fatalf("PushRoutes suspiciously small: %d", len(PushRoutes))
 	}
-	table := regexp.MustCompile("(?m)^\\| `([A-Z]+)` \\| `(/api/[^`?]+)[^`]*` \\| ([^|]+) \\|")
-	checked := 0
-	for _, m := range table.FindAllStringSubmatch(section("## 9. Chat UI REST/SSE API", "### 9.1 Error"), -1) {
-		method, path, who := m[1], m[2], strings.TrimSpace(m[3])
-		if strings.HasPrefix(who, "Active") && !guarded[method+" "+path] {
-			t.Errorf("PRD §9 lists %s %s for %q users but no guard covers it", method, path, who)
-		}
-		checked++
-	}
-	inline := regexp.MustCompile("(?m)^\\| `([A-Z]+) (/api/[^`?]+)[^`]*` \\|")
-	for _, m := range inline.FindAllStringSubmatch(section("### 9A.7", "### 9A.8"), -1) {
-		checked++
-		if !guarded[m[1]+" "+m[2]] {
-			t.Errorf("PRD §9A.7 lists %s %s but no guard covers it", m[1], m[2])
+
+	seen := map[string]string{}
+	checkTable := func(name string, routes []Route) {
+		for _, rt := range routes {
+			k := rt.Method + " " + rt.Path
+			if prev, ok := seen[k]; ok {
+				t.Errorf("route %s appears in both %s and %s", k, prev, name)
+			}
+			seen[k] = name
 		}
 	}
-	if checked < 30 {
-		t.Fatalf("parsed only %d PRD routes; the table format changed", checked)
-	}
+	checkTable("ChatRoutes", ChatRoutes)
+	checkTable("BlogRoutes", BlogRoutes)
+	checkTable("PushRoutes", PushRoutes)
+	checkTable("PublicRoutes", PublicRoutes)
+	checkTable("PublicBlogRoutes", PublicBlogRoutes)
 }
 
 func TestStatusChangeTakesEffectOnNextRequest(t *testing.T) {

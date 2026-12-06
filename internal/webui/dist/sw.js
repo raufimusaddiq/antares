@@ -1,4 +1,4 @@
-const CACHE = "antares-public-4fd508e5df749101f46372abf2cff42a156d3ee9b786fcc98084be41f5c9d590";
+const CACHE = "antares-public-da05db02617eed79a981e015874448af1b9c2fa30602da1bd5fb260279fc4ba2";
 const PUBLIC = ["/offline.html","/assets/index-B05cEHnf.js","/assets/index-n0RrkmJ3.css","/assets/offline-ef31f7914e3f8ae2.css","/assets/react-CaKr0epQ.js","/assets/rolldown-runtime-BWaJ3C7D.js"];
 // On-demand chunks (OpenUI Block, Chart): not fetched at install, cached the first time the page asks for them.
 const OPTIONAL = ["/assets/Block-DlErXThq.js","/assets/Editor-BlGkRNRA.js","/assets/ReaderBlock-Csi-ICPd.js","/assets/_antares-lucide-all-9qiOhSuc.js","/assets/ci-info-Bauk7qhZ.js","/assets/components-BLj1qi0c.css","/assets/lib-BfmVKqFx.js","/assets/lib-Gvp5I0Ke.js","/assets/prism-DO7Q-_f6.js","/assets/rehype-katex-CjdKm90p.js","/assets/shareBlocks-CNQNmTZJ.js","/assets/shareBlocks-DRWRkksA.js","/assets/validate-BZCQjKVV.js","/assets/with-selector-VzSZIxYk.js"];

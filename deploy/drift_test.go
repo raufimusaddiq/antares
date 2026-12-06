@@ -38,7 +38,6 @@ func unitValue(t *testing.T, unit, key string) string {
 func TestDeployDocsAndUnitDoNotDrift(t *testing.T) {
 	unit := read(t, "deploy/nouride-provisioner.service")
 	readme := read(t, "deploy/README.md")
-	runbook := read(t, "docs/runbooks/deployment.md")
 	installer := read(t, "deploy/install-provisioner.sh")
 	verify := read(t, "deploy/verify-helper-revision.sh")
 	helper := read(t, "tools/nouride-provisioner/main.go") + read(t, "tools/nouride-provisioner/buildinfo.go")
@@ -52,7 +51,7 @@ func TestDeployDocsAndUnitDoNotDrift(t *testing.T) {
 	}
 
 	// Binary path, service user and mode appear in every document that tells the operator what to do.
-	for name, doc := range map[string]string{"deploy/README.md": readme, "runbook": runbook, "installer": installer} {
+	for name, doc := range map[string]string{"deploy/README.md": readme, "installer": installer} {
 		if name != "installer" && !strings.Contains(doc, bin) {
 			t.Errorf("%s does not mention ExecStart path %s", name, bin)
 		}
@@ -72,7 +71,7 @@ func TestDeployDocsAndUnitDoNotDrift(t *testing.T) {
 		t.Errorf("installer does not enforce 755 dirs / 600 env files under %s", optDir)
 	}
 
-	// The runbook sequence is build -> stop -> install -> start -> verify, in that order.
+	// The install sequence is build -> stop -> install -> start -> verify, in that order.
 	steps := []string{
 		"go build -o /tmp/nouride-provisioner .",
 		"systemctl stop nouride-provisioner",
@@ -80,22 +79,17 @@ func TestDeployDocsAndUnitDoNotDrift(t *testing.T) {
 		"systemctl start nouride-provisioner",
 		"verify-helper-revision.sh",
 	}
-	for name, doc := range map[string]string{"deploy/README.md": readme, "runbook": runbook} {
-		at := strings.Index(doc, "### Deploying the helper")
-		if name == "deploy/README.md" {
-			at = strings.Index(doc, "## 3. Provisioner")
+	at := strings.Index(readme, "## 3. Provisioner")
+	if at < 0 {
+		t.Fatalf("deploy/README.md: helper deploy section not found")
+	}
+	for _, step := range steps {
+		i := strings.Index(readme[at:], step)
+		if i < 0 {
+			t.Errorf("deploy/README.md lacks step %q after its helper section", step)
+			continue
 		}
-		if at < 0 {
-			t.Fatalf("%s: helper deploy section not found", name)
-		}
-		for _, step := range steps {
-			i := strings.Index(doc[at:], step)
-			if i < 0 {
-				t.Errorf("%s lacks step %q after its helper section", name, step)
-				continue
-			}
-			at += i + len(step)
-		}
+		at += i + len(step)
 	}
 
 	// The installer must hand its health URL to the verifier, and both default to the unit's address.

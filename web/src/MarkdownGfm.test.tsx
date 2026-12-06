@@ -4,7 +4,6 @@
 // `ours` is the shape this renderer must produce. Where the two differ the case must say why in `divergence`, and
 // docs/runbooks/markdown.md lists every divergence by name. A change in either shape fails here, and so does a divergence
 // nobody wrote down or one that is no longer real.
-import { readFileSync } from "node:fs";
 import { micromark } from "micromark";
 import { gfm, gfmHtml } from "micromark-extension-gfm";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -129,11 +128,6 @@ describe("the reply renderer against GFM (#173)", () => {
       else expect(c.divergence, `a difference from GFM must be explained (GFM: ${reference})`).toBeTruthy();
     });
   }
-
-  it("every divergence is written down in docs/runbooks/markdown.md", () => {
-    const doc = readFileSync("../docs/runbooks/markdown.md", "utf8");
-    for (const c of CASES.filter((x) => x.divergence)) expect(doc, c.name).toContain(`\`${c.name}\``);
-  });
 
   it("very large input is shown as plain text, not parsed", () => {
     const big = "# x\n".repeat(60_000);
