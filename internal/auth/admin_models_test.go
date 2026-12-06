@@ -239,3 +239,57 @@ func TestAdminSetMediaModelsSyncsWithMediaMCPAndFailsClosed(t *testing.T) {
 		t.Fatalf("sync = %d %s (got img=%q vid=%q)", w.Code, w.Body.String(), sync.img, sync.vid)
 	}
 }
+
+func TestSplitChatAndMediaCatalogues(t *testing.T) {
+	h, admin, _ := modelsHarness(t)
+	h.a.catalogue = fakeCatalogue{models: []kenari.Model{
+		{ID: "hy4-flash", Name: "HY4 Flash", Endpoints: []string{"chat"}},
+		{ID: "kn/hy4-flash", Name: "Kenari HY4 Flash", Endpoints: []string{"chat"}},
+	}}
+	h.a.mediaCatalogue = fakeCatalogue{models: []kenari.Model{
+		row("gpt-image-2", "images", "text"),
+		row("veo-3.1-lite", "videos", "text"),
+	}}
+
+	v := readModels(t, admin)
+	if v.Catalogue != "ok" {
+		t.Fatalf("catalogue = %q", v.Catalogue)
+	}
+	byID := map[string][]string{}
+	for _, m := range v.Models {
+		byID[m.ID] = m.Purposes
+	}
+	if got := strings.Join(byID["hy4-flash"], ","); got != "chat,summary,blog_assistant" {
+		t.Errorf("hy4-flash purposes = %q", got)
+	}
+	if got := strings.Join(byID["kn/hy4-flash"], ","); got != "chat,summary,blog_assistant" {
+		t.Errorf("kn/hy4-flash purposes = %q", got)
+	}
+	if got := strings.Join(byID["gpt-image-2"], ","); got != "image" {
+		t.Errorf("gpt-image-2 purposes = %q", got)
+	}
+	if got := strings.Join(byID["veo-3.1-lite"], ","); got != "video" {
+		t.Errorf("veo-3.1-lite purposes = %q", got)
+	}
+
+	w := admin.get("/api/admin/media-models")
+	if w.Code != 200 {
+		t.Fatalf("GET /api/admin/media-models = %d %s", w.Code, w.Body.String())
+	}
+	var mv struct {
+		Catalogue string `json:"catalogue"`
+		Image     struct {
+			Options []struct{ ID string } `json:"options"`
+		} `json:"image"`
+		Video struct {
+			Options []struct{ ID string } `json:"options"`
+		} `json:"video"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &mv); err != nil {
+		t.Fatal(err)
+	}
+	if mv.Catalogue != "ok" || len(mv.Image.Options) != 1 || mv.Image.Options[0].ID != "gpt-image-2" ||
+		len(mv.Video.Options) != 1 || mv.Video.Options[0].ID != "veo-3.1-lite" {
+		t.Fatalf("media-models = %+v", mv)
+	}
+}

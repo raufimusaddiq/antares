@@ -2,10 +2,14 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/raufimusaddiq/antares/internal/config"
+	"github.com/raufimusaddiq/antares/internal/kenari"
 )
 
 func TestHealthcheck(t *testing.T) {
@@ -30,5 +34,24 @@ func TestHealthcheck(t *testing.T) {
 	}
 	if err := healthcheck(context.Background(), "127.0.0.1:1"); err == nil {
 		t.Fatal("nothing listening must fail")
+	}
+}
+
+func TestDefaultModelsURLMatchesKenari(t *testing.T) {
+	vals := map[string]string{
+		"ANTARES_DB_PATH":              "/tmp/antares-test.sqlite",
+		"ANTARES_SECRET_KEY":           base64.StdEncoding.EncodeToString(make([]byte, 32)),
+		"ANTARES_GOOGLE_CLIENT_ID":     "cid",
+		"ANTARES_GOOGLE_CLIENT_SECRET": "csec",
+		"ANTARES_PUBLIC_ORIGIN":        "https://antares.example.test",
+		"ANTARES_PROVISIONER_URL":      "http://provisioner.example.test:8750",
+		"ANTARES_PROVISIONER_TOKEN":    "fabricated-provisioner-token-0123456789",
+	}
+	cfg, err := config.Load(func(k string) string { return vals[k] })
+	if err != nil {
+		t.Fatalf("config.Load: %v", err)
+	}
+	if cfg.ModelsURL != kenari.DefaultURL {
+		t.Fatalf("cfg.ModelsURL = %q, want %q", cfg.ModelsURL, kenari.DefaultURL)
 	}
 }

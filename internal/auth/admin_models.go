@@ -72,6 +72,15 @@ func (a *Auth) modelsView(ctx context.Context) (modelsView, error) {
 			cat, v.Catalogue = m, "ok"
 		}
 	}
+	var mediaCat []kenari.Model
+	var mediaOK bool
+	if a.mediaCatalogue == nil {
+		mediaCat, mediaOK = cat, v.Catalogue == "ok"
+	} else {
+		if m, err := a.mediaCatalogue.List(ctx); err == nil {
+			mediaCat, mediaOK = m, true
+		}
+	}
 	now := a.now()
 	current := map[string]string{"chat": defaults["chat"], "summary": defaults["summary"], "blog_assistant": defaults["blog_assistant"], "image": image, "video": video}
 	// What each purpose really runs: the saved choice, else the plugin's own pick for media (so switching that one off is refused too).
@@ -100,6 +109,9 @@ func (a *Auth) modelsView(ctx context.Context) (modelsView, error) {
 			r := add(m.ID, m.Name, free)
 			r.Purposes = append(r.Purposes, "chat", "summary", "blog_assistant")
 		}
+	}
+	for _, m := range mediaCat {
+		free := m.Pricing != nil && m.Pricing.Free
 		if slices.Contains(m.Endpoints, "images") && m.HasModalities && m.Modalities.AcceptsInput("text") {
 			add(m.ID, m.Name, free).Purposes = append(rows[m.ID].Purposes, "image")
 		}
@@ -119,7 +131,7 @@ func (a *Auth) modelsView(ctx context.Context) (modelsView, error) {
 				switch {
 				case slices.Contains(blocked, cur):
 					pv.Warning = modelpolicy.Off
-				case v.Catalogue == "ok" && !slices.ContainsFunc(cat, func(m kenari.Model) bool {
+				case mediaOK && !slices.ContainsFunc(mediaCat, func(m kenari.Model) bool {
 					return m.ID == cur && slices.Contains(m.Endpoints, map[string]string{"image": "images", "video": "videos"}[p])
 				}):
 					pv.Warning = modelpolicy.NotListed

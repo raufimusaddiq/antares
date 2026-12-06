@@ -73,6 +73,11 @@ type Config struct {
 	// It never reaches a browser, a log or a response.
 	KenariAPIKey Secret
 
+	// ModelsURL is the catalogue chat, summary and blog models are read from (default Kenari's). Images and videos are
+	// always read from Kenari. ModelsAPIKey is the optional Bearer key that catalogue wants; it never reaches a browser or a log.
+	ModelsURL    string
+	ModelsAPIKey Secret
+
 	// Automatic chat titles (internal/chat/title.go): an OpenAI-compatible endpoint, key and small model that
 	// write a chat's title from its first message. Without TitleAPIKey a title is the message's first words.
 	// The key is an inference key (the same kind every tenant profile is given); it never reaches a browser or a log.
@@ -201,6 +206,17 @@ func Load(getenv func(string) string) (Config, error) {
 	}
 	if raw := strings.TrimSpace(getenv("ANTARES_KENARI_API_KEY")); raw != "" {
 		c.KenariAPIKey = Secret(raw)
+	}
+	c.ModelsURL = "https://kenari.id/v1/models" // kenari.DefaultURL; config cannot import kenari
+	if raw := strings.TrimSpace(getenv("ANTARES_MODELS_URL")); raw != "" {
+		if u, err := url.Parse(raw); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+			problems = append(problems, "ANTARES_MODELS_URL must be an http(s) URL without credentials, query or fragment")
+		} else {
+			c.ModelsURL = raw
+		}
+	}
+	if raw := strings.TrimSpace(getenv("ANTARES_MODELS_API_KEY")); raw != "" {
+		c.ModelsAPIKey = Secret(raw)
 	}
 	if raw := strings.TrimSpace(getenv("ANTARES_TITLE_API_KEY")); raw != "" {
 		c.TitleAPIKey = Secret(raw)

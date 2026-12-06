@@ -73,8 +73,8 @@ func (a *Auth) mediaModelsView(r *http.Request) (mediaModelsView, error) {
 		Video:     mediaChoice{Current: video, Default: defaultVideoModel, Options: []mediaOption{}},
 		Catalogue: "unavailable",
 	}
-	if a.catalogue != nil {
-		if models, err := a.catalogue.List(r.Context()); err == nil {
+	if mc := a.mediaModelCatalogue(); mc != nil {
+		if models, err := mc.List(r.Context()); err == nil {
 			v.Catalogue = "ok"
 			v.Image.Options, v.Video.Options = textToMedia(models, "images"), textToMedia(models, "videos")
 		}

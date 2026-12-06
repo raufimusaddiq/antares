@@ -39,10 +39,11 @@ const (
 )
 
 const (
-	defaultAgentID       = "assistant"
-	defaultGatewayID     = "web:dashboard"
-	defaultContainerPref = "antares-nouride-"
-	defaultPort          = "18254"
+	defaultAgentID          = "assistant"
+	defaultGatewayID        = "web:dashboard"
+	defaultContainerPref    = "antares-nouride-"
+	defaultPort             = "18254"
+	defaultSoulInstructions = "Be helpful, accurate, and concise."
 
 	maxLine            = 256 << 10
 	maxEventData       = 128 << 10
@@ -113,6 +114,8 @@ type Client struct {
 
 	soulMu     sync.Mutex
 	soulHashes map[string][32]byte
+	soulLocks  map[string]*sync.Mutex
+	activeRuns map[string]map[string]int
 }
 
 // ClientOptions tunes timeouts, origin resolution, and transport overrides.
@@ -155,6 +158,8 @@ func NewClient(o ClientOptions) *Client {
 		maxStream:       o.StreamMax,
 		transcripts:     make(chan struct{}, maxTranscriptReads),
 		soulHashes:      make(map[string][32]byte),
+		soulLocks:       make(map[string]*sync.Mutex),
+		activeRuns:      make(map[string]map[string]int),
 	}
 	if c.call <= 0 {
 		c.call = callTimeout
@@ -408,12 +413,6 @@ func (c *Client) CreateRun(ctx context.Context, b Binding, r RunRequest) (string
 	}
 	chatID := chatIDFrom(r.SessionID)
 
-	if r.Instructions != "" {
-		if err := c.syncSoulIfChanged(ctx, b, r.Instructions); err != nil {
-			return "", err
-		}
-	}
-
 	var attachments []map[string]string
 	if len(r.Images) > 0 {
 		uploaded, err := c.uploadImages(ctx, b, r.Images)
@@ -421,6 +420,31 @@ func (c *Client) CreateRun(ctx context.Context, b Binding, r RunRequest) (string
 			return "", err
 		}
 		attachments = uploaded
+	}
+
+	pm := c.profileSoulLock(b.Profile)
+	pm.Lock()
+	defer pm.Unlock()
+
+	if r.Instructions != "" {
+		if err := c.syncSoulIfChangedLocked(ctx, b, r.Instructions); err != nil {
+			return "", err
+		}
+	} else if !c.hasActiveRunLocked(ctx, b) {
+		c.soulMu.Lock()
+		_, hadSoul := c.soulHashes[b.Profile]
+		c.soulMu.Unlock()
+		if !hadSoul {
+			c.seedSoulHashLocked(ctx, b)
+			c.soulMu.Lock()
+			_, hadSoul = c.soulHashes[b.Profile]
+			c.soulMu.Unlock()
+		}
+		if hadSoul {
+			if err := c.syncSoulIfChangedLocked(ctx, b, defaultSoulInstructions); err != nil {
+				return "", err
+			}
+		}
 	}
 
 	// Register approval watcher before dispatching so Nouride parks on approvals.
@@ -464,7 +488,9 @@ func (c *Client) CreateRun(ctx context.Context, b Binding, r RunRequest) (string
 	if out.ChatID != "" && ValidID(out.ChatID) {
 		chatID = out.ChatID
 	}
-	return fmt.Sprintf("nr.%s.%d", chatID, sinceSeq), nil
+	runID := fmt.Sprintf("nr.%s.%d", chatID, sinceSeq)
+	c.markRunActive(b.Profile, runID)
+	return runID, nil
 }
 
 func mapEffort(r string) string {
@@ -484,7 +510,138 @@ func mapEffort(r string) string {
 	}
 }
 
-func (c *Client) syncSoulIfChanged(ctx context.Context, b Binding, instructions string) error {
+func (c *Client) profileSoulLock(profile string) *sync.Mutex {
+	c.soulMu.Lock()
+	defer c.soulMu.Unlock()
+	if c.soulLocks == nil {
+		c.soulLocks = make(map[string]*sync.Mutex)
+	}
+	m, ok := c.soulLocks[profile]
+	if !ok {
+		m = &sync.Mutex{}
+		c.soulLocks[profile] = m
+	}
+	return m
+}
+
+const maxActiveRunProbeFailures = 3
+
+func (c *Client) markRunActive(profile, runID string) {
+	c.soulMu.Lock()
+	defer c.soulMu.Unlock()
+	if c.activeRuns == nil {
+		c.activeRuns = make(map[string]map[string]int)
+	}
+	runs := c.activeRuns[profile]
+	if runs == nil {
+		runs = make(map[string]int)
+		c.activeRuns[profile] = runs
+	}
+	runs[runID] = 0
+}
+
+func (c *Client) markRunDone(profile, runID string) {
+	c.soulMu.Lock()
+	defer c.soulMu.Unlock()
+	runs := c.activeRuns[profile]
+	if runs == nil {
+		return
+	}
+	delete(runs, runID)
+	if len(runs) == 0 {
+		delete(c.activeRuns, profile)
+	}
+}
+
+func (c *Client) resetRunProbeFailures(profile, runID string) {
+	c.soulMu.Lock()
+	defer c.soulMu.Unlock()
+	if runs := c.activeRuns[profile]; runs != nil {
+		if _, ok := runs[runID]; ok {
+			runs[runID] = 0
+		}
+	}
+}
+
+func (c *Client) noteRunProbeFailure(profile, runID string) bool {
+	c.soulMu.Lock()
+	defer c.soulMu.Unlock()
+	runs := c.activeRuns[profile]
+	if runs == nil {
+		return true
+	}
+	n, ok := runs[runID]
+	if !ok {
+		return true
+	}
+	n++
+	if n >= maxActiveRunProbeFailures {
+		delete(runs, runID)
+		if len(runs) == 0 {
+			delete(c.activeRuns, profile)
+		}
+		return true
+	}
+	runs[runID] = n
+	return false
+}
+
+func (c *Client) activeRunIDs(profile string) []string {
+	c.soulMu.Lock()
+	defer c.soulMu.Unlock()
+	runs := c.activeRuns[profile]
+	if len(runs) == 0 {
+		return nil
+	}
+	ids := make([]string, 0, len(runs))
+	for id := range runs {
+		ids = append(ids, id)
+	}
+	return ids
+}
+
+func (c *Client) hasActiveRunLocked(ctx context.Context, b Binding) bool {
+	ids := c.activeRunIDs(b.Profile)
+	for _, id := range ids {
+		st, err := c.GetRun(ctx, b, id)
+		if errors.Is(err, ErrRunGone) || (err == nil && st.Terminal()) {
+			continue
+		}
+		if err == nil {
+			c.resetRunProbeFailures(b.Profile, id)
+			return true
+		}
+		if c.noteRunProbeFailure(b.Profile, id) {
+			continue
+		}
+		return true
+	}
+	return false
+}
+
+func (c *Client) seedSoulHashLocked(ctx context.Context, b Binding) {
+	cctx, cancel := c.withTimeout(ctx)
+	defer cancel()
+	resp, err := c.do(cctx, b, http.MethodGet, "/api/control/agents/"+defaultAgentID+"/files/SOUL.md", nil, nil)
+	if err != nil {
+		return
+	}
+	var out struct {
+		Content string `json:"content"`
+	}
+	if err := readJSON(resp, &out, maxAPIResponse); err != nil || out.Content == "" {
+		return
+	}
+	sum := sha256.Sum256([]byte(out.Content))
+	c.soulMu.Lock()
+	if c.soulHashes == nil {
+		c.soulHashes = make(map[string][32]byte)
+	}
+	c.soulHashes[b.Profile] = sum
+	c.soulMu.Unlock()
+}
+
+func (c *Client) syncSoulIfChangedLocked(ctx context.Context, b Binding, instructions string) error {
 	content := "# SOUL\n\n" + strings.TrimSpace(instructions) + "\n"
 	sum := sha256.Sum256([]byte(content))
 
@@ -507,6 +664,9 @@ func (c *Client) syncSoulIfChanged(ctx context.Context, b Binding, instructions 
 	resp.Body.Close()
 
 	c.soulMu.Lock()
+	if c.soulHashes == nil {
+		c.soulHashes = make(map[string][32]byte)
+	}
 	c.soulHashes[b.Profile] = sum
 	c.soulMu.Unlock()
 
@@ -696,6 +856,7 @@ func (c *Client) GetRun(ctx context.Context, b Binding, runID string) (RunStatus
 	resp, err := c.do(cctx, b, http.MethodGet, "/api/control/sessions/"+url.PathEscape(sid)+"/live", nil, nil)
 	if err != nil {
 		if CodeOf(err) == CodeCapabilityNA {
+			c.markRunDone(b.Profile, runID)
 			return RunStatus{}, ErrRunGone
 		}
 		return RunStatus{}, err
@@ -722,7 +883,11 @@ func (c *Client) GetRun(ctx context.Context, b Binding, runID string) (RunStatus
 		if live.Turn.InputTokens > 0 || live.Turn.OutputTokens > 0 {
 			u = &Usage{Input: int64(live.Turn.InputTokens), Output: int64(live.Turn.OutputTokens), Model: live.Turn.Model}
 		}
-		return RunStatus{State: st, Output: out, Interrupted: intr, Usage: u}, nil
+		res := RunStatus{State: st, Output: out, Interrupted: intr, Usage: u}
+		if res.Terminal() {
+			c.markRunDone(b.Profile, runID)
+		}
+		return res, nil
 	}
 
 	// Fallback to /turns after the live turn settles and leaves /live.
@@ -745,6 +910,7 @@ func (c *Client) GetRun(ctx context.Context, b Binding, runID string) (RunStatus
 		return RunStatus{}, err
 	}
 	if len(turns.Turns) == 0 {
+		c.markRunDone(b.Profile, runID)
 		return RunStatus{}, ErrRunGone
 	}
 	last := turns.Turns[len(turns.Turns)-1]
@@ -757,7 +923,11 @@ func (c *Client) GetRun(ctx context.Context, b Binding, runID string) (RunStatus
 	if last.InputTokens > 0 || last.OutputTokens > 0 {
 		u = &Usage{Input: int64(last.InputTokens), Output: int64(last.OutputTokens), Model: last.Model}
 	}
-	return RunStatus{State: st, Output: out, Interrupted: intr, Usage: u}, nil
+	res := RunStatus{State: st, Output: out, Interrupted: intr, Usage: u}
+	if res.Terminal() {
+		c.markRunDone(b.Profile, runID)
+	}
+	return res, nil
 }
 
 // StopRun cancels any running turn for the chat via POST /api/control/stop.
@@ -776,7 +946,9 @@ func (c *Client) StopRun(ctx context.Context, b Binding, runID string) error {
 		return err
 	}
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
-	return resp.Body.Close()
+	err = resp.Body.Close()
+	c.markRunDone(b.Profile, runID)
+	return err
 }
 
 // SteerRun sends guidance into a currently running turn.
@@ -912,13 +1084,14 @@ func (c *Client) StreamEvents(ctx context.Context, b Binding, runID string, fn f
 		}
 		ev := Event{Name: name, Data: bytes.TrimSuffix(data, []byte("\n"))}
 		name, data = "", nil
+		terminal := Normalize(ev).Kind == KindTerminal
+		if terminal {
+			c.markRunDone(b.Profile, runID)
+		}
 		if err := fn(ev); err != nil {
 			return false, err
 		}
-		if Normalize(ev).Kind == KindTerminal {
-			return true, nil
-		}
-		return false, nil
+		return terminal, nil
 	}
 
 	for {

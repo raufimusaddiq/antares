@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -413,5 +414,348 @@ func TestAdvertisesAndRespondClarify(t *testing.T) {
 	}
 	if err := c.RespondClarify(context.Background(), b, "nr.chat1.0", "ask-1", nil, "yes"); CodeOf(err) != CodeCapabilityNA {
 		t.Fatalf("RespondClarify code = %q, want %s", CodeOf(err), CodeCapabilityNA)
+	}
+}
+
+func TestNormalizeTurnReplyTruncation(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		data string
+		want string
+	}{
+		{
+			name: "truncated",
+			data: `{"kind":"turn","data":{"phase":"end","status":"done","reply":"short","replyChars":5000}}`,
+			want: "",
+		},
+		{
+			name: "exact",
+			data: `{"kind":"turn","data":{"phase":"end","status":"done","reply":"exact","replyChars":5}}`,
+			want: "exact",
+		},
+		{
+			name: "absent_replyChars",
+			data: `{"kind":"turn","data":{"phase":"end","status":"done","reply":"plain"}}`,
+			want: "plain",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := Normalize(Event{Name: "message", Data: []byte(tc.data)})
+			if got.Kind != KindTerminal || got.Output != tc.want {
+				t.Fatalf("Normalize = %+v, want KindTerminal with Output=%q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestGetRunReturnsFullLongReplyFromTurns(t *testing.T) {
+	longReply := strings.Repeat("x", 5000)
+	sid := nourideSessionID("ant_s1")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/control/sessions/"+sid+"/live":
+			_, _ = w.Write([]byte(`{"turn":null}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/control/sessions/"+sid+"/turns":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"turns": []map[string]any{
+					{"status": "done", "reply": longReply, "model": "hy4-flash", "inputTokens": 100, "outputTokens": 1500},
+				},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	c := NewClient(ClientOptions{OriginFor: func(string) string { return srv.URL }})
+	b := Binding{Profile: "u_alice001", Key: "tok-a-secret-value-1234567890"}
+	st, err := c.GetRun(context.Background(), b, "nr.ant_s1.0")
+	if err != nil {
+		t.Fatalf("GetRun: %v", err)
+	}
+	if st.State != StateCompleted || len([]rune(st.Output)) != 5000 || st.Output != longReply {
+		t.Fatalf("GetRun = (state=%q len=%d), want completed with 5000 runes", st.State, len([]rune(st.Output)))
+	}
+}
+
+func newSoulFakeServer(t *testing.T, initialSoul string) (*httptest.Server, *string, *atomic.Int32) {
+	t.Helper()
+	var mu sync.Mutex
+	soul := initialSoul
+	var writes atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/control/agents/assistant/files/SOUL.md":
+			mu.Lock()
+			cur := soul
+			mu.Unlock()
+			_ = json.NewEncoder(w).Encode(map[string]string{"content": cur})
+		case r.Method == http.MethodPost && r.URL.Path == "/api/control/agents/assistant/files/SOUL.md":
+			var body struct {
+				Content string `json:"content"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			mu.Lock()
+			soul = body.Content
+			mu.Unlock()
+			writes.Add(1)
+			_, _ = w.Write([]byte(`{"ok":true}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/control/mcp":
+			_, _ = w.Write([]byte(`{"servers":[]}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/control/approvals":
+			_, _ = w.Write([]byte(`{"approvals":[]}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/control/events":
+			_, _ = w.Write([]byte(`{"latest":1}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/api/control/chat/send":
+			_, _ = w.Write([]byte(`{"chatId":"ant_s1"}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv, &soul, &writes
+}
+
+func TestCreateRunResetsSoulWhenIdle(t *testing.T) {
+	b := Binding{Profile: "u_alice001", Key: "tok-a-secret-value-1234567890"}
+
+	t.Run("in_process_custom_then_default", func(t *testing.T) {
+		srv, soul, _ := newSoulFakeServer(t, "")
+		c := NewClient(ClientOptions{OriginFor: func(string) string { return srv.URL }})
+		if _, err := c.CreateRun(context.Background(), b, RunRequest{SessionID: "ant_s1", Input: "check", Instructions: "blog-check v3"}); err != nil {
+			t.Fatalf("CreateRun with instructions: %v", err)
+		}
+		if !strings.Contains(*soul, "blog-check v3") {
+			t.Fatalf("SOUL.md = %q, want blog-check v3", *soul)
+		}
+		if _, err := c.CreateRun(context.Background(), b, RunRequest{SessionID: "ant_s1", Input: "plain chat"}); err != nil {
+			t.Fatalf("CreateRun reset soul: %v", err)
+		}
+		if !strings.Contains(*soul, defaultSoulInstructions) || strings.Contains(*soul, "blog-check v3") {
+			t.Fatalf("SOUL.md after empty Instructions = %q, want default reset", *soul)
+		}
+	})
+
+	t.Run("cross_restart_seeds_custom_and_resets", func(t *testing.T) {
+		srv, soul, writes := newSoulFakeServer(t, "# SOUL\n\nblog-check leftover\n")
+		c := NewClient(ClientOptions{OriginFor: func(string) string { return srv.URL }})
+		if _, err := c.CreateRun(context.Background(), b, RunRequest{SessionID: "ant_s1", Input: "plain chat"}); err != nil {
+			t.Fatalf("CreateRun: %v", err)
+		}
+		if writes.Load() != 1 || !strings.Contains(*soul, defaultSoulInstructions) {
+			t.Fatalf("writes=%d soul=%q, want 1 write resetting to default", writes.Load(), *soul)
+		}
+	})
+
+	t.Run("cross_restart_default_skips_write", func(t *testing.T) {
+		srv, _, writes := newSoulFakeServer(t, "# SOUL\n\n"+defaultSoulInstructions+"\n")
+		c := NewClient(ClientOptions{OriginFor: func(string) string { return srv.URL }})
+		if _, err := c.CreateRun(context.Background(), b, RunRequest{SessionID: "ant_s1", Input: "plain chat"}); err != nil {
+			t.Fatalf("CreateRun: %v", err)
+		}
+		if writes.Load() != 0 {
+			t.Fatalf("writes=%d, want 0 when SOUL.md is already default", writes.Load())
+		}
+	})
+}
+
+func TestCreateRunSkipsSoulResetWhileRunActive(t *testing.T) {
+	var mu sync.Mutex
+	soul := ""
+	var streamCalls atomic.Int32
+	var liveCalls atomic.Int32
+	sid1 := nourideSessionID("ant_s1")
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/api/control/agents/assistant/files/SOUL.md":
+			var body struct {
+				Content string `json:"content"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			mu.Lock()
+			soul = body.Content
+			mu.Unlock()
+			_, _ = w.Write([]byte(`{"ok":true}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/control/mcp":
+			_, _ = w.Write([]byte(`{"servers":[]}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/control/approvals":
+			_, _ = w.Write([]byte(`{"approvals":[]}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/control/events":
+			_, _ = w.Write([]byte(`{"latest":1}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/api/control/chat/send":
+			var body struct {
+				ChatID string `json:"chatId"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			_ = json.NewEncoder(w).Encode(map[string]string{"chatId": body.ChatID})
+		case r.Method == http.MethodPost && r.URL.Path == "/api/control/approvals/apr_1/allow-once":
+			_, _ = w.Write([]byte(`{"ok":true}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/control/sessions/"+sid1+"/live":
+			liveCalls.Add(1)
+			_, _ = w.Write([]byte(`{"turn":{"status":"running"}}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/control/events/stream":
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.WriteHeader(http.StatusOK)
+			if streamCalls.Add(1) == 1 {
+				// First stream drops before terminal event to simulate reconnect gap.
+				return
+			}
+			_, _ = w.Write([]byte("event: message\ndata: {\"seq\":2,\"kind\":\"turn\",\"data\":{\"phase\":\"end\",\"status\":\"done\",\"reply\":\"ok\"}}\n\n"))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	c := NewClient(ClientOptions{
+		OriginFor:  func(string) string { return srv.URL },
+		StreamIdle: 5 * time.Second,
+		StreamMax:  10 * time.Second,
+	})
+	b := Binding{Profile: "u_alice001", Key: "tok-a-secret-value-1234567890"}
+
+	runID, err := c.CreateRun(context.Background(), b, RunRequest{SessionID: "ant_s1", Input: "check", Instructions: "blog-check active"})
+	if err != nil {
+		t.Fatalf("CreateRun custom: %v", err)
+	}
+
+	// Window 1: after CreateRun returns, before StreamEvents is entered.
+	if _, err := c.CreateRun(context.Background(), b, RunRequest{SessionID: "ant_s2", Input: "before stream"}); err != nil {
+		t.Fatalf("CreateRun before stream: %v", err)
+	}
+	mu.Lock()
+	beforeStream := soul
+	mu.Unlock()
+	if !strings.Contains(beforeStream, "blog-check active") || liveCalls.Load() == 0 {
+		t.Fatalf("before stream: soul=%q liveCalls=%d, want active instruction preserved", beforeStream, liveCalls.Load())
+	}
+
+	// Window 2: between StreamEvents reconnect attempts (EOF without terminal event), plus SteerRun and RespondApproval.
+	if err := c.StreamEvents(context.Background(), b, runID, func(Event) error { return nil }); err != nil {
+		t.Fatalf("StreamEvents first attempt: %v", err)
+	}
+	if err := c.SteerRun(context.Background(), b, runID, "keep going"); err != nil {
+		t.Fatalf("SteerRun: %v", err)
+	}
+	if err := c.RespondApproval(context.Background(), b, runID, "apr_1", nil, "once"); err != nil {
+		t.Fatalf("RespondApproval: %v", err)
+	}
+	if _, err := c.CreateRun(context.Background(), b, RunRequest{SessionID: "ant_s2", Input: "between streams"}); err != nil {
+		t.Fatalf("CreateRun between streams: %v", err)
+	}
+	mu.Lock()
+	betweenStreams := soul
+	mu.Unlock()
+	if !strings.Contains(betweenStreams, "blog-check active") {
+		t.Fatalf("between streams: soul=%q, want active instruction preserved", betweenStreams)
+	}
+
+	// Window 3: after terminal event, markRunDone clears the run so no /live check is needed.
+	if err := c.StreamEvents(context.Background(), b, runID, func(Event) error { return nil }); err != nil {
+		t.Fatalf("StreamEvents terminal attempt: %v", err)
+	}
+	liveBeforeAfter := liveCalls.Load()
+	if _, err := c.CreateRun(context.Background(), b, RunRequest{SessionID: "ant_s2", Input: "after terminal"}); err != nil {
+		t.Fatalf("CreateRun after terminal: %v", err)
+	}
+	mu.Lock()
+	after := soul
+	mu.Unlock()
+	if !strings.Contains(after, defaultSoulInstructions) || strings.Contains(after, "blog-check active") {
+		t.Fatalf("SOUL.md after terminal = %q, want default reset", after)
+	}
+	if liveCalls.Load() != liveBeforeAfter {
+		t.Fatalf("expected 0 /live calls after terminal event, got %d", liveCalls.Load()-liveBeforeAfter)
+	}
+}
+
+func TestCreateRunPrunesStaleRunAfterRepeatedProbeErrors(t *testing.T) {
+	var mu sync.Mutex
+	soul := ""
+	var liveCalls atomic.Int32
+	sid1 := nourideSessionID("ant_s1")
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/api/control/agents/assistant/files/SOUL.md":
+			var body struct {
+				Content string `json:"content"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			mu.Lock()
+			soul = body.Content
+			mu.Unlock()
+			_, _ = w.Write([]byte(`{"ok":true}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/control/mcp":
+			_, _ = w.Write([]byte(`{"servers":[]}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/control/approvals":
+			_, _ = w.Write([]byte(`{"approvals":[]}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/control/events":
+			_, _ = w.Write([]byte(`{"latest":1}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/api/control/chat/send":
+			var body struct {
+				ChatID string `json:"chatId"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			_ = json.NewEncoder(w).Encode(map[string]string{"chatId": body.ChatID})
+		case r.Method == http.MethodGet && r.URL.Path == "/api/control/sessions/"+sid1+"/live":
+			liveCalls.Add(1)
+			http.Error(w, "boom", http.StatusInternalServerError)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	c := NewClient(ClientOptions{OriginFor: func(string) string { return srv.URL }})
+	b := Binding{Profile: "u_alice001", Key: "tok-a-secret-value-1234567890"}
+
+	if _, err := c.CreateRun(context.Background(), b, RunRequest{SessionID: "ant_s1", Input: "check", Instructions: "blog-check stale"}); err != nil {
+		t.Fatalf("CreateRun custom: %v", err)
+	}
+
+	// Calls 1 and 2 hit /live errors below maxActiveRunProbeFailures and preserve custom SOUL.md.
+	for i := 1; i <= 2; i++ {
+		if _, err := c.CreateRun(context.Background(), b, RunRequest{SessionID: "ant_s2", Input: "plain"}); err != nil {
+			t.Fatalf("CreateRun #%d: %v", i, err)
+		}
+		mu.Lock()
+		cur := soul
+		mu.Unlock()
+		if !strings.Contains(cur, "blog-check stale") {
+			t.Fatalf("call #%d: soul=%q, want blog-check stale preserved", i, cur)
+		}
+	}
+
+	// Call 3 reaches maxActiveRunProbeFailures, prunes the stale run, and resets SOUL.md.
+	if _, err := c.CreateRun(context.Background(), b, RunRequest{SessionID: "ant_s2", Input: "plain"}); err != nil {
+		t.Fatalf("CreateRun #3: %v", err)
+	}
+	mu.Lock()
+	afterPrune := soul
+	mu.Unlock()
+	if !strings.Contains(afterPrune, defaultSoulInstructions) || strings.Contains(afterPrune, "blog-check stale") {
+		t.Fatalf("after prune: soul=%q, want default reset", afterPrune)
+	}
+
+	// Call 4 must make 0 /live calls because the stale run was pruned.
+	beforeFourth := liveCalls.Load()
+	if _, err := c.CreateRun(context.Background(), b, RunRequest{SessionID: "ant_s2", Input: "plain"}); err != nil {
+		t.Fatalf("CreateRun #4: %v", err)
+	}
+	if liveCalls.Load() != beforeFourth {
+		t.Fatalf("expected 0 /live calls after prune, got %d", liveCalls.Load()-beforeFourth)
+	}
+}
+
+func TestDefaultSoulMatchesProvisioner(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "tools", "nouride-provisioner", "docker.go"))
+	if err != nil {
+		t.Fatalf("read provisioner docker.go: %v", err)
+	}
+	want := fmt.Sprintf("%q", "# SOUL\n\n"+defaultSoulInstructions+"\n")
+	if !strings.Contains(string(raw), want) {
+		t.Fatalf("tools/nouride-provisioner/docker.go does not contain %s", want)
 	}
 }
