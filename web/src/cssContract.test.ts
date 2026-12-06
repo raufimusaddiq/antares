@@ -86,8 +86,16 @@ describe("contrast the contract promises (WCAG AA 4.5:1 for text)", () => {
       });
     }
   }
-  it("dark text on the marker is not needed: the dark marker is a translucent block behind --ink", () => {
-    expect(dark["--marker-ink"]).toBe("var(--ink)");
+  it("uses --mark-ink for active Visualize pill contrast and overrides narrow/wide rail widths when collapsed", () => {
+    expect(css).toMatch(/var\(--mark-ink\)/);
+    expect(css).toMatch(/:root\[data-sidebar\]\s+\.chat-app\[data-sidebar="collapsed"\]/);
+  });
+  it("clips .chat-topbar (sr-only) on phones without display: none on .chat-topbar or .chat-topbar-title", () => {
+    const topbarRules = css.match(/\.chat-topbar\s*\{[^}]*\}/g) ?? [];
+    const titleRules = css.match(/\.chat-topbar-title\s*\{[^}]*\}/g) ?? [];
+    expect(topbarRules.length).toBeGreaterThanOrEqual(2);
+    for (const rule of [...topbarRules, ...titleRules]) expect(rule).not.toMatch(/display:\s*none/);
+    expect(topbarRules.some((r) => /position:\s*absolute/.test(r) && /clip:\s*rect\(0 0 0 0\)/.test(r))).toBe(true);
   });
 });
 
