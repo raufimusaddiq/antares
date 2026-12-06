@@ -53,6 +53,8 @@ jobs:
         run: go build ./...
       - name: Vet
         run: go vet ./...
+      - name: Architecture and invariant lints
+        run: go test -count=1 ./internal/archlint
       - name: Shards partition the suite
         run: scripts/go-shard.sh --check 4
       # tools/nouride-provisioner and tools/media-mcp are separate modules: ./... from root does not reach them.
