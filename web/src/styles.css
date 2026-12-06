@@ -459,8 +459,8 @@ pre.plain { white-space: pre-wrap; overflow-wrap: anywhere; }
 .composer button[type="submit"]:hover:not(:disabled) { background: color-mix(in srgb, var(--ink) 14%, var(--cobalt)); color: var(--cobalt-ink); }
 .composer button[type="submit"]:active:not(:disabled) { transform: translateY(1px); box-shadow: none; }
 .composer button[type="submit"]:disabled { background: var(--rail); color: var(--ink-2); border-color: var(--hair); box-shadow: none; }
-.composer [data-media="strip"], .composer [data-media="wait"], .composer [data-media="notice"] { flex: 1 0 100%; order: 0; margin: 0 0 0.25rem; }
-.composer .templates { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 0.35rem; margin: 0; padding: 0; list-style: none; }
+.composer [data-media="strip"], .composer [data-media="wait"], .composer [data-media="notice"] { flex: 0 0 auto; width: 100%; order: 0; margin: 0 0 0.25rem; }
+.composer .templates { flex: 0 0 auto; width: 100%; display: flex; flex-wrap: wrap; gap: 0.35rem; margin: 0; padding: 0; list-style: none; }
 .composer .templates button { padding: 0.2rem 0.6rem; font-size: 0.8125rem; }
 
 /* ---- virtual list: the note above the history is the first row of the log, in the flow -------- */
@@ -753,118 +753,136 @@ textarea:where(:not(.openui-root *)) { font-family: var(--font-ui); color: var(-
   .bar-toggle { order: 2; }
 }
 
-/* ---- phone layout (#138, restyled) -------------------------------------------------------
-   One header row (mark, address, Menu), a one-line conversation strip, the conversation, an Options toggle, one-row dock.
-   The header is a flex row here (it is display: contents on a wide screen), and the account actions open as a panel over the log. */
+/* ---- phone layout (#138, Concept 1 Refined Editorial mobile) ------------------------------
+   Unified edge-to-edge warm-linen header + action strip, calm editorial conversation with ghost
+   turn actions, organized Options sheet, and a modern 2-row composer card (auto-compacting to
+   a 1-row dock on short/landscape viewports). */
 @media (max-width: 40rem) {
-  .chat-app { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr); grid-template-areas: "bar" "side" "pane"; padding: max(0.5rem, env(safe-area-inset-top)) max(0.5rem, env(safe-area-inset-right)) max(0.5rem, env(safe-area-inset-bottom)) max(0.5rem, env(safe-area-inset-left)); gap: 0.25rem; }
+  .chat-app { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr); grid-template-areas: "bar" "side" "pane"; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); gap: 0; }
   .chat-app::before { display: none; }
-  /* The header's own z-index keeps its menu panel above the (later, positioned) log. */
-  .chat-app > .bar { grid-area: bar; display: flex; align-items: center; position: relative; z-index: 6; flex-wrap: nowrap; gap: 0.75rem; min-height: 2.75rem; padding: 0.25rem 0.5rem; background: var(--rail); border-radius: var(--r-md); }
-  .brand { padding: 0; font-size: 1.15rem; gap: 0.4rem; }
-  .brand svg:first-child { width: 1.75rem; height: 1.75rem; padding: 0.26rem; }
+  /* Unified edge-to-edge mobile top bar; its z-index keeps its menu popover above the log. */
+  .chat-app > .bar { grid-area: bar; display: flex; align-items: center; position: relative; z-index: 6; flex-wrap: nowrap; gap: 0.5rem; min-height: 2.75rem; padding: 0.35rem 0.75rem 0.1rem; background: var(--rail); border-radius: 0; }
+  .brand { padding: 0; font-size: 1.125rem; gap: 0.45rem; }
+  .brand > svg:first-child { width: 1.75rem; height: 1.75rem; padding: 0.25rem; border-radius: 8px; }
   .sidebar-toggle { display: none; }
   .chat-topbar { display: none; }
   .account { display: contents; }
   .quota-meter.quota-side { display: none; }
-  .quota-meter.quota-menu { display: grid; }
-  .who-am-i { flex: 1 1 0; }
-  .bar-toggle { display: inline-flex; flex: none; margin-left: auto; }
-  .bar-toggle[data-icon="chevron"]::after { transform: none; }
-  .bar-toggle[data-icon="chevron"][aria-expanded="true"]::after { transform: rotate(180deg); }
-  .bar-actions.open { top: calc(100% + 0.25rem); bottom: auto; left: 0; right: 0; }
+  .quota-meter.quota-menu { display: grid; padding: 0.5rem 0.75rem 0.65rem; margin-bottom: 0.25rem; border-bottom: 1px solid var(--hair); }
+  .who-am-i { flex: 1 1 0; max-width: 9rem; font-size: 0.78rem; color: var(--ink-2); }
+  button.bar-toggle { display: inline-flex; flex: none; margin-left: auto; min-height: 2.75rem; padding: 0 0.75rem; border: 5px solid transparent; background-clip: padding-box; background-color: var(--card); color: var(--ink); box-shadow: inset 0 0 0 1px var(--hair); border-radius: var(--r-pill); font-size: 0.825rem; font-weight: 500; }
+  button.bar-toggle:hover:not(:disabled), .side > button.chats-toggle:hover:not(:disabled), .side button.search-toggle:hover:not(:disabled), .composer button.viz-pill:hover:not(:disabled), .composer [data-intent]:hover:not(:disabled) { border-color: transparent; background-color: var(--card); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 28%, var(--hair)); }
+  button.bar-toggle[data-icon="chevron"]::after { transform: none; }
+  button.bar-toggle[data-icon="chevron"][aria-expanded="true"]::after { transform: rotate(180deg); }
+  .bar-actions.open { top: calc(100% + 0.3rem); bottom: auto; left: 0.65rem; right: 0.65rem; }
   .bar-actions .notify-panel { position: static; width: auto; }
-  /* The phone rail is one row of ways in: New chat, Search and Chats. The list itself opens as a drawer under them. */
-  .side { display: flex; align-items: center; gap: 0.4rem; overflow: hidden; padding: 0 0.25rem 0.35rem; border-bottom: 1px solid var(--hair); scrollbar-width: thin; scrollbar-color: var(--hair) transparent; }
+  /* Unified action strip seamlessly attached to the warm-linen header: New chat, Search and Chats. */
+  .side { display: flex; align-items: center; gap: 0.35rem; overflow: hidden; padding: 0.05rem 0.6rem 0.35rem; background: var(--rail); border-bottom: 1px solid var(--hair); scrollbar-width: thin; scrollbar-color: var(--hair) transparent; }
   .side > .rail-blogs { display: none; } /* a phone reaches the blog from the Menu, where the strip has no room for it */
   .side > span.rail-item { width: auto; min-height: 2.75rem; padding: 0 0.6rem; }
-  .side > button, .chats-toggle, .search-toggle { flex: none; width: auto; min-height: 2.75rem; margin: 0; padding: 0 0.6rem; border: 6px solid transparent; background-clip: padding-box; border-radius: var(--r-pill); }
+  .side > button, .side button.chats-toggle, .side button.search-toggle { flex: none; width: auto; min-height: 2.75rem; margin: 0; padding: 0 0.7rem; border: 5px solid transparent; background-clip: padding-box; border-radius: var(--r-pill); font-size: 0.85rem; }
   .side > button { background-color: var(--cobalt); color: var(--cobalt-ink); box-shadow: none; }
-  .side > button[data-icon]::before { width: 1.15rem; height: 1.15rem; margin-right: 0.3rem; }
-  .side > button.chats-toggle { display: inline-flex; margin-left: auto; background: var(--card); color: var(--ink); box-shadow: inset 0 0 0 1px var(--hair); }
-  .search-toggle { background: var(--card); color: var(--ink); box-shadow: inset 0 0 0 1px var(--hair); }
-  /* On the narrowest phones the three ways in give up a little padding so none is cut off. */
+  .side > button[data-icon]::before { width: 1.05rem; height: 1.05rem; margin-right: 0.3rem; }
+  .side > button.chats-toggle { display: inline-flex; margin-left: auto; background-color: var(--card); color: var(--ink); border-color: transparent; box-shadow: inset 0 0 0 1px var(--hair); font-weight: 500; }
+  .side button.search-toggle { display: inline-flex; background-color: var(--card); color: var(--ink); border-color: transparent; box-shadow: inset 0 0 0 1px var(--hair); font-weight: 500; }
+  /* Hide stray status labels ("No conversations yet.") while the Chats drawer is closed. */
+  .side:not(:has(> ul.open)) > .label { display: none; }
+  /* On narrow phones tighten strip padding so New chat, Search and Chats never clip. */
   @media (max-width: 400px) {
-    .side { gap: 0.1rem; }
-    .side > button, .chats-toggle, .search-toggle { padding: 0 0.3rem; border-width: 3px; }
+    .side { gap: 0.1rem; padding-inline: 0.45rem; }
+    .side > button, .side button.chats-toggle, .side button.search-toggle { padding: 0 0.5rem; border-width: 4px; }
     .side > button[data-icon]::before { margin-right: 0.2rem; }
     .chats-toggle::after { margin-left: 0.15rem; }
   }
-  @media (max-width: 340px) {
-    .side > button, .chats-toggle, .search-toggle { padding: 0 0.15rem; font-size: 0.9rem; }
+  @media (max-width: 355px) {
+    .who-am-i { display: none; }
   }
-  .side .label { flex: 1 1 0; min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  /* The conversation list is a drawer, not a sideways strip: a vertical list with its own scrolling, rows as on a
-     wide screen. It is closed until Chats is pressed, and a chosen conversation closes it. */
+  @media (max-width: 340px) {
+    .side > button, .side button.chats-toggle, .side button.search-toggle { padding: 0 0.35rem; border-width: 3px; font-size: 0.825rem; }
+  }
+  .side .label { flex: 1 1 0; min-width: 0; margin: 0.25rem 0.25rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* Elevated Chats drawer: clean card surface with full 44px rows and clear actions button. */
   .side > ul { display: none; }
-  .side:has(> ul.open) { display: block; max-height: 70dvh; overflow: hidden auto; overscroll-behavior: contain; }
+  .side:has(> ul.open) { display: block; max-height: 70dvh; padding: 0.45rem 0.75rem 0.75rem; background: var(--card); box-shadow: var(--hard); overflow: hidden auto; overscroll-behavior: contain; }
   .side:has(> ul.open) > :is(button:not(.quiet), .rail-blogs, .search) { display: none; }
-  .side > ul.open { display: grid; gap: 0.25rem; margin: 0; }
-  .side > ul.open::before { display: block; }
-  .side > ul.open > li { flex: none; max-width: 100%; gap: 0.1rem; }
+  .side > ul.open { display: grid; gap: 0.2rem; margin: 0.25rem 0 0; }
+  .side > ul.open::before { display: block; margin-top: 0.35rem; }
+  .side > ul.open > li { flex: none; max-width: 100%; gap: 0.15rem; }
+  .side > ul.open > li > .item.current { background: var(--rail); border-color: var(--hair); box-shadow: none; }
   .side > ul.open > li > button.row-more { display: inline-flex; }
   /* "Show more" belongs to the list, so it opens with it (the strip holds the three ways in and nothing else). */
   .side:not(:has(> ul.open)) > button.quiet:not(.chats-toggle) { display: none; }
   .side .archive button.row-more { border: 0; background-clip: padding-box; }
   /* An open archive takes the strip, like an open search: the toggle and the archived list, one under the other. */
-  .side:has(.archive) { display: block; max-height: 45dvh; overflow: hidden auto; }
+  .side:has(.archive) { display: block; max-height: 45dvh; padding: 0.5rem 0.75rem 0.75rem; background: var(--card); box-shadow: var(--hard); overflow: hidden auto; }
   .side:has(.archive) > :not(.archive):not(.sr):not(.row-menu):not(.scrim) { display: none; }
   .side li.archive-toggle button { white-space: nowrap; }
-  .side .archive ul { display: grid; gap: 0.3rem; margin: 0; overflow: visible; }
+  .side .archive ul { display: grid; gap: 0.25rem; margin: 0; overflow: visible; }
   .side .archive ul::before { display: block; }
   .side .archive li { flex: none; max-width: 100%; }
-  .search-toggle { display: inline-flex; }
   /* A phone shows no desktop-style scrollbars: the list and the log still scroll by touch. */
   .side, .log { scrollbar-width: none; }
   .side::-webkit-scrollbar, .log::-webkit-scrollbar { display: none; }
-  .who-am-i { max-width: 9rem; }
   .search { flex: none; width: auto; margin: 0; }
   .search-body { display: none; }
   .search.open { width: 100%; }
-  .search.open .search-body { display: block; flex: 1 1 100%; width: 100%; min-width: 0; }
+  .search.open .search-body { display: block; flex: 1 1 100%; width: 100%; min-width: 0; margin-top: 0.35rem; }
   .search.open input[type="search"], .search.open .search-results button.hit { max-width: 100%; }
-  .side:has(.search.open) { display: block; max-height: 45dvh; overflow: hidden auto; }
+  .side:has(.search.open) { display: block; max-height: 45dvh; padding: 0.45rem 0.75rem 0.75rem; background: var(--card); box-shadow: var(--hard); overflow: hidden auto; }
   .side:has(.search.open) > :not(.search) { display: none; }
   .search-filters label { display: inline-flex; align-items: center; gap: 0.5rem; min-height: 2.75rem; }
   .search-filters input[type="checkbox"] { width: 1.5rem; height: 1.5rem; }
   .chat-app .search input[type="search"] { min-height: 2.75rem; }
-  .pane { gap: 0.25rem; padding: 0.25rem 0.5rem 0; }
-  .log { --log-pad: 0.5rem; }
-  /* The note above the history is in the flow, so it scrolls away with the history. */
-  .hero { padding: 1.5rem 1.25rem 1.25rem; min-height: 0; margin: auto 0 0.75rem; }
+  /* Reading column: clean horizontal breathing room and calm ghost turn actions. */
+  .pane { gap: 0.1rem; padding: 0; }
+  .log { --log-pad: 0.85rem; }
+  .hero { width: calc(100% - 1.5rem); padding: 1.5rem 1.25rem 1.25rem; min-height: 0; margin: auto auto 0.85rem; }
   .hero-text { font-size: 1.65rem; }
-  .turn.user { max-width: 100%; }
-  .turn.user :is(p, .plain) { font-size: 1rem; }
-  .turn.assistant h1:not(.who) { font-size: 1.45rem; }
-  .turn.assistant h2:not(.who) { font-size: 1.25rem; }
-  .composer-chips { flex-wrap: nowrap; gap: 0.6rem; margin: 0.35rem 0 0.45rem; padding-inline: 0.25rem; }
+  .turn { margin-bottom: 0.35rem; }
+  .turn.user { max-width: 100%; margin: 1.1rem auto 0.35rem; }
+  .turn.user :is(p, .plain) { font-size: 0.96875rem; }
+  .turn.assistant { font-size: 0.96875rem; line-height: 1.65; }
+  .turn.assistant h1:not(.who) { font-size: 1.4rem; }
+  .turn.assistant h2:not(.who) { font-size: 1.2rem; }
+  /* Calm ghost turn actions on mobile: full 44px touch targets without heavy bordered boxes. */
+  .turn-controls { gap: 0 0.25rem; margin: 0.1rem 0 0; }
+  .turn-control button, .turn-controls > button { background: transparent; border-color: transparent; box-shadow: none; color: var(--ink-2); padding: 0 0.45rem; font-size: 0.78rem; border-radius: var(--r-sm); }
+  .turn-controls > button:hover:not(:disabled), .turn-controls > button:active:not(:disabled), .turn-control button:hover:not(:disabled) { background: var(--rail); color: var(--ink); border-color: transparent; }
+  /* Compact Options + Model strip directly above the mobile composer card. */
+  .composer-chips { flex-wrap: nowrap; gap: 0.35rem; width: calc(100% - 1.3rem); margin: 0.1rem auto 0.15rem; padding-inline: 0.25rem; }
   .composer-chips > * { flex: 0 1 auto; min-width: 0; white-space: nowrap; }
   .composer-chips > .extras-toggle, .composer-chips > .jump-slot { flex: none; }
-  .composer-chips summary, .composer-chips button { min-height: 1.6rem; font-size: 0.75rem; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+  .composer-chips summary, .composer-chips button { min-height: 2.75rem; font-size: 0.78rem; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
   .composer-chips button[data-chip] { display: block; text-align: left; }
   .composer-chips > button[data-chip="usage"] { display: none; }
-  .extras.open { max-height: 40dvh; margin: 0.25rem 0 0.65rem; padding: 0.75rem 0.85rem 0.85rem; }
-  /* Composer on phone: compact 1-row dock so the conversation keeps maximum height. */
-  .composer { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 0.25rem; padding: 0.3rem 0.4rem; margin-bottom: 0.5rem; border-radius: 22px; box-shadow: var(--hard-sm); }
-  .composer-bar, .composer-bar-left, .composer-bar-right { display: contents; }
-  .composer button.viz-pill { display: none; }
-  .composer textarea { order: 3; flex: 1 1 6rem; width: auto; padding: 0.5rem 0.4rem; resize: none; min-height: 2.75rem; max-height: min(7rem, 16dvh); }
-  .composer button.quiet { order: 1; flex: 0 0 2.75rem; width: 2.75rem; padding: 0; background: transparent; border-color: transparent; }
-  .composer button.quiet .btn-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; }
-  .composer button.quiet[data-icon]::before { width: 1.35rem; height: 1.35rem; margin: 0; color: var(--ink); }
-  .composer button[type="submit"] { order: 4; flex: 0 0 auto; padding: 0 1rem; font-size: 0.9375rem; }
-  .composer .templates { order: 5; }
-  .composer:has([data-intent]) textarea { order: 0; flex: 1 0 100%; padding-inline: 0.75rem; }
-  .composer [data-intent] { order: 4; flex: 0 0 auto; padding-inline: 0.9rem; }
-  .composer :not([data-intent]) + [data-intent] { margin-left: auto; }
+  /* Organized Options sheet on mobile. */
+  .extras.open { width: calc(100% - 1.3rem); max-height: 42dvh; margin: 0.15rem auto 0.45rem; padding: 0.85rem 0.95rem 0.9rem; border-radius: var(--r-lg); }
+  .extras.open button.quiet, .extras.open .export button, .extras.open .share > button { background: var(--canvas); border-radius: var(--r-sm); padding: 0 0.85rem; }
+  .extras.open details { padding-top: 0.35rem; border-top: 1px solid var(--hair); }
+  /* Modern 2-row elevated composer card on portrait phones: full-width input on Row 1,
+     Attach / Camera / 1-tap Visualize + primary cobalt Send on Row 2. */
+  .composer { flex-direction: column; flex-wrap: nowrap; align-items: stretch; gap: 0.15rem; width: calc(100% - 1.3rem); max-width: none; margin: 0 auto max(0.5rem, env(safe-area-inset-bottom)); padding: 0.45rem 0.6rem 0.3rem; border-radius: 20px; background: var(--card); border: 1px solid var(--hair); box-shadow: var(--hard); }
+  .composer textarea { width: 100%; min-width: 0; padding: 0.4rem 0.35rem 0.15rem; font-size: 1rem; line-height: 1.45; resize: none; min-height: 2.75rem; max-height: min(7rem, 16dvh); }
+  .composer-bar { display: flex; flex-wrap: nowrap; align-items: center; justify-content: space-between; gap: 0.25rem; padding-top: 0; }
+  .composer-bar-left, .composer-bar-right { display: flex; flex-wrap: nowrap; align-items: center; gap: 0.1rem; }
+  .composer button.quiet[data-icon] { flex: 0 0 2.75rem; width: 2.75rem; min-width: 2.75rem; min-height: 2.75rem; padding: 0; background: transparent; border: 0; border-radius: var(--r-pill); }
+  .composer button.quiet[data-icon]:hover:not(:disabled) { background: var(--rail); }
+  .composer button.quiet[data-icon] .btn-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; }
+  .composer button.quiet[data-icon]::before { width: 1.3rem; height: 1.3rem; margin: 0; color: var(--ink-2); }
+  .composer button.viz-pill { display: inline-flex; flex: 0 0 auto; width: auto; min-height: 2.75rem; padding: 0 0.7rem; border: 5px solid transparent; background-clip: padding-box; background-color: var(--canvas); color: var(--ink-2); box-shadow: inset 0 0 0 1px var(--hair); border-radius: var(--r-pill); font-size: 0.8rem; font-weight: 500; }
+  .composer button.viz-pill.on { background-color: color-mix(in srgb, var(--mark) 18%, var(--card)); color: var(--ink); border-color: transparent; box-shadow: inset 0 0 0 1px var(--mark); font-weight: 600; }
+  .composer button[type="submit"] { flex: 0 0 auto; min-height: 2.75rem; padding: 0 0.95rem; border: 4px solid transparent; background-clip: padding-box; border-radius: var(--r-pill); font-size: 0.9rem; box-shadow: none; }
+  .composer [data-intent] { flex: 0 0 auto; min-height: 2.75rem; padding: 0 0.85rem; border: 4px solid transparent; background-clip: padding-box; background-color: var(--canvas); color: var(--ink); box-shadow: inset 0 0 0 1px var(--hair); border-radius: var(--r-pill); font-size: 0.85rem; font-weight: 600; }
   .composer:has([data-intent]) button[type="submit"] { display: none; }
-  .composer [data-steer], .composer [data-queue] { order: 6; flex: 1 0 100%; padding: 0 0.75rem 0.25rem; }
+  .composer [data-steer], .composer [data-queue] { flex: 0 0 auto; width: 100%; padding: 0 0.35rem 0.2rem; }
 }
-@media (max-width: 23.75rem) {
+@media (max-width: 22rem) {
+  .log { --log-pad: 0.55rem; }
+  .composer { width: calc(100% - 0.8rem); padding: 0.35rem 0.45rem 0.25rem; }
+  .composer-chips, .extras.open { width: calc(100% - 0.8rem); }
+  .composer button.viz-pill { display: none; }
   .composer button[type="submit"] .icon { display: none; }
-  .pane { padding: 0 0.4rem; }
-  .composer button[type="submit"] { padding: 0 0.5rem; }
-  .composer { padding: 0.2rem 0.15rem; gap: 0; }
+  .composer button[type="submit"] { padding: 0 0.75rem; }
 }
 /* Narrow desktop window (641-928px): keep 2-row composer compact by collapsing Attach/Camera labels to icons. */
 @media (min-width: 40.01rem) and (max-width: 58rem) {
@@ -873,19 +891,27 @@ textarea:where(:not(.openui-root *)) { font-family: var(--font-ui); color: var(-
   .composer button.quiet[data-icon]::before { width: 1.2rem; height: 1.2rem; margin: 0; }
 }
 
-/* A short viewport (the on-screen keyboard is up, or the phone is on its side): everything stays reachable (header, New chat,
-   Search, the conversation chips, Options, the composer with Attach / Take photo / Send); spacing and the log's reserved space
-   shrink and the composer's buttons share one row, so it still fits. Not keyed on orientation: a keyboard can make a portrait
-   viewport wider than it is tall. */
+/* A short viewport (the on-screen keyboard is up on a small phone, or the phone is on its side):
+   smoothly compacts the composer into a 1-row dock so the conversation keeps maximum reading height. */
 @media (max-width: 40rem) and (max-height: 32rem) {
-  .chat-app { gap: 0; padding-top: max(0.125rem, env(safe-area-inset-top)); padding-bottom: max(0.125rem, env(safe-area-inset-bottom)); }
+  .chat-app { gap: 0; }
   .chat-app > .bar { min-height: 2.75rem; padding-block: 0; }
   .side { padding-block: 0; }
   .pane { gap: 0; }
-  .log { --log-pad: 0.25rem; }
+  .log { --log-pad: 0.45rem; }
   .vstatus { padding: 0; }
-  .composer { padding: 0.25rem; gap: 0.25rem; }
-  .composer textarea { max-height: max(2.75rem, 12dvh); min-height: 2.75rem; padding-block: 0.25rem; }
+  .composer-chips { margin: 0 auto; }
+  .composer { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 0.15rem; padding: 0.2rem 0.35rem; margin-bottom: 0.3rem; border-radius: 22px; box-shadow: var(--hard-sm); }
+  .composer-bar, .composer-bar-left, .composer-bar-right { display: contents; }
+  .composer button.viz-pill { display: none; }
+  .composer textarea { order: 3; flex: 1 1 6rem; width: auto; max-height: max(2.75rem, 12dvh); min-height: 2.75rem; padding: 0.25rem 0.35rem; }
+  .composer button.quiet[data-icon] { order: 1; }
+  .composer button[type="submit"] { order: 4; padding: 0 0.75rem; }
+  .composer .templates { order: 5; }
+  .composer:has([data-intent]) textarea { order: 0; flex: 1 0 100%; padding-inline: 0.5rem; }
+  .composer [data-intent] { order: 4; }
+  .composer :not([data-intent]) + [data-intent] { margin-left: auto; }
+  .composer [data-steer], .composer [data-queue] { order: 6; }
   .side:has(.search.open) { max-height: 35dvh; }
   /* An attached image keeps its name, type, size and Remove, on one compact row that scrolls sideways. */
   .composer [data-media="strip"] { flex-wrap: nowrap; overflow-x: auto; margin: 0; flex: 1 0 100%; gap: 0.25rem; }
