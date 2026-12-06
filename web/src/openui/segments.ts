@@ -3,10 +3,10 @@
 // the OpenUI runtime (react-lang, zod, the component library) is only fetched
 // when a message actually contains an OpenUI block (PRD PERF-001 item 4).
 //
-// An OpenUI block is a fenced block whose info string is `openui`,
-// `openui-lang`, `ui`, `text`, or empty (untagged) when its body parses as an
-// OpenUI program. Anything else, including an `openui` fence nested in
-// another code fence, is ordinary Markdown.
+// An OpenUI block is a fenced block whose info string is `openui` or
+// `openui-lang`, or whose info string is `ui`, `text`, or empty (untagged)
+// when its body starts with `root = Card(`. Anything else, including an
+// `openui` fence nested in another code fence, is ordinary Markdown.
 
 export type Segment = { kind: "md"; text: string } | { kind: "openui"; source: string; closed: boolean };
 

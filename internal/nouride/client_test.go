@@ -776,6 +776,10 @@ func TestBlogCheckAgentRoutingAndFallback(t *testing.T) {
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"status": "ok", "agents": agents})
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/files/SOUL.md"):
+			if !hasBlogCheck && strings.Contains(r.URL.Path, "/agents/blog-check/") {
+				http.NotFound(w, r)
+				return
+			}
 			sawSoulPaths = append(sawSoulPaths, r.URL.Path)
 			_, _ = io.WriteString(w, `{"ok":true}`)
 		case r.Method == http.MethodGet && r.URL.Path == "/api/control/mcp":
@@ -788,6 +792,10 @@ func TestBlogCheckAgentRoutingAndFallback(t *testing.T) {
 			var in map[string]any
 			_ = json.NewDecoder(r.Body).Decode(&in)
 			if a, _ := in["agent"].(string); a != "" {
+				if !hasBlogCheck && a == "blog-check" {
+					http.NotFound(w, r)
+					return
+				}
 				sawAgents = append(sawAgents, a)
 			}
 			cid, _ := in["chatId"].(string)
@@ -846,10 +854,9 @@ func TestBlogCheckAgentRoutingAndFallback(t *testing.T) {
 		t.Fatalf("statusCalls = %d, want 1 (positive hasAgent should be cached)", statusCalls)
 	}
 
-	// Fallback when another container has not been rotated yet (no blog-check agent).
+	// If blog-check disappears while cached on the same profile, 404 invalidates the cache and falls back to assistant.
 	hasBlogCheck = false
-	bUnrotated := Binding{Profile: "u_alice002", Key: "tok-456"}
-	runID2, err := c.CreateRun(ctx, bUnrotated, RunRequest{
+	runID2, err := c.CreateRun(ctx, b, RunRequest{
 		SessionID:    "ant_def",
 		Agent:        AgentBlogCheck,
 		Input:        "check post",
@@ -863,6 +870,21 @@ func TestBlogCheckAgentRoutingAndFallback(t *testing.T) {
 	}
 	if sawAgents[2] != "assistant" {
 		t.Fatalf("fallback agent = %q, want assistant", sawAgents[2])
+	}
+
+	// Next call on the same profile re-queries /api/control/status instead of hitting a stale cache.
+	if _, err := c.CreateRun(ctx, b, RunRequest{
+		SessionID: "ant_ghi",
+		Agent:     AgentBlogCheck,
+		Input:     "check post again",
+	}); err != nil {
+		t.Fatalf("CreateRun post-invalidation: %v", err)
+	}
+	if statusCalls != 2 {
+		t.Fatalf("statusCalls = %d, want 2 after cache invalidation", statusCalls)
+	}
+	if sawAgents[3] != "assistant" {
+		t.Fatalf("post-invalidation agent = %q, want assistant", sawAgents[3])
 	}
 }
 

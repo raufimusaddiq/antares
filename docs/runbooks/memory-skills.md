@@ -27,10 +27,12 @@ show memory anyway, view only, the way the helper already serves skills and gene
 
 ## Skills
 
-The list is the `skills` part of `GET /api/capabilities`, which reads the caller's container `GET /api/control/skills`
-(name, description, category; `internal/nouride/capabilities.go`). Searchable in the browser. Native Nouride skill
-creation and deletion routes are also wired through `internal/nouride/memory.go` (`POST /api/control/skills` and
-`DELETE /api/control/skills/{name}`).
+The list is the `skills` part of `GET /api/capabilities`, built by `(*Client).Skills` (`internal/nouride/memory.go`)
+and consumed by `internal/nouride/discovery.go`, which reads `GET /api/control/agents/assistant/skills` and falls back to
+`GET /api/control/skills` (name, description, category, enabled/toggleable). Searchable in the browser. Per-skill
+enable/disable is handled by `POST /api/me/skills/{skillName}` (`toggleSkill` in `internal/chat/handlers.go`), which
+calls `(*Client).SetSkillEnabled` (`POST /api/control/skills/{name}/agents/assistant` in `internal/nouride/memory.go`).
+There is no skill creation or deletion route.
 
 ## Personal instructions
 
