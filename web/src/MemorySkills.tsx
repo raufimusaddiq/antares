@@ -1,6 +1,6 @@
 import { Panel } from "./Panel";
 import { useEffect, useRef, useState } from "react";
-import { describeCode, getCapabilities, getMemory, getPersonality, putPersonality, type Inventory, type Memory } from "./chatApi";
+import { deleteMemoryEpisode, describeCode, getCapabilities, getMemory, getPersonality, putMemory, putPersonality, toggleSkill, type Inventory, type Memory } from "./chatApi";
 
 // Memory & Skills (#111, PRD §26.1 Memory/knowledge and Persona, KNOW-001..007). Everything here is the caller's own
 // workspace: what the assistant remembers (read only, #248: read from the workspace by the provisioning helper, as
@@ -20,6 +20,11 @@ export function MemorySkillsPanel({ page = false }: { page?: boolean } = {}) {
   const [max, setMax] = useState(2000);
   const [status, setStatus] = useState("");
   const [saving, setSaving] = useState(false);
+  const [editingMem, setEditingMem] = useState(false);
+  const [memDraft, setMemDraft] = useState("");
+  const [memSaving, setMemSaving] = useState(false);
+  const [memStatus, setMemStatus] = useState("");
+  const [skillBusy, setSkillBusy] = useState("");
   const seq = useRef(0); // orders reads and writes of the instructions: only the newest one's answer is applied
   const savingRef = useRef(false);
 
@@ -78,6 +83,43 @@ export function MemorySkillsPanel({ page = false }: { page?: boolean } = {}) {
     } else setStatus(`Not saved: ${describeCode(r.code)}`);
   };
 
+  const saveMemory = async () => {
+    setMemSaving(true);
+    setMemStatus("Saving notes…");
+    const r = await putMemory(memDraft);
+    setMemSaving(false);
+    if (r.ok) {
+      setMemory(r.value);
+      setEditingMem(false);
+      setMemStatus("Memory notes saved.");
+    } else {
+      setMemStatus(`Not saved: ${describeCode(r.code)}`);
+    }
+  };
+
+  const forgetEpisode = async (id: string) => {
+    if (!window.confirm("Forget this remembered session? This cannot be undone.")) return;
+    const r = await deleteMemoryEpisode(id);
+    if (r.ok) {
+      setMemory((prev) => (prev ? { ...prev, episodes: (prev.episodes ?? []).filter((ep) => ep.id !== id) } : prev));
+      setMemStatus("Session forgotten.");
+    } else {
+      setMemStatus(describeCode(r.code));
+    }
+  };
+
+  const onToggleSkill = async (name: string, next: boolean) => {
+    setSkillBusy(name);
+    const r = await toggleSkill(name, next);
+    setSkillBusy("");
+    if (r.ok) {
+      const refreshed = await getCapabilities();
+      if (refreshed.ok) setInv(refreshed.value);
+    } else {
+      setInvError(describeCode(r.code));
+    }
+  };
+
   const skillsRow = inv?.capabilities.find((c) => c.id === "skills");
   const q = query.trim().toLowerCase();
   const skills = (inv?.skills ?? []).filter((s) => !q || `${s.name} ${s.category} ${s.description}`.toLowerCase().includes(q));
@@ -95,9 +137,57 @@ export function MemorySkillsPanel({ page = false }: { page?: boolean } = {}) {
             <>
               <MemoryList title="About you" entries={memory.user} partial={memory.partial.includes("user")} empty="Nothing remembered about you yet." />
               <MemoryList title="The assistant's notes" entries={memory.memory} partial={memory.partial.includes("memory")} empty="No notes yet." />
+              {memory.editable && !editingMem && (
+                <button
+                  type="button"
+                  className="quiet"
+                  onClick={() => {
+                    setMemDraft(memory.raw ?? "");
+                    setEditingMem(true);
+                    setMemStatus("");
+                  }}
+                >
+                  Edit notes
+                </button>
+              )}
+              {editingMem && (
+                <div className="memory-editor">
+                  <label>
+                    Memory notes (Markdown)
+                    <textarea value={memDraft} maxLength={32768} readOnly={memSaving} onChange={(e) => setMemDraft(e.target.value)} />
+                  </label>
+                  <div className="actions">
+                    <button type="button" disabled={memSaving} onClick={() => void saveMemory()}>
+                      Save notes
+                    </button>{" "}
+                    <button type="button" className="quiet" disabled={memSaving} onClick={() => setEditingMem(false)}>
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              )}
+              {(memory.episodes ?? []).length > 0 && (
+                <>
+                  <h4>Recent remembered sessions</h4>
+                  <ul className="memory-episodes">
+                    {(memory.episodes ?? []).map((ep) => (
+                      <li key={ep.id}>
+                        <div>
+                          {ep.date && <span className="label">{ep.date} · </span>}
+                          <span>{ep.summary || "(No summary)"}</span>
+                        </div>
+                        <button type="button" className="quiet" onClick={() => void forgetEpisode(ep.id)}>
+                          Forget
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              )}
+              {memStatus && <p role="status">{memStatus}</p>}
             </>
           )}
-          <p className="label">Read-only. The assistant adds and updates these itself as you chat. To change or remove one, ask it in a chat.</p>
+          <p className="label">The assistant updates memory as you chat; you can also edit its notes or forget sessions above.</p>
 
           <h3>Skills</h3>
           {invError ? (
@@ -116,15 +206,30 @@ export function MemorySkillsPanel({ page = false }: { page?: boolean } = {}) {
               ) : (
                 <ul className="skills">
                   {skills.map((s) => (
-                    <li key={s.name}>
-                      <strong>{s.name}</strong>
-                      {s.category && <span className="label"> · {s.category}</span>}
+                    <li key={s.name} className="skill-row">
+                      <div className="skill-head">
+                        <div>
+                          <strong>{s.name}</strong>
+                          {s.category && <span className="label"> · {s.category}</span>}
+                        </div>
+                        {s.toggleable && typeof s.enabled === "boolean" && (
+                          <button
+                            type="button"
+                            className="quiet"
+                            aria-pressed={s.enabled}
+                            disabled={skillBusy === s.name}
+                            onClick={() => void onToggleSkill(s.name, !s.enabled)}
+                          >
+                            {s.enabled ? `Disable ${s.name}` : `Enable ${s.name}`}
+                          </button>
+                        )}
+                      </div>
                       {s.description && <p>{s.description}</p>}
                     </li>
                   ))}
                 </ul>
               )}
-              <p className="label">Read-only: skills are installed and removed by the operator.</p>
+              {!skills.some((s) => s.toggleable) && <p className="label">Read-only: skills are installed and removed by the operator.</p>}
             </>
           )}
 

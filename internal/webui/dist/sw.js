@@ -1,7 +1,7 @@
-const CACHE = "antares-public-ebea895674bb3d5ea577265d32dafdb77a5a65ff293912070191fe93b63539e3";
-const PUBLIC = ["/offline.html","/assets/index-C0ImsiMU.js","/assets/index-DyA_LqM2.css","/assets/offline-ef31f7914e3f8ae2.css","/assets/react-CaKr0epQ.js","/assets/rolldown-runtime-BWaJ3C7D.js"];
+const CACHE = "antares-public-190a540867e9111c2ad978bb62053d75043abbde04f23650b3f579e84977c0fe";
+const PUBLIC = ["/offline.html","/assets/index-DhwioZS5.js","/assets/index-q9cCRfz4.css","/assets/offline-ef31f7914e3f8ae2.css","/assets/react-CaKr0epQ.js","/assets/rolldown-runtime-BWaJ3C7D.js"];
 // On-demand chunks (OpenUI Block, Chart): not fetched at install, cached the first time the page asks for them.
-const OPTIONAL = ["/assets/Block-CHhuh_iQ.js","/assets/Editor-BZTKvaAQ.js","/assets/ReaderBlock-Cs4OMuJF.js","/assets/_antares-lucide-all-9qiOhSuc.js","/assets/ci-info-Bauk7qhZ.js","/assets/components-BLj1qi0c.css","/assets/lib-CmaEpinc.js","/assets/lib-Gvp5I0Ke.js","/assets/prism-DFlEh-7O.js","/assets/rehype-katex-DzZa6cCb.js","/assets/shareBlocks-Bnpz2E3R.js","/assets/shareBlocks-C_GicOkQ.js","/assets/validate-5_T-HAvO.js","/assets/with-selector-VzSZIxYk.js"];
+const OPTIONAL = ["/assets/Block-CvX_GjoH.js","/assets/Editor-DwTZ62Ut.js","/assets/ReaderBlock--qZr75BK.js","/assets/_antares-lucide-all-9qiOhSuc.js","/assets/ci-info-Bauk7qhZ.js","/assets/components-BLj1qi0c.css","/assets/lib-Gvp5I0Ke.js","/assets/lib-MXL7i68O.js","/assets/prism-bumXM4vl.js","/assets/rehype-katex-D5Ar2qRK.js","/assets/shareBlocks-BFAWY61D.js","/assets/shareBlocks-DGNnHKaS.js","/assets/validate-DEPscUJr.js","/assets/with-selector-VzSZIxYk.js"];
 const optional = new Set(OPTIONAL.map(path => new URL(path, self.location.origin).href));
 const allowed = new Set([...PUBLIC, ...OPTIONAL].map(path => new URL(path, self.location.origin).href));
 

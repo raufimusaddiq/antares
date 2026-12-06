@@ -759,3 +759,256 @@ func TestDefaultSoulMatchesProvisioner(t *testing.T) {
 		t.Fatalf("tools/nouride-provisioner/docker.go does not contain %s", want)
 	}
 }
+
+func TestBlogCheckAgentRoutingAndFallback(t *testing.T) {
+	hasBlogCheck := true
+	var statusCalls int
+	var sawAgents []string
+	var sawSoulPaths []string
+	var deletedPath string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/control/status":
+			statusCalls++
+			agents := []map[string]any{{"id": "assistant", "enabled": true}}
+			if hasBlogCheck {
+				agents = append(agents, map[string]any{"id": "blog-check", "enabled": true})
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"status": "ok", "agents": agents})
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/files/SOUL.md"):
+			if !hasBlogCheck && strings.Contains(r.URL.Path, "/agents/blog-check/") {
+				http.NotFound(w, r)
+				return
+			}
+			sawSoulPaths = append(sawSoulPaths, r.URL.Path)
+			_, _ = io.WriteString(w, `{"ok":true}`)
+		case r.Method == http.MethodGet && r.URL.Path == "/api/control/mcp":
+			_, _ = io.WriteString(w, `{"servers":[]}`)
+		case r.Method == http.MethodGet && r.URL.Path == "/api/control/approvals":
+			_, _ = io.WriteString(w, `{"approvals":[]}`)
+		case r.Method == http.MethodGet && r.URL.Path == "/api/control/events":
+			_, _ = io.WriteString(w, `{"latest":7}`)
+		case r.Method == http.MethodPost && r.URL.Path == "/api/control/chat/send":
+			var in map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&in)
+			if a, _ := in["agent"].(string); a != "" {
+				if !hasBlogCheck && a == "blog-check" {
+					http.NotFound(w, r)
+					return
+				}
+				sawAgents = append(sawAgents, a)
+			}
+			cid, _ := in["chatId"].(string)
+			_ = json.NewEncoder(w).Encode(map[string]any{"sessionId": "ses_ok", "chatId": cid})
+		case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/api/control/sessions/"):
+			deletedPath = r.URL.Path
+			_, _ = io.WriteString(w, `{"ok":true}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	c := NewClient(ClientOptions{OriginFor: func(string) string { return srv.URL }})
+	b := Binding{Profile: "u_alice001", Key: "tok-123"}
+	ctx := context.Background()
+
+	runID, err := c.CreateRun(ctx, b, RunRequest{
+		SessionID:    "ant_abc",
+		Agent:        AgentBlogCheck,
+		Input:        "check post",
+		Instructions: "Check carefully",
+	})
+	if err != nil {
+		t.Fatalf("CreateRun(blog-check): %v", err)
+	}
+	if !strings.HasPrefix(runID, "nr.blog-check.ant_abc.") {
+		t.Fatalf("runID = %q, want nr.blog-check.ant_abc.*", runID)
+	}
+	if len(sawAgents) != 1 || sawAgents[0] != "blog-check" {
+		t.Fatalf("sawAgents = %v, want [blog-check]", sawAgents)
+	}
+	if len(sawSoulPaths) != 1 || sawSoulPaths[0] != "/api/control/agents/blog-check/files/SOUL.md" {
+		t.Fatalf("sawSoulPaths = %v", sawSoulPaths)
+	}
+	sid := SessionForRun(runID, "ant_abc")
+	if sid != "ses_blog-check:web:dashboard:ant_abc" {
+		t.Fatalf("SessionForRun = %q", sid)
+	}
+	if err := c.DeleteSession(ctx, b, sid); err != nil {
+		t.Fatalf("DeleteSession: %v", err)
+	}
+	if !strings.Contains(deletedPath, "ses_blog-check") {
+		t.Fatalf("deletedPath = %q, want ses_blog-check", deletedPath)
+	}
+
+	// Second call for the same profile uses the cached positive agent check without hitting /api/control/status again.
+	if _, err := c.CreateRun(ctx, b, RunRequest{
+		SessionID: "ant_abc2",
+		Agent:     AgentBlogCheck,
+		Input:     "check second post",
+	}); err != nil {
+		t.Fatalf("CreateRun(blog-check cached): %v", err)
+	}
+	if statusCalls != 1 {
+		t.Fatalf("statusCalls = %d, want 1 (positive hasAgent should be cached)", statusCalls)
+	}
+
+	// If blog-check disappears while cached on the same profile, 404 invalidates the cache and falls back to assistant.
+	hasBlogCheck = false
+	runID2, err := c.CreateRun(ctx, b, RunRequest{
+		SessionID:    "ant_def",
+		Agent:        AgentBlogCheck,
+		Input:        "check post",
+		Instructions: "Check carefully",
+	})
+	if err != nil {
+		t.Fatalf("CreateRun fallback: %v", err)
+	}
+	if !strings.HasPrefix(runID2, "nr.ant_def.") {
+		t.Fatalf("fallback runID = %q, want nr.ant_def.*", runID2)
+	}
+	if sawAgents[2] != "assistant" {
+		t.Fatalf("fallback agent = %q, want assistant", sawAgents[2])
+	}
+
+	// Next call on the same profile re-queries /api/control/status instead of hitting a stale cache.
+	if _, err := c.CreateRun(ctx, b, RunRequest{
+		SessionID: "ant_ghi",
+		Agent:     AgentBlogCheck,
+		Input:     "check post again",
+	}); err != nil {
+		t.Fatalf("CreateRun post-invalidation: %v", err)
+	}
+	if statusCalls != 2 {
+		t.Fatalf("statusCalls = %d, want 2 after cache invalidation", statusCalls)
+	}
+	if sawAgents[3] != "assistant" {
+		t.Fatalf("post-invalidation agent = %q, want assistant", sawAgents[3])
+	}
+}
+
+func TestNormalizeCompactRetryAndNativeAPIs(t *testing.T) {
+	if n := Normalize(Event{Name: "message", Data: []byte(`{"kind":"compact","data":{"phase":"start"}}`)}); n.Kind != KindStatus || n.Text == "" {
+		t.Fatalf("compact start = %+v", n)
+	}
+	if n := Normalize(Event{Name: "message", Data: []byte(`{"kind":"compact","data":{"phase":"done"}}`)}); n.Kind != KindStatus || n.Text != "" {
+		t.Fatalf("compact done = %+v", n)
+	}
+	if n := Normalize(Event{Name: "message", Data: []byte(`{"kind":"retry","data":{"reason":"fallback"}}`)}); n.Kind != KindStatus || !strings.Contains(n.Text, "fallback") {
+		t.Fatalf("retry fallback = %+v", n)
+	}
+	if n := Normalize(Event{Name: "message", Data: []byte(`{"kind":"reasoning","data":{"text":"secret"}}`)}); n.Kind != KindIgnore {
+		t.Fatalf("reasoning leaked: %+v", n)
+	}
+
+	var savedMem string
+	var deletedEp string
+	var toggledSkill string
+	var savedNotes string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/control/memory/agents/assistant":
+			_, _ = io.WriteString(w, `{"content":"# MEMORY\n- Prefers Go\n","exists":true}`)
+		case r.Method == http.MethodGet && r.URL.Path == "/api/control/memory/people":
+			_, _ = io.WriteString(w, `{"people":[{"key":"alice","name":"Alice","facts":3}]}`)
+		case r.Method == http.MethodGet && r.URL.Path == "/api/control/memory/episodes":
+			_, _ = io.WriteString(w, `{"episodes":[{"id":"ep_1","date":"2026-12-06","summary":"Discussed Nouride","status":"summarized"}]}`)
+		case r.Method == http.MethodPost && r.URL.Path == "/api/control/agents/assistant/files/MEMORY.md":
+			var in struct{ Content string }
+			_ = json.NewDecoder(r.Body).Decode(&in)
+			savedMem = in.Content
+			_, _ = io.WriteString(w, `{"ok":true}`)
+		case r.Method == http.MethodDelete && r.URL.Path == "/api/control/memory/episodes/ep_1":
+			deletedEp = "ep_1"
+			_, _ = io.WriteString(w, `{"id":"ep_1"}`)
+		case r.Method == http.MethodGet && r.URL.Path == "/api/control/agents/assistant/skills":
+			_, _ = io.WriteString(w, `{"skills":[{"name":"research","description":"Web research","scope":"builtin","enabled":true,"toggleable":true}]}`)
+		case r.Method == http.MethodPost && r.URL.Path == "/api/control/skills/research/agents/assistant":
+			toggledSkill = "research"
+			_, _ = io.WriteString(w, `{"ok":true}`)
+		case r.Method == http.MethodGet && r.URL.Path == "/api/control/knowledge":
+			_, _ = io.WriteString(w, `{"collections":[{"id":"col1","name":"Docs","description":"Project","documents":1,"sections":2}]}`)
+		case r.Method == http.MethodPost && r.URL.Path == "/api/control/knowledge":
+			_, _ = io.WriteString(w, `{"collection":{"id":"col2","name":"Notes","description":"Mine"}}`)
+		case r.Method == http.MethodGet && r.URL.Path == "/api/control/knowledge/col1/documents":
+			_, _ = io.WriteString(w, `{"documents":[{"path":"readme.md","title":"Readme","status":"indexed","bytes":42}]}`)
+		case r.Method == http.MethodPost && r.URL.Path == "/api/control/knowledge/col1/documents":
+			w.WriteHeader(http.StatusCreated)
+			_, _ = io.WriteString(w, `{"saved":[{"path":"note.md","status":"indexed"}]}`)
+		case r.Method == http.MethodDelete && r.URL.Path == "/api/control/knowledge/col1/documents":
+			_, _ = io.WriteString(w, `{"ok":true}`)
+		case r.Method == http.MethodDelete && r.URL.Path == "/api/control/knowledge/col1":
+			_, _ = io.WriteString(w, `{"ok":true}`)
+		case r.Method == http.MethodGet && r.URL.Path == "/api/control/knowledge/search":
+			_, _ = io.WriteString(w, `{"hits":[{"collection":"col1","collectionName":"Docs","path":"readme.md","trail":"Intro","text":"Hello world"}]}`)
+		case r.Method == http.MethodGet && r.URL.Path == "/api/control/cron/job_1234":
+			_, _ = io.WriteString(w, `{"job":{"id":"job_1234"},"runs":[{"id":"run_1","startedAt":1700000000000,"finishedAt":1700000005000,"status":"success","result":"ok"}]}`)
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/notes"):
+			_ = json.NewEncoder(w).Encode(map[string]any{"text": savedNotes, "tasks": []map[string]any{{"text": "Step 1", "done": true}}, "plan": "Plan A"})
+		case r.Method == http.MethodPut && strings.HasSuffix(r.URL.Path, "/notes"):
+			var in struct{ Text string }
+			_ = json.NewDecoder(r.Body).Decode(&in)
+			savedNotes = in.Text
+			_, _ = io.WriteString(w, `{"ok":true}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	c := NewClient(ClientOptions{OriginFor: func(string) string { return srv.URL }})
+	b := Binding{Profile: "u_alice001", Key: "tok-123"}
+	ctx := context.Background()
+
+	mem, err := c.Memory(ctx, b)
+	if err != nil || !mem.Editable || len(mem.User) != 1 || len(mem.Memory) != 1 || len(mem.Episodes) != 1 {
+		t.Fatalf("Memory = %+v err=%v", mem, err)
+	}
+	if err := c.SaveMemory(ctx, b, "- New note"); err != nil || savedMem != "- New note" {
+		t.Fatalf("SaveMemory err=%v saved=%q", err, savedMem)
+	}
+	if err := c.DeleteMemoryEpisode(ctx, b, "ep_1"); err != nil || deletedEp != "ep_1" {
+		t.Fatalf("DeleteMemoryEpisode err=%v deleted=%q", err, deletedEp)
+	}
+	skills, err := c.Skills(ctx, b)
+	if err != nil || len(skills) != 1 || !skills[0].Toggleable || skills[0].Enabled == nil || !*skills[0].Enabled {
+		t.Fatalf("Skills = %+v err=%v", skills, err)
+	}
+	if err := c.SetSkillEnabled(ctx, b, "research", false); err != nil || toggledSkill != "research" {
+		t.Fatalf("SetSkillEnabled err=%v toggled=%q", err, toggledSkill)
+	}
+	if cols, err := c.ListKnowledge(ctx, b); err != nil || len(cols) != 1 {
+		t.Fatalf("ListKnowledge = %+v err=%v", cols, err)
+	}
+	if col, err := c.CreateKnowledge(ctx, b, "Notes", "Mine"); err != nil || col.ID != "col2" {
+		t.Fatalf("CreateKnowledge = %+v err=%v", col, err)
+	}
+	if docs, err := c.ListKnowledgeDocs(ctx, b, "col1"); err != nil || len(docs) != 1 {
+		t.Fatalf("ListKnowledgeDocs = %+v err=%v", docs, err)
+	}
+	if saved, err := c.AddKnowledgeText(ctx, b, "col1", "note", "body"); err != nil || len(saved) != 1 {
+		t.Fatalf("AddKnowledgeText = %+v err=%v", saved, err)
+	}
+	if saved, err := c.AddKnowledgeFile(ctx, b, "col1", "doc.txt", []byte("hello")); err != nil || len(saved) != 1 {
+		t.Fatalf("AddKnowledgeFile = %+v err=%v", saved, err)
+	}
+	if err := c.DeleteKnowledgeDoc(ctx, b, "col1", "../escape"); !errors.Is(err, ErrKnowledgeBadInput) {
+		t.Fatalf("expected ErrKnowledgeBadInput for traversal, got %v", err)
+	}
+	if err := c.DeleteKnowledgeDoc(ctx, b, "col1", "note.md"); err != nil {
+		t.Fatalf("DeleteKnowledgeDoc: %v", err)
+	}
+	if err := c.DeleteKnowledge(ctx, b, "col1"); err != nil {
+		t.Fatalf("DeleteKnowledge: %v", err)
+	}
+	if hits, err := c.SearchKnowledge(ctx, b, "hello", ""); err != nil || len(hits) != 1 {
+		t.Fatalf("SearchKnowledge = %+v err=%v", hits, err)
+	}
+	if runs, err := c.ListJobRuns(ctx, b, "job_1234"); err != nil || len(runs) != 1 || runs[0].Status != "success" {
+		t.Fatalf("ListJobRuns = %+v err=%v", runs, err)
+	}
+	if notes, err := c.PutSessionNotes(ctx, b, "ant_123", "my note"); err != nil || notes.Text != "my note" || len(notes.Tasks) != 1 {
+		t.Fatalf("PutSessionNotes = %+v err=%v", notes, err)
+	}
+}

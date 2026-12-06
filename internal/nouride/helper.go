@@ -68,7 +68,7 @@ var (
 
 var toolsetTools = map[string][]string{
 	"web":       {"web_search", "web_fetch"},
-	"memory":    {"memory_read", "memory_write", "person_record", "person_notes"},
+	"memory":    {"memory_read", "memory_write", "memory_search", "person_record", "person_notes"},
 	"notes":     {"notes"},
 	"files":     {"read", "write", "edit"},
 	"cron":      {"schedule"},

@@ -14,19 +14,17 @@ import (
 
 // The model picker and per-chat model settings (PRD §26.1, §27.1 LLM-*, §29.1, issue #115).
 //
-// The catalogue is Kenari's (internal/kenari), the provider Hermes is configured with: it names
-// the models, their modalities, context window, price and reasoning levels. Hermes' own
-// inventory (GET /api/model/options) is only the transport: it names the profile's default,
-// says whether the provider is usable, and reports quota. A model Hermes' inventory does not
-// list is therefore not a model Kenari lacks. Hermes runs the choice (POST /v1/runs body
-// provider + model); Antares calls no provider. What Kenari does not publish is null in the
-// answer, and the UI renders null as unknown, never as a default or zero.
+// The catalogue is the configured chat catalogue (internal/kenari): it names the models, their modalities,
+// context window, price and reasoning levels. Nouride's own inventory is only the transport: it names the
+// profile's default, says whether the provider is usable, and reports quota. A model Nouride's inventory does not
+// list is therefore not a model the catalogue lacks. Nouride runs the choice; Antares calls no provider directly.
+// What the catalogue does not publish is null in the answer, and the UI renders null as unknown, never as a default or zero.
 
 const catalogueSource = "kenari"
 
-// tierUnsupported is why no service tier is offered: Kenari's catalogue publishes none, and
-// Hermes' per-model "fast" flag describes its own providers, not a Kenari model.
-const tierUnsupported = "Kenari does not publish a service tier for any model, so none can be selected"
+// tierUnsupported is why no service tier is offered: the model catalogue publishes none, and
+// Nouride's per-model flags describe its own providers, not a catalogue model.
+const tierUnsupported = "The model catalogue does not publish a service tier, so none can be selected"
 
 type modelsView struct {
 	Source    string `json:"source"`    // where the models and their metadata come from
@@ -44,7 +42,7 @@ type defaultView struct {
 	Model    string `json:"model"`
 }
 
-// providerView is the Hermes provider the models run through (the profile's own, chosen by
+// providerView is the Nouride provider the models run through (the profile's own, chosen by
 // the server), not a vendor list.
 type providerView struct {
 	Slug      string      `json:"slug"`
@@ -59,8 +57,8 @@ type modelView struct {
 	Name      string `json:"name,omitempty"`
 	Available bool   `json:"available"`
 	Hidden    bool   `json:"hidden"` // the caller's own preference
-	// Reasoning is null when Kenari did not say. ReasoningEfforts are the levels Kenari publishes
-	// for the model that Hermes also accepts; empty means none can be chosen.
+	// Reasoning is null when the catalogue did not say. ReasoningEfforts are the levels published
+	// for the model that Nouride also accepts; empty means none can be chosen.
 	Reasoning        *bool           `json:"reasoning"`
 	ReasoningEfforts []string        `json:"reasoningEfforts"`
 	Modalities       *modalitiesView `json:"modalities"` // null: not published
@@ -85,8 +83,8 @@ type priceView struct {
 	CacheRead *float64 `json:"cacheRead"`
 }
 
-// transport is what Hermes contributes to a Kenari model: the provider the profile runs
-// through. It is usable only if Hermes lists it and marks it authenticated.
+// transport is what Nouride contributes to a catalogue model: the provider the profile runs
+// through. It is usable only if Nouride lists it and marks it authenticated.
 func transport(inv nouride.ModelCatalog) (nouride.CatalogProvider, bool) {
 	i := slices.IndexFunc(inv.Providers, func(p nouride.CatalogProvider) bool { return p.Slug == inv.Provider })
 	if inv.Provider == "" || i < 0 {
@@ -103,8 +101,8 @@ func selectable(m kenari.Model, now time.Time) bool {
 	return !m.PastSunset(now)
 }
 
-// efforts are the reasoning levels offered for m: the ones Kenari publishes AND Hermes accepts
-// (hermes.ReasoningEfforts). A model that does not publish levels offers none.
+// efforts are the reasoning levels offered for m: the ones the catalogue publishes AND Nouride accepts
+// (nouride.ReasoningEfforts). A model that does not publish levels offers none.
 func efforts(m kenari.Model) []string {
 	out := []string{}
 	if m.Reasoning == nil || !*m.Reasoning {
@@ -230,7 +228,7 @@ func choiceView(m store.ChatModel) *modelChoiceView {
 
 // PUT /api/chats/{chatId}/settings (also /model) — saves the choice for later runs of this chat; earlier
 // turns are untouched. {"reset":true} returns to the default. A choice is accepted only
-// if the caller's own Hermes profile lists it as available right now.
+// if the caller's own Nouride profile lists it as available right now.
 func (s *Service) putChatModel(w http.ResponseWriter, r *http.Request) {
 	uid, _ := user(r)
 	chatID, ok := pathID(r, "chatId")
@@ -288,9 +286,9 @@ func (s *Service) putChatModel(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"chatId": chatID, "model": choiceView(choice)})
 }
 
-// validateChoice checks a choice against Kenari's catalogue and the profile's transport. It
-// returns the Hermes provider to run through, or an error code and why not. Nothing is coerced:
-// an effort Kenari does not publish for the model, or any service tier, is refused.
+// validateChoice checks a choice against the catalogue and the profile's transport. It
+// returns the Nouride provider to run through, or an error code and why not. Nothing is coerced:
+// an effort the catalogue does not publish for the model, or any service tier, is refused.
 func validateChoice(inv nouride.ModelCatalog, cat []kenari.Model, blocked []string, b modelChoiceBody, now time.Time) (provider, code, msg string) {
 	if b.Model == "" {
 		return "", "MODEL_UNAVAILABLE", "Choose a model"

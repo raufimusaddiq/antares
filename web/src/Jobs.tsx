@@ -1,6 +1,6 @@
 import { Panel } from "./Panel";
 import { useEffect, useState, type FormEvent } from "react";
-import { createJob, deleteJob, describeJobCode, jobAction, listJobs, type Job } from "./chatApi";
+import { createJob, deleteJob, describeJobCode, jobAction, listJobRuns, listJobs, type Job, type JobRun } from "./chatApi";
 
 // Scheduled tasks (#105, PRD §12): the account's own jobs in its own workspace. Read and changed only while the
 // panel is open. A task's results stay in the workspace: the assistant offers no route to read them back, so the panel
@@ -19,6 +19,9 @@ export function JobsPanel({ page = false }: { page?: boolean } = {}) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [draft, setDraft] = useState({ name: "", schedule: "", prompt: "" });
+  const [openHistoryId, setOpenHistoryId] = useState<string | null>(null);
+  const [runsByJob, setRunsByJob] = useState<Record<string, JobRun[]>>({});
+  const [historyLoading, setHistoryLoading] = useState("");
 
   const reload = async () => {
     const r = await listJobs();
@@ -51,11 +54,27 @@ export function JobsPanel({ page = false }: { page?: boolean } = {}) {
     void act(() => createJob(draft)).then((ok) => ok && setDraft({ name: "", schedule: "", prompt: "" }));
   };
 
+  const toggleHistory = async (id: string) => {
+    if (openHistoryId === id) {
+      setOpenHistoryId(null);
+      return;
+    }
+    setOpenHistoryId(id);
+    setHistoryLoading(id);
+    const r = await listJobRuns(id);
+    setHistoryLoading("");
+    if (r.ok) {
+      setRunsByJob((prev) => ({ ...prev, [id]: r.value.runs }));
+    } else {
+      setError(describeJobCode(r.code));
+    }
+  };
+
   return (
     <Panel page={page} className="jobs-panel" title="Scheduled tasks" onToggle={setOpen}>
       {open && (
         <>
-          <p className="label">Tasks run in your own workspace with the same tools as your chats, at most once an hour. Times are UTC. Results stay in the workspace; this list shows when each task last ran.</p>
+          <p className="label">Tasks run in your own workspace with the same tools as your chats, at most once an hour. Times are UTC.</p>
           {error && <p role="alert">{error}</p>}
           {jobs === null ? (
             !error && <p className="label">Loading…</p>
@@ -78,10 +97,33 @@ export function JobsPanel({ page = false }: { page?: boolean } = {}) {
                     <button type="button" className="quiet" disabled={busy} onClick={() => void act(() => jobAction(j.id, "run"))}>
                       Run {j.name} now
                     </button>
+                    <button type="button" className="quiet" aria-expanded={openHistoryId === j.id} onClick={() => void toggleHistory(j.id)}>
+                      History
+                    </button>
                     <button type="button" className="quiet" disabled={busy} onClick={() => window.confirm(`Delete the task "${j.name}"?`) && void act(() => deleteJob(j.id))}>
                       Delete {j.name}
                     </button>
                   </div>
+                  {openHistoryId === j.id && (
+                    <div className="job-history">
+                      {historyLoading === j.id ? (
+                        <p className="label">Loading history…</p>
+                      ) : (runsByJob[j.id] ?? []).length === 0 ? (
+                        <p className="label">No runs recorded yet.</p>
+                      ) : (
+                        <ul>
+                          {(runsByJob[j.id] ?? []).map((run) => (
+                            <li key={run.id}>
+                              <span className="label">
+                                {when(run.startedAt)} · {run.status}
+                              </span>
+                              <p>{run.result || "No output"}</p>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  )}
                 </li>
               ))}
             </ul>

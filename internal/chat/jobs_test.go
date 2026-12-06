@@ -83,6 +83,12 @@ func (f *fakeNouride) serveJobs(w http.ResponseWriter, method, profile, path str
 	}
 	switch {
 	case method == "GET":
+		runs, _ := j["_runs"].([]map[string]any)
+		if runs == nil {
+			runs = []map[string]any{}
+		}
+		out(map[string]any{"job": j, "runs": runs})
+		return
 	case method == "DELETE":
 		delete(mine, id)
 		out(map[string]any{"ok": true})

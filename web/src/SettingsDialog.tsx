@@ -1,15 +1,17 @@
 import { useEffect, useRef, useState } from "react";
 import { JobsPanel } from "./Jobs";
+import { KnowledgePanel } from "./Knowledge";
 import { MemorySkillsPanel } from "./MemorySkills";
 import { Notifications } from "./Notifications";
 import { AppearancePanel, DiagnosticsPanel } from "./Settings";
 import { UsageDashboard } from "./UsageDashboard";
 
-export type SettingsTab = "general" | "memory" | "usage" | "jobs" | "diagnostics";
+export type SettingsTab = "general" | "memory" | "knowledge" | "usage" | "jobs" | "diagnostics";
 
 export const SETTINGS_TABS: { id: SettingsTab; label: string }[] = [
   { id: "general", label: "General" },
   { id: "memory", label: "Memory & skills" },
+  { id: "knowledge", label: "Knowledge" },
   { id: "usage", label: "Usage" },
   { id: "jobs", label: "Scheduled tasks" },
   { id: "diagnostics", label: "Diagnostics" },
@@ -61,6 +63,7 @@ export function SettingsDialog(props: { tab: SettingsTab; jobs: boolean; onClose
             </>
           )}
           {tab === "memory" && <MemorySkillsPanel page />}
+          {tab === "knowledge" && <KnowledgePanel page />}
           {tab === "usage" && <UsageDashboard page />}
           {tab === "jobs" && props.jobs && <JobsPanel page />}
           {tab === "diagnostics" && <DiagnosticsPanel page />}

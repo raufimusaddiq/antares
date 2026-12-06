@@ -1,10 +1,9 @@
-// Package kenari reads the public model catalogue of the provider Hermes is configured with
-// (GET https://kenari.id/v1/models). The owner designated it as the source of model
-// capabilities: Hermes' own model inventory carries no input or output modalities
+// Package kenari reads the public model catalogue (GET https://kenari.id/v1/models or
+// a compatible LiteRouter /v1/models endpoint). Nouride's own model inventory carries no input or output modalities
 // (docs/runbooks/models.md), so its silence says nothing about vision.
 //
-// This is metadata only. The request carries no credential, no user data and no profile, and
-// nothing here calls a model: Hermes stays the only execution path.
+// This is metadata only. The request carries no user data and no profile, and
+// nothing here calls a model: the tenant's Nouride container stays the only execution path.
 package kenari
 
 import (

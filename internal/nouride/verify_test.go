@@ -19,6 +19,7 @@ type verifierFakeState struct {
 	agentEnabled bool
 	everyTool    bool
 	tools        []string
+	extraAgents  []map[string]any
 	sessCode     int
 	sessBody     string
 	memCode      int
@@ -71,6 +72,7 @@ func startVerifierPair(t *testing.T, state *verifierFakeState, token string) (pr
 					"tools":     state.tools,
 				})
 			}
+			agents = append(agents, state.extraAgents...)
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"status": "ready",
 				"agents": agents,
@@ -363,6 +365,23 @@ func TestVerifierIsolationAndPolicyCases(t *testing.T) {
 			target:          Target{Profile: "u_alice001", Key: key, Allowed: []string{"web", "exec"}},
 			wantCheck:       CheckToolsets,
 			wantRemediation: ReapplyToolsetPolicy,
+		},
+		{
+			name:   "secondary agent with denied tool fails closed",
+			target: Target{Profile: "u_alice001", Key: key},
+			mutate: func(s *verifierFakeState) {
+				s.extraAgents = []map[string]any{{"id": "blog-check", "enabled": true, "everyTool": false, "tools": []string{"web_search", "exec"}}}
+			},
+			wantCheck:       CheckToolsets,
+			wantRemediation: ReapplyToolsetPolicy,
+		},
+		{
+			name:   "secondary blog-check agent with web-only tools passes",
+			target: Target{Profile: "u_alice001", Key: key},
+			mutate: func(s *verifierFakeState) {
+				s.extraAgents = []map[string]any{{"id": "blog-check", "enabled": true, "everyTool": false, "tools": []string{"web_search", "web_fetch"}}}
+			},
+			wantPass: true,
 		},
 		{
 			name:      "memory endpoint unreachable or 500",

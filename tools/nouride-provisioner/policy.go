@@ -69,7 +69,7 @@ func ResolvePolicy(allowed []string) (ResolvedPolicy, error) {
 		case "web":
 			add("web_search", "web_fetch")
 		case "memory":
-			add("memory_read", "memory_write", "person_record", "person_notes")
+			add("memory_read", "memory_write", "memory_search", "person_record", "person_notes")
 		case "notes":
 			add("notes")
 		case "files":
@@ -89,6 +89,15 @@ func ResolvePolicy(allowed []string) (ResolvedPolicy, error) {
 		MediaMCPOn:      mediaOn,
 		CronEnabled:     cronOn,
 	}, nil
+}
+
+// BlogCheckTools returns the strict web-only tool allow-list for the isolated
+// blog-check agent pack (never memory, media, files, cron, or exec).
+func BlogCheckTools(pol ResolvedPolicy) []string {
+	if slices.Contains(pol.AllowedToolsets, "web") {
+		return []string{"web_search", "web_fetch"}
+	}
+	return []string{}
 }
 
 // PolicyFromEnv parses PROVISIONER_ALLOWED_TOOLSETS; empty means defaultAllowedToolsets.

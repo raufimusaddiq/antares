@@ -142,6 +142,7 @@ func TestTidyTitle(t *testing.T) {
 func TestTitleModelRequest(t *testing.T) {
 	var got struct {
 		Model    string
+		Stream   *bool
 		Messages []struct{ Role, Content string }
 	}
 	var auth, path string
@@ -156,7 +157,7 @@ func TestTitleModelRequest(t *testing.T) {
 	if err != nil || title != "Budget laptop" {
 		t.Fatalf("title %q err %v", title, err)
 	}
-	if path != "/v1/chat/completions" || auth != "Bearer k-fabricated" || got.Model != "small-model" || len(got.Messages) != 2 || got.Messages[0].Role != "system" {
+	if path != "/v1/chat/completions" || auth != "Bearer k-fabricated" || got.Model != "small-model" || got.Stream == nil || *got.Stream || len(got.Messages) != 2 || got.Messages[0].Role != "system" {
 		t.Fatalf("request path %s auth %q body %+v", path, auth, got)
 	}
 	if n := strings.Count(got.Messages[1].Content, "x"); n != titleInputRunes {

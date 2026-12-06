@@ -39,7 +39,9 @@ const (
 )
 
 const (
-	defaultAgentID          = "assistant"
+	AgentAssistant          = "assistant"
+	AgentBlogCheck          = "blog-check"
+	defaultAgentID          = AgentAssistant
 	defaultGatewayID        = "web:dashboard"
 	defaultContainerPref    = "antares-nouride-"
 	defaultPort             = "18254"
@@ -116,6 +118,7 @@ type Client struct {
 	soulHashes map[string][32]byte
 	soulLocks  map[string]*sync.Mutex
 	activeRuns map[string]map[string]int
+	agentReady map[string]time.Time
 }
 
 // ClientOptions tunes timeouts, origin resolution, and transport overrides.
@@ -160,6 +163,7 @@ func NewClient(o ClientOptions) *Client {
 		soulHashes:      make(map[string][32]byte),
 		soulLocks:       make(map[string]*sync.Mutex),
 		activeRuns:      make(map[string]map[string]int),
+		agentReady:      make(map[string]time.Time),
 	}
 	if c.call <= 0 {
 		c.call = callTimeout
@@ -210,6 +214,23 @@ func (c *Client) send(ctx context.Context, b Binding, method, path string, hdr m
 		return nil, transportError(ctx, err)
 	}
 	return resp, nil
+}
+
+func (c *Client) sendJSON(ctx context.Context, b Binding, method, path string, body any) (*http.Response, error) {
+	var rd io.Reader
+	ct := ""
+	if body != nil {
+		raw, err := json.Marshal(body)
+		if err != nil {
+			return nil, fail(CodeBackendUnavailable)
+		}
+		rd = bytes.NewReader(raw)
+		ct = "application/json"
+	}
+	began := time.Now()
+	resp, err := c.send(ctx, b, method, path, nil, rd, ct)
+	obs.Upstream(time.Since(began))
+	return resp, err
 }
 
 func (c *Client) do(ctx context.Context, b Binding, method, path string, hdr map[string]string, body any) (*http.Response, error) {
@@ -313,45 +334,75 @@ func (c *Client) SessionDeleteAdvertised(ctx context.Context, b Binding) (bool, 
 }
 
 func nourideSessionID(chatOrSessionID string) string {
-	const prefix = "ses_" + defaultAgentID + ":" + defaultGatewayID + ":"
-	if strings.HasPrefix(chatOrSessionID, prefix) {
+	return nourideSessionIDFor(defaultAgentID, chatOrSessionID)
+}
+
+func nourideSessionIDFor(agentID, chatOrSessionID string) string {
+	if strings.HasPrefix(chatOrSessionID, "ses_") {
 		return chatOrSessionID
 	}
-	return prefix + chatOrSessionID
+	if agentID == "" {
+		agentID = defaultAgentID
+	}
+	return "ses_" + agentID + ":" + defaultGatewayID + ":" + chatOrSessionID
+}
+
+// SessionForRun returns the Nouride session ID matching the agent that executed runID.
+func SessionForRun(runID, sessionID string) string {
+	agentID, _, _, ok := parseRunIDFull(runID)
+	if !ok || agentID == defaultAgentID {
+		return sessionID
+	}
+	return nourideSessionIDFor(agentID, chatIDFrom(sessionID))
 }
 
 func chatIDFrom(id string) string {
-	const sesPrefix = "ses_" + defaultAgentID + ":" + defaultGatewayID + ":"
 	if strings.HasPrefix(id, "nr.") {
-		rest := strings.TrimPrefix(id, "nr.")
-		if idx := strings.LastIndex(rest, "."); idx > 0 {
-			return rest[:idx]
+		if _, chatID, _, ok := parseRunIDFull(id); ok {
+			return chatID
 		}
 	}
-	return strings.TrimPrefix(id, sesPrefix)
+	for _, ag := range []string{AgentAssistant, AgentBlogCheck} {
+		sesPrefix := "ses_" + ag + ":" + defaultGatewayID + ":"
+		if strings.HasPrefix(id, sesPrefix) {
+			return strings.TrimPrefix(id, sesPrefix)
+		}
+	}
+	return id
 }
 
 func parseRunID(runID string) (chatID string, sinceSeq int64, ok bool) {
+	_, chatID, sinceSeq, ok = parseRunIDFull(runID)
+	return chatID, sinceSeq, ok
+}
+
+func parseRunIDFull(runID string) (agentID, chatID string, sinceSeq int64, ok bool) {
 	if strings.HasPrefix(runID, "nr.") {
 		rest := strings.TrimPrefix(runID, "nr.")
+		if strings.HasPrefix(rest, AgentBlogCheck+".") {
+			agentID = AgentBlogCheck
+			rest = strings.TrimPrefix(rest, AgentBlogCheck+".")
+		} else {
+			agentID = defaultAgentID
+		}
 		idx := strings.LastIndex(rest, ".")
 		if idx <= 0 || idx >= len(rest)-1 {
-			return "", 0, false
+			return "", "", 0, false
 		}
 		seq, err := strconv.ParseInt(rest[idx+1:], 10, 64)
 		if err != nil || seq < 0 {
-			return "", 0, false
+			return "", "", 0, false
 		}
 		chat := rest[:idx]
 		if !ValidID(chat) {
-			return "", 0, false
+			return "", "", 0, false
 		}
-		return chat, seq, true
+		return agentID, chat, seq, true
 	}
 	if ValidID(runID) {
-		return chatIDFrom(runID), 0, true
+		return defaultAgentID, chatIDFrom(runID), 0, true
 	}
-	return "", 0, false
+	return "", "", 0, false
 }
 
 // DeleteSession deletes the upstream Nouride session.
@@ -359,9 +410,9 @@ func (c *Client) DeleteSession(ctx context.Context, b Binding, sessionID string)
 	if !ValidID(sessionID) {
 		return fail(CodeBackendUnavailable)
 	}
+	target := nourideSessionID(sessionID)
 	cctx, cancel := c.withTimeout(ctx)
 	defer cancel()
-	target := nourideSessionID(sessionID)
 	resp, err := c.send(cctx, b, http.MethodDelete, "/api/control/sessions/"+url.PathEscape(target), nil, nil, "")
 	if err != nil {
 		return err
@@ -394,6 +445,7 @@ type Image struct {
 // RunRequest describes one turn sent to a tenant's Nouride container.
 type RunRequest struct {
 	SessionID      string
+	Agent          string
 	Input          string
 	SessionKey     string
 	IdempotencyKey string
@@ -405,10 +457,60 @@ type RunRequest struct {
 	Images         []Image
 }
 
+func resolveAgentID(agent string) (string, bool) {
+	if agent == "" {
+		return AgentAssistant, true
+	}
+	if agent == AgentAssistant || agent == AgentBlogCheck {
+		return agent, true
+	}
+	return "", false
+}
+
+const agentReadyTTL = 5 * time.Minute
+
+func (c *Client) hasAgent(ctx context.Context, b Binding, agentID string) bool {
+	key := b.Profile + ":" + agentID
+	now := time.Now()
+	c.soulMu.Lock()
+	exp, ok := c.agentReady[key]
+	if ok && now.Before(exp) {
+		c.soulMu.Unlock()
+		return true
+	}
+	if ok {
+		delete(c.agentReady, key)
+	}
+	c.soulMu.Unlock()
+	var st statusDoc
+	okStatus, _ := c.getJSON(ctx, b, "/api/control/status", &st, maxAPIResponse)
+	if !okStatus {
+		return false
+	}
+	for _, a := range st.Agents {
+		if a.ID == agentID && a.Enabled {
+			c.soulMu.Lock()
+			c.agentReady[key] = time.Now().Add(agentReadyTTL)
+			c.soulMu.Unlock()
+			return true
+		}
+	}
+	return false
+}
+
+func (c *Client) invalidateAgent(profile, agentID string) {
+	key := profile + ":" + agentID
+	c.soulMu.Lock()
+	delete(c.agentReady, key)
+	delete(c.soulHashes, key)
+	c.soulMu.Unlock()
+}
+
 // CreateRun uploads any attached images, optionally syncs SOUL.md instructions,
 // records the event cursor, and starts a turn via POST /api/control/chat/send.
 func (c *Client) CreateRun(ctx context.Context, b Binding, r RunRequest) (string, error) {
-	if !ValidID(r.SessionID) || (r.Input == "" && len(r.Images) == 0) || len(r.SessionKey) > maxSessionKeyLen || len(r.IdempotencyKey) > maxIdempotencyLen {
+	agentID, okAgent := resolveAgentID(r.Agent)
+	if !okAgent || !ValidID(r.SessionID) || (r.Input == "" && len(r.Images) == 0) || len(r.SessionKey) > maxSessionKeyLen || len(r.IdempotencyKey) > maxIdempotencyLen {
 		return "", fail(CodeBackendUnavailable)
 	}
 	chatID := chatIDFrom(r.SessionID)
@@ -422,29 +524,26 @@ func (c *Client) CreateRun(ctx context.Context, b Binding, r RunRequest) (string
 		attachments = uploaded
 	}
 
-	pm := c.profileSoulLock(b.Profile)
+	if agentID == AgentBlogCheck && !c.hasAgent(ctx, b, AgentBlogCheck) {
+		agentID = AgentAssistant
+	}
+
+	runID, err := c.createRunForAgent(ctx, b, r, agentID, chatID, attachments)
+	if err != nil && agentID == AgentBlogCheck && CodeOf(err) == CodeCapabilityNA {
+		c.invalidateAgent(b.Profile, AgentBlogCheck)
+		return c.createRunForAgent(ctx, b, r, AgentAssistant, chatID, attachments)
+	}
+	return runID, err
+}
+
+func (c *Client) createRunForAgent(ctx context.Context, b Binding, r RunRequest, agentID, chatID string, attachments []map[string]string) (string, error) {
+	soulKey := b.Profile + ":" + agentID
+	pm := c.profileSoulLock(soulKey)
 	pm.Lock()
 	defer pm.Unlock()
 
-	if r.Instructions != "" {
-		if err := c.syncSoulIfChangedLocked(ctx, b, r.Instructions); err != nil {
-			return "", err
-		}
-	} else if !c.hasActiveRunLocked(ctx, b) {
-		c.soulMu.Lock()
-		_, hadSoul := c.soulHashes[b.Profile]
-		c.soulMu.Unlock()
-		if !hadSoul {
-			c.seedSoulHashLocked(ctx, b)
-			c.soulMu.Lock()
-			_, hadSoul = c.soulHashes[b.Profile]
-			c.soulMu.Unlock()
-		}
-		if hadSoul {
-			if err := c.syncSoulIfChangedLocked(ctx, b, defaultSoulInstructions); err != nil {
-				return "", err
-			}
-		}
+	if err := c.prepareSoulLocked(ctx, b, agentID, soulKey, r.Instructions); err != nil {
+		return "", err
 	}
 
 	// Register approval watcher before dispatching so Nouride parks on approvals.
@@ -457,7 +556,7 @@ func (c *Client) CreateRun(ctx context.Context, b Binding, r RunRequest) (string
 
 	payload := map[string]any{
 		"chatId": chatID,
-		"agent":  defaultAgentID,
+		"agent":  agentID,
 	}
 	if r.Input != "" {
 		payload["text"] = r.Input
@@ -488,9 +587,35 @@ func (c *Client) CreateRun(ctx context.Context, b Binding, r RunRequest) (string
 	if out.ChatID != "" && ValidID(out.ChatID) {
 		chatID = out.ChatID
 	}
-	runID := fmt.Sprintf("nr.%s.%d", chatID, sinceSeq)
-	c.markRunActive(b.Profile, runID)
+	var runID string
+	if agentID == AgentBlogCheck {
+		runID = fmt.Sprintf("nr.%s.%s.%d", agentID, chatID, sinceSeq)
+	} else {
+		runID = fmt.Sprintf("nr.%s.%d", chatID, sinceSeq)
+	}
+	c.markRunActive(soulKey, runID)
 	return runID, nil
+}
+
+func (c *Client) prepareSoulLocked(ctx context.Context, b Binding, agentID, soulKey, instructions string) error {
+	if instructions != "" {
+		return c.syncSoulIfChangedLocked(ctx, b, agentID, soulKey, instructions)
+	}
+	if !c.hasActiveRunLocked(ctx, b, soulKey) {
+		c.soulMu.Lock()
+		_, hadSoul := c.soulHashes[soulKey]
+		c.soulMu.Unlock()
+		if !hadSoul {
+			c.seedSoulHashLocked(ctx, b, agentID, soulKey)
+			c.soulMu.Lock()
+			_, hadSoul = c.soulHashes[soulKey]
+			c.soulMu.Unlock()
+		}
+		if hadSoul {
+			return c.syncSoulIfChangedLocked(ctx, b, agentID, soulKey, defaultSoulInstructions)
+		}
+	}
+	return nil
 }
 
 func mapEffort(r string) string {
@@ -600,18 +725,18 @@ func (c *Client) activeRunIDs(profile string) []string {
 	return ids
 }
 
-func (c *Client) hasActiveRunLocked(ctx context.Context, b Binding) bool {
-	ids := c.activeRunIDs(b.Profile)
+func (c *Client) hasActiveRunLocked(ctx context.Context, b Binding, soulKey string) bool {
+	ids := c.activeRunIDs(soulKey)
 	for _, id := range ids {
 		st, err := c.GetRun(ctx, b, id)
 		if errors.Is(err, ErrRunGone) || (err == nil && st.Terminal()) {
 			continue
 		}
 		if err == nil {
-			c.resetRunProbeFailures(b.Profile, id)
+			c.resetRunProbeFailures(soulKey, id)
 			return true
 		}
-		if c.noteRunProbeFailure(b.Profile, id) {
+		if c.noteRunProbeFailure(soulKey, id) {
 			continue
 		}
 		return true
@@ -619,10 +744,10 @@ func (c *Client) hasActiveRunLocked(ctx context.Context, b Binding) bool {
 	return false
 }
 
-func (c *Client) seedSoulHashLocked(ctx context.Context, b Binding) {
+func (c *Client) seedSoulHashLocked(ctx context.Context, b Binding, agentID, soulKey string) {
 	cctx, cancel := c.withTimeout(ctx)
 	defer cancel()
-	resp, err := c.do(cctx, b, http.MethodGet, "/api/control/agents/"+defaultAgentID+"/files/SOUL.md", nil, nil)
+	resp, err := c.do(cctx, b, http.MethodGet, "/api/control/agents/"+agentID+"/files/SOUL.md", nil, nil)
 	if err != nil {
 		return
 	}
@@ -637,16 +762,16 @@ func (c *Client) seedSoulHashLocked(ctx context.Context, b Binding) {
 	if c.soulHashes == nil {
 		c.soulHashes = make(map[string][32]byte)
 	}
-	c.soulHashes[b.Profile] = sum
+	c.soulHashes[soulKey] = sum
 	c.soulMu.Unlock()
 }
 
-func (c *Client) syncSoulIfChangedLocked(ctx context.Context, b Binding, instructions string) error {
+func (c *Client) syncSoulIfChangedLocked(ctx context.Context, b Binding, agentID, soulKey, instructions string) error {
 	content := "# SOUL\n\n" + strings.TrimSpace(instructions) + "\n"
 	sum := sha256.Sum256([]byte(content))
 
 	c.soulMu.Lock()
-	prev, ok := c.soulHashes[b.Profile]
+	prev, ok := c.soulHashes[soulKey]
 	c.soulMu.Unlock()
 	if ok && prev == sum {
 		return nil
@@ -654,7 +779,7 @@ func (c *Client) syncSoulIfChangedLocked(ctx context.Context, b Binding, instruc
 
 	cctx, cancel := c.withTimeout(ctx)
 	defer cancel()
-	resp, err := c.do(cctx, b, http.MethodPost, "/api/control/agents/"+defaultAgentID+"/files/SOUL.md", nil, map[string]string{
+	resp, err := c.do(cctx, b, http.MethodPost, "/api/control/agents/"+agentID+"/files/SOUL.md", nil, map[string]string{
 		"content": content,
 	})
 	if err != nil {
@@ -667,7 +792,7 @@ func (c *Client) syncSoulIfChangedLocked(ctx context.Context, b Binding, instruc
 	if c.soulHashes == nil {
 		c.soulHashes = make(map[string][32]byte)
 	}
-	c.soulHashes[b.Profile] = sum
+	c.soulHashes[soulKey] = sum
 	c.soulMu.Unlock()
 
 	c.waitMCPReady(ctx, b)
@@ -846,17 +971,18 @@ func reduceState(raw string) (state string, interrupted bool) {
 
 // GetRun reads the active or latest turn status for runID.
 func (c *Client) GetRun(ctx context.Context, b Binding, runID string) (RunStatus, error) {
-	chatID, _, ok := parseRunID(runID)
+	agentID, chatID, _, ok := parseRunIDFull(runID)
 	if !ok {
 		return RunStatus{}, fail(CodeBackendUnavailable)
 	}
+	soulKey := b.Profile + ":" + agentID
 	cctx, cancel := c.withTimeout(ctx)
 	defer cancel()
-	sid := nourideSessionID(chatID)
+	sid := nourideSessionIDFor(agentID, chatID)
 	resp, err := c.do(cctx, b, http.MethodGet, "/api/control/sessions/"+url.PathEscape(sid)+"/live", nil, nil)
 	if err != nil {
 		if CodeOf(err) == CodeCapabilityNA {
-			c.markRunDone(b.Profile, runID)
+			c.markRunDone(soulKey, runID)
 			return RunStatus{}, ErrRunGone
 		}
 		return RunStatus{}, err
@@ -885,7 +1011,7 @@ func (c *Client) GetRun(ctx context.Context, b Binding, runID string) (RunStatus
 		}
 		res := RunStatus{State: st, Output: out, Interrupted: intr, Usage: u}
 		if res.Terminal() {
-			c.markRunDone(b.Profile, runID)
+			c.markRunDone(soulKey, runID)
 		}
 		return res, nil
 	}
@@ -910,7 +1036,7 @@ func (c *Client) GetRun(ctx context.Context, b Binding, runID string) (RunStatus
 		return RunStatus{}, err
 	}
 	if len(turns.Turns) == 0 {
-		c.markRunDone(b.Profile, runID)
+		c.markRunDone(soulKey, runID)
 		return RunStatus{}, ErrRunGone
 	}
 	last := turns.Turns[len(turns.Turns)-1]
@@ -925,14 +1051,14 @@ func (c *Client) GetRun(ctx context.Context, b Binding, runID string) (RunStatus
 	}
 	res := RunStatus{State: st, Output: out, Interrupted: intr, Usage: u}
 	if res.Terminal() {
-		c.markRunDone(b.Profile, runID)
+		c.markRunDone(soulKey, runID)
 	}
 	return res, nil
 }
 
 // StopRun cancels any running turn for the chat via POST /api/control/stop.
 func (c *Client) StopRun(ctx context.Context, b Binding, runID string) error {
-	chatID, _, ok := parseRunID(runID)
+	agentID, chatID, _, ok := parseRunIDFull(runID)
 	if !ok {
 		return fail(CodeBackendUnavailable)
 	}
@@ -940,20 +1066,20 @@ func (c *Client) StopRun(ctx context.Context, b Binding, runID string) error {
 	defer cancel()
 	resp, err := c.do(cctx, b, http.MethodPost, "/api/control/stop", nil, map[string]string{
 		"chatId": chatID,
-		"agent":  defaultAgentID,
+		"agent":  agentID,
 	})
 	if err != nil {
 		return err
 	}
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 	err = resp.Body.Close()
-	c.markRunDone(b.Profile, runID)
+	c.markRunDone(b.Profile+":"+agentID, runID)
 	return err
 }
 
 // SteerRun sends guidance into a currently running turn.
 func (c *Client) SteerRun(ctx context.Context, b Binding, runID, text string) error {
-	chatID, _, ok := parseRunID(runID)
+	agentID, chatID, _, ok := parseRunIDFull(runID)
 	if !ok {
 		return fail(CodeBackendUnavailable)
 	}
@@ -971,7 +1097,7 @@ func (c *Client) SteerRun(ctx context.Context, b Binding, runID, text string) er
 	defer cancel()
 	resp, err := c.do(cctx, b, http.MethodPost, "/api/control/chat/send", nil, map[string]string{
 		"chatId": chatID,
-		"agent":  defaultAgentID,
+		"agent":  agentID,
 		"text":   text,
 	})
 	if err != nil {
@@ -1040,7 +1166,7 @@ type Event struct {
 // StreamEvents streams Nouride events for runID until the turn ends, fn returns
 // an error, or ctx cancels.
 func (c *Client) StreamEvents(ctx context.Context, b Binding, runID string, fn func(Event) error) error {
-	chatID, sinceSeq, ok := parseRunID(runID)
+	agentID, chatID, sinceSeq, ok := parseRunIDFull(runID)
 	if !ok {
 		return fail(CodeBackendUnavailable)
 	}
@@ -1086,7 +1212,7 @@ func (c *Client) StreamEvents(ctx context.Context, b Binding, runID string, fn f
 		name, data = "", nil
 		terminal := Normalize(ev).Kind == KindTerminal
 		if terminal {
-			c.markRunDone(b.Profile, runID)
+			c.markRunDone(b.Profile+":"+agentID, runID)
 		}
 		if err := fn(ev); err != nil {
 			return false, err
@@ -1300,86 +1426,4 @@ func (c *Client) Transcript(ctx context.Context, b Binding, sessionID string) ([
 		}
 	}
 	return msgs, nil
-}
-
-// Memory holds the assistant's persistent memory entries read from Nouride.
-type Memory struct {
-	User    []string `json:"user"`
-	Memory  []string `json:"memory"`
-	Partial []string `json:"partial"`
-}
-
-// Memory reads the assistant's MEMORY.md and people notes natively from Nouride.
-func (c *Client) Memory(ctx context.Context, b Binding) (Memory, error) {
-	out := Memory{User: []string{}, Memory: []string{}, Partial: []string{}}
-	cctx, cancel := c.withTimeout(ctx)
-	defer cancel()
-	resp, err := c.do(cctx, b, http.MethodGet, "/api/control/memory/agents/"+defaultAgentID, nil, nil)
-	if err != nil {
-		return out, err
-	}
-	var notes struct {
-		Content string `json:"content"`
-		Exists  bool   `json:"exists"`
-	}
-	if err := readJSON(resp, &notes, maxAPIResponse); err != nil {
-		return out, err
-	}
-	if notes.Exists {
-		for _, line := range strings.Split(notes.Content, "\n") {
-			s := strings.TrimSpace(line)
-			s = strings.TrimPrefix(s, "- ")
-			s = strings.TrimSpace(s)
-			if s == "" || strings.HasPrefix(s, "#") {
-				continue
-			}
-			if len(out.Memory) < maxListed {
-				out.Memory = append(out.Memory, clip(s, 4000))
-			}
-		}
-	}
-	return out, nil
-}
-
-// Skills lists the skills offered by the tenant's Nouride container.
-func (c *Client) Skills(ctx context.Context, b Binding) ([]Skill, error) {
-	cctx, cancel := c.withTimeout(ctx)
-	defer cancel()
-	resp, err := c.do(cctx, b, http.MethodGet, "/api/control/skills", nil, nil)
-	if err != nil {
-		return nil, err
-	}
-	var doc struct {
-		Agents []struct {
-			AgentID string `json:"agentId"`
-			Skills  []struct {
-				Name        string `json:"name"`
-				Description string `json:"description"`
-				Scope       string `json:"scope"`
-			} `json:"skills"`
-		} `json:"agents"`
-	}
-	if err := readJSON(resp, &doc, maxAPIResponse); err != nil {
-		return nil, err
-	}
-	out := []Skill{}
-	for _, a := range doc.Agents {
-		if a.AgentID != defaultAgentID && len(doc.Agents) > 1 {
-			continue
-		}
-		for _, s := range a.Skills {
-			if len(out) >= maxListed {
-				break
-			}
-			if printable(s.Name) {
-				out = append(out, Skill{
-					Name:        s.Name,
-					Description: clip(s.Description, 300),
-					Category:    clip(s.Scope, 60),
-				})
-			}
-		}
-		break
-	}
-	return out, nil
 }

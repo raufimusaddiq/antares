@@ -87,6 +87,11 @@ type fakeNouride struct {
 	jobs     map[string]map[string]map[string]any // profile -> job id -> record (jobs_test.go)
 	jobsList string                               // when set, the raw body of GET /api/control/cron
 
+	episodes  map[string][]map[string]any            // profile -> episodes
+	skills    map[string][]map[string]any            // profile -> agent skills
+	knowledge map[string]map[string]fakeKnowledgeCol // profile -> colID -> col
+	notes     map[string]map[string]string           // profile -> chatID -> notes text
+
 	failNext  map[string]int // "METHOD prefix" -> status to return once (sticky when negative)
 	hang      map[string]bool
 	closed    chan struct{}
@@ -447,6 +452,38 @@ func (f *fakeNouride) serve(profile string, w http.ResponseWriter, r *http.Reque
 		}
 		_, _ = io.WriteString(w, `{"agents":[{"agentId":"assistant","skills":[]}]}`)
 
+	case r.Method == http.MethodGet && path == "/api/control/agents/assistant/skills":
+		f.mu.Lock()
+		sk := f.skills[profile]
+		f.mu.Unlock()
+		if len(sk) == 0 {
+			http.NotFound(w, r)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"skills": sk})
+
+	case r.Method == http.MethodPost && strings.HasPrefix(path, "/api/control/skills/") && strings.HasSuffix(path, "/agents/assistant"):
+		name := strings.TrimSuffix(strings.TrimPrefix(path, "/api/control/skills/"), "/agents/assistant")
+		var in struct {
+			Enabled bool `json:"enabled"`
+		}
+		_ = json.Unmarshal(body, &in)
+		f.mu.Lock()
+		found := false
+		for _, s := range f.skills[profile] {
+			if s["name"] == name {
+				s["enabled"] = in.Enabled
+				found = true
+				break
+			}
+		}
+		f.mu.Unlock()
+		if !found {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = io.WriteString(w, `{"ok":true}`)
+
 	case r.Method == http.MethodGet && path == "/api/control/memory/agents/assistant":
 		if body := f.cannedBody(profile, path); body != "" {
 			_, _ = io.WriteString(w, body)
@@ -461,6 +498,50 @@ func (f *fakeNouride) serve(profile string, w http.ResponseWriter, r *http.Reque
 			return
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"content": content, "exists": content != ""})
+
+	case r.Method == http.MethodPost && path == "/api/control/agents/assistant/files/MEMORY.md":
+		var in struct {
+			Content string `json:"content"`
+		}
+		_ = json.Unmarshal(body, &in)
+		f.mu.Lock()
+		f.mem[profile] = in.Content
+		delete(f.memDoc, profile)
+		f.mu.Unlock()
+		_, _ = io.WriteString(w, `{"ok":true}`)
+
+	case r.Method == http.MethodGet && path == "/api/control/memory/people":
+		_, _ = io.WriteString(w, `{"people":[]}`)
+
+	case r.Method == http.MethodGet && path == "/api/control/memory/episodes":
+		f.mu.Lock()
+		eps := f.episodes[profile]
+		f.mu.Unlock()
+		if eps == nil {
+			eps = []map[string]any{}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"episodes": eps})
+
+	case r.Method == http.MethodDelete && strings.HasPrefix(path, "/api/control/memory/episodes/"):
+		id := strings.TrimPrefix(path, "/api/control/memory/episodes/")
+		f.mu.Lock()
+		eps := f.episodes[profile]
+		kept := make([]map[string]any, 0, len(eps))
+		found := false
+		for _, ep := range eps {
+			if ep["id"] == id {
+				found = true
+				continue
+			}
+			kept = append(kept, ep)
+		}
+		f.episodes[profile] = kept
+		f.mu.Unlock()
+		if !found {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = io.WriteString(w, `{"deleted":true}`)
 
 	case r.Method == http.MethodPost && path == "/api/control/agents/assistant/files/SOUL.md":
 		var in struct {
@@ -681,6 +762,45 @@ func (f *fakeNouride) serve(profile string, w http.ResponseWriter, r *http.Reque
 	case strings.HasPrefix(path, "/api/control/cron"):
 		f.serveJobs(w, r.Method, profile, path, body)
 
+	case strings.HasPrefix(path, "/api/control/knowledge"):
+		f.serveKnowledge(w, r, profile, path, body)
+
+	case (r.Method == http.MethodGet || r.Method == http.MethodPut) && strings.HasPrefix(path, "/api/control/sessions/") && strings.HasSuffix(path, "/notes"):
+		rawSID := strings.TrimSuffix(strings.TrimPrefix(path, "/api/control/sessions/"), "/notes")
+		chatID := trimSessionPrefix(rawSID)
+		f.mu.Lock()
+		owner, held := f.sessions[chatID]
+		if !held {
+			owner, held = f.sessions[rawSID]
+		}
+		if r.Method == http.MethodPut {
+			if !held || owner != profile {
+				f.mu.Unlock()
+				http.NotFound(w, r)
+				return
+			}
+			var in struct {
+				Text string `json:"text"`
+			}
+			_ = json.Unmarshal(body, &in)
+			if f.notes == nil {
+				f.notes = map[string]map[string]string{}
+			}
+			if f.notes[profile] == nil {
+				f.notes[profile] = map[string]string{}
+			}
+			f.notes[profile][chatID] = in.Text
+			f.mu.Unlock()
+			_, _ = io.WriteString(w, `{"ok":true}`)
+			return
+		}
+		txt := ""
+		if f.notes != nil && f.notes[profile] != nil {
+			txt = f.notes[profile][chatID]
+		}
+		f.mu.Unlock()
+		_ = json.NewEncoder(w).Encode(map[string]any{"text": txt, "tasks": []any{}, "plan": ""})
+
 	case r.Method == http.MethodGet && f.cannedBody(profile, path) != "":
 		_, _ = io.WriteString(w, f.cannedBody(profile, path))
 
@@ -691,6 +811,122 @@ func (f *fakeNouride) serve(profile string, w http.ResponseWriter, r *http.Reque
 
 func trimSessionPrefix(sid string) string {
 	return strings.TrimPrefix(sid, "ses_assistant:web:dashboard:")
+}
+
+type fakeKnowledgeCol struct {
+	ID          string
+	Name        string
+	Description string
+	Docs        map[string]string
+}
+
+func (f *fakeNouride) serveKnowledge(w http.ResponseWriter, r *http.Request, profile, path string, body []byte) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.knowledge == nil {
+		f.knowledge = map[string]map[string]fakeKnowledgeCol{}
+	}
+	mine := f.knowledge[profile]
+	if mine == nil {
+		mine = map[string]fakeKnowledgeCol{}
+		f.knowledge[profile] = mine
+	}
+	switch {
+	case r.Method == http.MethodGet && path == "/api/control/knowledge":
+		cols := make([]map[string]any, 0, len(mine))
+		for _, c := range mine {
+			cols = append(cols, map[string]any{
+				"id": c.ID, "name": c.Name, "description": c.Description, "documents": len(c.Docs), "sections": len(c.Docs),
+			})
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"collections": cols})
+	case r.Method == http.MethodPost && path == "/api/control/knowledge":
+		var in struct {
+			Name        string `json:"name"`
+			Description string `json:"description"`
+		}
+		_ = json.Unmarshal(body, &in)
+		f.n++
+		id := fmt.Sprintf("col_%d", f.n)
+		mine[id] = fakeKnowledgeCol{ID: id, Name: in.Name, Description: in.Description, Docs: map[string]string{}}
+		w.WriteHeader(http.StatusCreated)
+		_ = json.NewEncoder(w).Encode(map[string]any{"id": id, "name": in.Name, "description": in.Description})
+	case r.Method == http.MethodGet && path == "/api/control/knowledge/search":
+		q := strings.ToLower(r.URL.Query().Get("q"))
+		var hits []map[string]any
+		for _, c := range mine {
+			for p, txt := range c.Docs {
+				if strings.Contains(strings.ToLower(txt), q) || strings.Contains(strings.ToLower(p), q) {
+					hits = append(hits, map[string]any{
+						"collection": c.ID, "collectionName": c.Name, "path": p, "trail": p, "text": txt,
+					})
+				}
+			}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"hits": hits})
+	case strings.HasSuffix(path, "/documents"):
+		colID := strings.TrimSuffix(strings.TrimPrefix(path, "/api/control/knowledge/"), "/documents")
+		col, ok := mine[colID]
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		switch r.Method {
+		case http.MethodGet:
+			docs := make([]map[string]any, 0, len(col.Docs))
+			for p, txt := range col.Docs {
+				docs = append(docs, map[string]any{"path": p, "title": p, "status": "indexed", "bytes": len(txt)})
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"documents": docs})
+		case http.MethodPost:
+			docName := "upload.txt"
+			docText := "uploaded"
+			if strings.Contains(r.Header.Get("Content-Type"), "multipart/form-data") {
+				mr := bytes.NewReader(body)
+				rCopy := r.Clone(r.Context())
+				rCopy.Body = io.NopCloser(mr)
+				if _, hdr, err := rCopy.FormFile("files"); err == nil && hdr != nil {
+					docName = hdr.Filename
+				}
+			} else {
+				var in struct {
+					Name string `json:"name"`
+					Text string `json:"text"`
+				}
+				_ = json.Unmarshal(body, &in)
+				docName = in.Name
+				if !strings.HasSuffix(docName, ".md") {
+					docName += ".md"
+				}
+				docText = in.Text
+			}
+			col.Docs[docName] = docText
+			mine[colID] = col
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(map[string]any{"saved": []map[string]any{{"path": docName, "status": "indexed"}}})
+		case http.MethodDelete:
+			p := r.URL.Query().Get("path")
+			if _, exists := col.Docs[p]; !exists {
+				http.NotFound(w, r)
+				return
+			}
+			delete(col.Docs, p)
+			mine[colID] = col
+			_, _ = io.WriteString(w, `{"ok":true}`)
+		}
+	default:
+		colID := strings.TrimPrefix(path, "/api/control/knowledge/")
+		if _, ok := mine[colID]; !ok {
+			http.NotFound(w, r)
+			return
+		}
+		if r.Method == http.MethodDelete {
+			delete(mine, colID)
+			_, _ = io.WriteString(w, `{"ok":true}`)
+			return
+		}
+		http.NotFound(w, r)
+	}
 }
 
 func (f *fakeNouride) cannedBody(profile, path string) string {

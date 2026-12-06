@@ -42,6 +42,8 @@ export interface LiveRun {
   folded: FoldedTools;
   /** The assistant reported a reasoning stage and no answer text has arrived since. Never its content. */
   thinking: boolean;
+  /** Optional non-reasoning status note (e.g. compaction or fallback retry). */
+  statusNote: string;
   code: string; // failure code, when failed
   timedOut: boolean;
   /** Set after a cancel when the assistant did not confirm the stop. */
@@ -55,6 +57,7 @@ export type RunEvent =
   | { type: "tool.started"; id: string; label: string; detail: string }
   | { type: "tool.completed"; id: string; summary: string; failed: boolean; durationMs: number | null }
   | { type: "run.thinking" }
+  | { type: "run.status"; text: string }
   | { type: "run.completed"; output: string; status: string }
   | { type: "run.failed"; code: string; status: string }
   | { type: "run.cancelled" }
@@ -70,6 +73,7 @@ export const EVENT_NAMES = [
   "tool.started",
   "tool.completed",
   "run.thinking",
+  "run.status",
   "run.completed",
   "run.failed",
   "run.cancelled",
@@ -77,7 +81,7 @@ export const EVENT_NAMES = [
 ] as const;
 
 export function newRun(runId: string): LiveRun {
-  return { runId, phase: "streaming", text: "", tools: [], folded: { count: 0, failed: 0, untracked: 0 }, thinking: false, code: "", timedOut: false, maybeStillRunning: false };
+  return { runId, phase: "streaming", text: "", tools: [], folded: { count: 0, failed: 0, untracked: 0 }, thinking: false, statusNote: "", code: "", timedOut: false, maybeStillRunning: false };
 }
 
 export const isTerminal = (p: Phase) => p === "completed" || p === "failed" || p === "cancelled";
@@ -109,6 +113,8 @@ export function parseEvent(name: string, data: string): RunEvent | null {
     }
     case "run.thinking":
       return { type: "run.thinking" };
+    case "run.status":
+      return { type: "run.status", text: s("text") };
     case "run.completed":
       // Only an explicit COMPLETED status counts as completion.
       return s("status") === "COMPLETED" ? { type: "run.completed", output: s("output"), status: s("status") } : null;
@@ -130,18 +136,20 @@ export function reduce(state: LiveRun, ev: RunEvent): LiveRun {
       return { ...state, phase: "streaming" };
     case "run.resumed":
       // The assistant may replay from the start: drop what we have, tools included, so a replay leaves no stale rows.
-      return { ...state, phase: "streaming", text: "", tools: [], folded: { count: 0, failed: 0, untracked: 0 }, thinking: false };
+      return { ...state, phase: "streaming", text: "", tools: [], folded: { count: 0, failed: 0, untracked: 0 }, thinking: false, statusNote: "" };
     case "assistant.delta":
-      return state.text.length >= MAX_TEXT ? state : { ...state, phase: "streaming", text: state.text + ev.text, thinking: false };
+      return state.text.length >= MAX_TEXT ? state : { ...state, phase: "streaming", text: state.text + ev.text, thinking: false, statusNote: "" };
     case "run.thinking":
       return { ...state, thinking: true };
+    case "run.status":
+      return { ...state, statusNote: ev.text };
     case "tool.started": {
       // A start with no id can never be matched to its end: it is untracked from the first moment.
       const row: Tool = { id: ev.id, label: ev.label, detail: ev.detail, state: ev.id === "" ? "untracked" : "running", summary: "", durationMs: null };
       // A second start for an id still running: which end belongs to which can no longer be told, so the earlier
       // row is untracked rather than silently replaced. Finished rows keep their outcome.
       const tools = state.tools.map((t): Tool => (ev.id !== "" && t.id === ev.id && t.state === "running" ? { ...t, state: "untracked" } : t));
-      return bound({ ...state, thinking: false, tools: [...tools, row] });
+      return bound({ ...state, thinking: false, statusNote: "", tools: [...tools, row] });
     }
     case "tool.completed": {
       const i = ev.id === "" ? -1 : state.tools.findIndex((t) => t.id === ev.id && t.state === "running");
@@ -155,13 +163,13 @@ export function reduce(state: LiveRun, ev: RunEvent): LiveRun {
       return { ...state, tools };
     }
     case "run.completed":
-      return { ...state, phase: "completed", text: ev.output !== "" ? ev.output : state.text };
+      return { ...state, phase: "completed", statusNote: "", text: ev.output !== "" ? ev.output : state.text };
     case "run.failed":
-      return { ...state, phase: "failed", code: ev.code, timedOut: ev.status === "TIMED_OUT" };
+      return { ...state, phase: "failed", statusNote: "", code: ev.code, timedOut: ev.status === "TIMED_OUT" };
     case "run.cancelled":
-      return { ...state, phase: "cancelled" };
+      return { ...state, phase: "cancelled", statusNote: "" };
     case "run.disconnected":
-      return { ...state, phase: "disconnected" };
+      return { ...state, phase: "disconnected", statusNote: "" };
     case "stream.closed":
       return { ...state, phase: "detached" };
     case "stream.lost":
@@ -215,6 +223,7 @@ export function describeTool(t: Tool, phase: Phase): string {
 export function runStatus(run: LiveRun): string {
   const tool = [...run.tools].reverse().find((t) => t.state === "running");
   if (tool) return `Using ${tool.label.replace(/_/g, " ").trim() || "a tool"}…`;
+  if (run.statusNote) return run.statusNote;
   if (run.thinking) return "Thinking…";
   return run.text === "" ? "Working…" : "Writing…";
 }

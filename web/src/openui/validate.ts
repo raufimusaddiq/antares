@@ -160,6 +160,13 @@ export function repair(source: string, lib: GateLibrary = openuiChatLibrary): { 
     const flat = flatten(program, (src) => read(src));
     if (flat) [best, program] = [flat.read, flat.program];
   }
+  if (best && !best.m.incomplete && best.m.errors.length > 0) {
+    const fixedText = repairTextVariant(program);
+    if (fixedText !== program) {
+      const r = read(fixedText);
+      if (r && r.m.errors.length < best.m.errors.length && r.n <= best.n) [best, program] = [r, fixedText];
+    }
+  }
   if (!best || best.n === 0 || best.m.incomplete) return { program };
   const step = (next: string | null) => {
     const r = next === null ? null : read(next);
@@ -253,6 +260,31 @@ function flatten<R extends { m: { errors: { message: string }[] }; n: number }>(
     changed = true;
   }
   return changed && best ? { program, read: best } : null;
+}
+
+const TEXT_SINGLE_ARG = /\b((?:Bold)?Text)(\s*\(\s*)("(?:[^"\\\n]|\\.)*")/g;
+
+// A model sometimes writes 1-arg `Text("RTX 4060")` or `BoldText("RTX 4060")` instead of `Text("text", "RTX 4060")`.
+// Rewrite outside string literals only when the first argument is not already "text" or "number".
+function repairTextVariant(src: string): string {
+  const fixChunk = (chunk: string) =>
+    chunk.replace(TEXT_SINGLE_ARG, (full, fn, open, firstArg) =>
+      firstArg === '"text"' || firstArg === '"number"' ? full : `${fn}${open}"text", ${firstArg}`,
+    );
+  let out = "";
+  let last = 0;
+  for (const m of src.matchAll(LITERAL)) {
+    const prefix = src.slice(last, m.index);
+    // Check if this string literal is immediately preceded by `Text(` or `BoldText(` outside any literal.
+    const callPrefix = /\b(?:Bold)?Text(\s*\(\s*)$/.exec(prefix);
+    if (callPrefix && m[0] !== '"text"' && m[0] !== '"number"') {
+      out += fixChunk(prefix) + '"text", ' + m[0];
+    } else {
+      out += fixChunk(prefix) + m[0];
+    }
+    last = m.index + m[0].length;
+  }
+  return out + fixChunk(src.slice(last));
 }
 
 const LITERAL = /"(?:[^"\\\n]|\\.)*"/g;
