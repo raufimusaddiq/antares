@@ -250,7 +250,6 @@ func TestSplitChatAndMediaCatalogues(t *testing.T) {
 		row("gpt-image-2", "images", "text"),
 		row("veo-3.1-lite", "videos", "text"),
 	}}
-	h.a.sameCatalogue = false
 
 	v := readModels(t, admin)
 	if v.Catalogue != "ok" {

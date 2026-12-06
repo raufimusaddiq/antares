@@ -562,8 +562,9 @@ func TestCreateRunResetsSoulWhenIdle(t *testing.T) {
 func TestCreateRunSkipsSoulResetWhileRunActive(t *testing.T) {
 	var mu sync.Mutex
 	soul := ""
-	streamConnected := make(chan struct{})
-	releaseStream := make(chan struct{})
+	var streamCalls atomic.Int32
+	var liveCalls atomic.Int32
+	sid1 := nourideSessionID("ant_s1")
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -583,15 +584,21 @@ func TestCreateRunSkipsSoulResetWhileRunActive(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Path == "/api/control/events":
 			_, _ = w.Write([]byte(`{"latest":1}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/api/control/chat/send":
-			_, _ = w.Write([]byte(`{"chatId":"ant_s1"}`))
+			var body struct {
+				ChatID string `json:"chatId"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			_ = json.NewEncoder(w).Encode(map[string]string{"chatId": body.ChatID})
+		case r.Method == http.MethodGet && r.URL.Path == "/api/control/sessions/"+sid1+"/live":
+			liveCalls.Add(1)
+			_, _ = w.Write([]byte(`{"turn":{"status":"running"}}`))
 		case r.Method == http.MethodGet && r.URL.Path == "/api/control/events/stream":
 			w.Header().Set("Content-Type", "text/event-stream")
 			w.WriteHeader(http.StatusOK)
-			if f, ok := w.(http.Flusher); ok {
-				f.Flush()
+			if streamCalls.Add(1) == 1 {
+				// First stream drops before terminal event to simulate reconnect gap.
+				return
 			}
-			close(streamConnected)
-			<-releaseStream
 			_, _ = w.Write([]byte("event: message\ndata: {\"seq\":2,\"kind\":\"turn\",\"data\":{\"phase\":\"end\",\"status\":\"done\",\"reply\":\"ok\"}}\n\n"))
 		default:
 			http.NotFound(w, r)
@@ -611,34 +618,46 @@ func TestCreateRunSkipsSoulResetWhileRunActive(t *testing.T) {
 		t.Fatalf("CreateRun custom: %v", err)
 	}
 
-	streamDone := make(chan error, 1)
-	go func() {
-		streamDone <- c.StreamEvents(context.Background(), b, runID, func(Event) error { return nil })
-	}()
-	<-streamConnected
-
-	if _, err := c.CreateRun(context.Background(), b, RunRequest{SessionID: "ant_s2", Input: "concurrent plain"}); err != nil {
-		t.Fatalf("CreateRun while active: %v", err)
+	// Window 1: after CreateRun returns, before StreamEvents is entered.
+	if _, err := c.CreateRun(context.Background(), b, RunRequest{SessionID: "ant_s2", Input: "before stream"}); err != nil {
+		t.Fatalf("CreateRun before stream: %v", err)
 	}
 	mu.Lock()
-	during := soul
+	beforeStream := soul
 	mu.Unlock()
-	if !strings.Contains(during, "blog-check active") {
-		t.Fatalf("SOUL.md during active stream = %q, want blog-check active preserved", during)
+	if !strings.Contains(beforeStream, "blog-check active") || liveCalls.Load() == 0 {
+		t.Fatalf("before stream: soul=%q liveCalls=%d, want active instruction preserved", beforeStream, liveCalls.Load())
 	}
 
-	close(releaseStream)
-	if err := <-streamDone; err != nil {
-		t.Fatalf("StreamEvents: %v", err)
+	// Window 2: between StreamEvents reconnect attempts (EOF without terminal event).
+	if err := c.StreamEvents(context.Background(), b, runID, func(Event) error { return nil }); err != nil {
+		t.Fatalf("StreamEvents first attempt: %v", err)
+	}
+	if _, err := c.CreateRun(context.Background(), b, RunRequest{SessionID: "ant_s2", Input: "between streams"}); err != nil {
+		t.Fatalf("CreateRun between streams: %v", err)
+	}
+	mu.Lock()
+	betweenStreams := soul
+	mu.Unlock()
+	if !strings.Contains(betweenStreams, "blog-check active") {
+		t.Fatalf("between streams: soul=%q, want active instruction preserved", betweenStreams)
 	}
 
-	if _, err := c.CreateRun(context.Background(), b, RunRequest{SessionID: "ant_s2", Input: "after stream"}); err != nil {
-		t.Fatalf("CreateRun after stream: %v", err)
+	// Window 3: after terminal event, markRunDone clears the run so no /live check is needed.
+	if err := c.StreamEvents(context.Background(), b, runID, func(Event) error { return nil }); err != nil {
+		t.Fatalf("StreamEvents terminal attempt: %v", err)
+	}
+	liveBeforeAfter := liveCalls.Load()
+	if _, err := c.CreateRun(context.Background(), b, RunRequest{SessionID: "ant_s2", Input: "after terminal"}); err != nil {
+		t.Fatalf("CreateRun after terminal: %v", err)
 	}
 	mu.Lock()
 	after := soul
 	mu.Unlock()
 	if !strings.Contains(after, defaultSoulInstructions) || strings.Contains(after, "blog-check active") {
-		t.Fatalf("SOUL.md after stream = %q, want default reset", after)
+		t.Fatalf("SOUL.md after terminal = %q, want default reset", after)
+	}
+	if liveCalls.Load() != liveBeforeAfter {
+		t.Fatalf("expected 0 /live calls after terminal event, got %d", liveCalls.Load()-liveBeforeAfter)
 	}
 }

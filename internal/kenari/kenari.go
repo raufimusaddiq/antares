@@ -247,7 +247,6 @@ type wireRow struct {
 	} `json:"capabilities"`
 	Limit *struct {
 		Context *float64 `json:"context"`
-		Output  *float64 `json:"output"`
 	} `json:"limit"`
 	Pricing *struct {
 		Currency  string   `json:"currency"`

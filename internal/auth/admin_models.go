@@ -74,9 +74,9 @@ func (a *Auth) modelsView(ctx context.Context) (modelsView, error) {
 	}
 	var mediaCat []kenari.Model
 	var mediaOK bool
-	if a.sameCatalogue {
+	if a.mediaCatalogue == nil {
 		mediaCat, mediaOK = cat, v.Catalogue == "ok"
-	} else if a.mediaCatalogue != nil {
+	} else {
 		if m, err := a.mediaCatalogue.List(ctx); err == nil {
 			mediaCat, mediaOK = m, true
 		}

@@ -166,7 +166,7 @@ func run() error {
 	var titler chat.Titler         // without a key, a chat's title is its first words
 	var summarizer chat.Summarizer // and a shared picture is the whole answer
 	chatCat := kenari.NewWithAuth(cfg.ModelsURL, string(cfg.ModelsAPIKey), nil)
-	mediaCat := chatCat
+	var mediaCat auth.ModelCatalogue
 	if cfg.ModelsURL != kenari.DefaultURL {
 		mediaCat = kenari.New(kenari.DefaultURL, nil)
 	}
