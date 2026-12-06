@@ -13,7 +13,7 @@ const catalog = {
   source: "kenari",
   fetchedAt: "t",
   default: { provider: "custom", model: "m-plain" },
-  unsupported: { serviceTier: "Kenari does not publish a service tier for any model, so none can be selected" },
+  unsupported: { serviceTier: "The model catalogue does not publish a service tier, so none can be selected" },
   providers: [
     {
       slug: "custom", name: "Custom", available: true,
@@ -32,7 +32,7 @@ describe("parseModels", () => {
     const c = parseModels(catalog)!;
     expect(c.providers[1].models[0]).toMatchObject({ available: false, reasoning: null, modalities: null, contextWindow: null, price: null });
     expect(c.providers[0].models[0].price).toMatchObject({ currency: "IDR", input: 2750000000, cacheRead: null });
-    expect(c.unsupported.serviceTier).toContain("Kenari");
+    expect(c.unsupported.serviceTier).toContain("service tier");
   });
   it("rejects what is not a catalog", () => {
     expect(parseModels({})).toBeNull();
@@ -71,7 +71,7 @@ describe("ModelPicker", () => {
     expect(el.textContent).toContain("Input: text, image");
     expect(el.querySelector("select")).toBeNull(); // m-plain publishes no reasoning levels
     expect(el.textContent).toContain("Service tier: not offered"); // with the reason, never a toggle
-    expect(el.textContent).toContain("Kenari does not publish a service tier");
+    expect(el.textContent).toContain("The model catalogue does not publish a service tier");
     expect(el.textContent).not.toMatch(/usage|quota|% used/i); // the shared account figure is admin-only (#146)
   });
 });

@@ -10,9 +10,8 @@ import (
 )
 
 // Personality (#111, PRD §26.1 Persona, KNOW-*, LLM-ACC-012): the user's own additional instructions. They reach
-// Hermes only as the per-run "instructions" of that user's runs (api_server_runs.py reads body["instructions"] into
-// the agent's ephemeral system prompt, appended after the profile's own prompt), framed as preferences that never
-// override it. Nothing is written to a profile file, a SOUL or another user's profile.
+// the user's Nouride container via its per-agent SOUL.md, framed as preferences that never override system rules.
+// Nothing is shared with another user's container.
 
 const maxPersonality = 2000
 
@@ -25,9 +24,14 @@ const personalityPrefix = "The user's personal preferences for how you respond. 
 //go:embed openui_prompt.txt
 var openUIPrompt string
 
+const openUIGuardrails = "Critical OpenUI Lang rules (follow strictly):\n" +
+	"- Output raw OpenUI Lang starting directly with `root = Card([...])` with no prose preamble or markdown code fence around a full rich reply.\n" +
+	"- `Text` ALWAYS requires two arguments: `Text(\"text\", \"label\")` or `Text(\"number\", \"42\")` — never pass 1 argument to `Text(...)`; use `TextContent(\"...\")` for plain or Markdown prose.\n" +
+	"- Never leave a required child (such as `OverviewCardItem` `top`) null, and define every statement referenced in `root`."
+
 // openUIInstruction is the versioned Visualize instruction (#153, LLM-008): the reply is an openui-lang program the
 // web app renders with that same library. Change the library, regenerate the prompt and bump the version tag together.
-var openUIInstruction = "[antares-openui v3] Visualize is on for this chat.\n\n" + openUIPrompt + "\n\n" + openUIMedia
+var openUIInstruction = "[antares-openui v3] Visualize is on for this chat.\n\n" + openUIPrompt + "\n\n" + openUIGuardrails + "\n\n" + openUIMedia
 
 // openUIMedia keeps the "never fabricate image URLs" rule in the library prompt from withholding a file the assistant
 // really made: a generated image, voice reply or video is delivered by writing its MEDIA:<path> (the path the tool

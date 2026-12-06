@@ -16,10 +16,9 @@ import (
 
 // Image input (PRD §27.3 MEDIA-EXT-001/002, issue #101).
 //
-// Whether a model can take images is read from the Kenari catalogue (internal/kenari), the
-// provider Hermes is configured with; Hermes' own inventory publishes no modalities, so its
-// silence is not evidence either way. Execution is still Hermes: the images go inline in the
-// same POST /v1/runs, and the model that was checked is the model that is sent, by id.
+// Whether a model can take images is read from the model catalogue (internal/kenari):
+// Nouride's own inventory publishes no modalities, so its silence is not evidence either way.
+// Execution is still Nouride: the images go via /api/control/chat/upload, and the checked model is sent.
 const (
 	maxImagesPerTurn = 4
 	// Hermes refuses a request body over 10,000,000 bytes (api_server.py MAX_REQUEST_BYTES) and
@@ -38,7 +37,7 @@ const (
 )
 
 // imageVerdict says whether the next run of a chat can carry images, and for which exact
-// provider/model. Provider and Model are what the run will name to Hermes.
+// provider/model. Provider and Model are what the run will name to Nouride.
 type imageVerdict struct {
 	Available bool   `json:"available"`
 	Reason    string `json:"reason,omitempty"`
@@ -48,7 +47,7 @@ type imageVerdict struct {
 }
 
 // imageInput resolves the model the chat's next run would use (its saved choice, else the
-// profile default Hermes reports) and checks Kenari's published input modalities for that id.
+// profile default Nouride reports) and checks the catalogue's published input modalities for that id.
 func (s *Service) imageInput(ctx context.Context, b nouride.Binding, uid, chatID string) imageVerdict {
 	v := imageVerdict{Source: "kenari"}
 	if s.kenari == nil {

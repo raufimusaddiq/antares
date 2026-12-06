@@ -223,8 +223,8 @@ func Load(getenv func(string) string) (Config, error) {
 	}
 	c.TitleBaseURL = "https://kenari.id/v1"
 	if raw := strings.TrimSpace(getenv("ANTARES_TITLE_BASE_URL")); raw != "" {
-		if u, err := url.Parse(raw); err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil {
-			problems = append(problems, "ANTARES_TITLE_BASE_URL must be an https URL")
+		if u, err := url.Parse(raw); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+			problems = append(problems, "ANTARES_TITLE_BASE_URL must be an http(s) URL without credentials, query or fragment")
 		} else {
 			c.TitleBaseURL = strings.TrimRight(raw, "/")
 		}
