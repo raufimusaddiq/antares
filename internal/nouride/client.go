@@ -118,6 +118,7 @@ type Client struct {
 	soulHashes map[string][32]byte
 	soulLocks  map[string]*sync.Mutex
 	activeRuns map[string]map[string]int
+	agentReady map[string]time.Time
 }
 
 // ClientOptions tunes timeouts, origin resolution, and transport overrides.
@@ -162,6 +163,7 @@ func NewClient(o ClientOptions) *Client {
 		soulHashes:      make(map[string][32]byte),
 		soulLocks:       make(map[string]*sync.Mutex),
 		activeRuns:      make(map[string]map[string]int),
+		agentReady:      make(map[string]time.Time),
 	}
 	if c.call <= 0 {
 		c.call = callTimeout
@@ -465,18 +467,43 @@ func resolveAgentID(agent string) (string, bool) {
 	return "", false
 }
 
+const agentReadyTTL = 5 * time.Minute
+
 func (c *Client) hasAgent(ctx context.Context, b Binding, agentID string) bool {
+	key := b.Profile + ":" + agentID
+	now := time.Now()
+	c.soulMu.Lock()
+	exp, ok := c.agentReady[key]
+	if ok && now.Before(exp) {
+		c.soulMu.Unlock()
+		return true
+	}
+	if ok {
+		delete(c.agentReady, key)
+	}
+	c.soulMu.Unlock()
 	var st statusDoc
-	ok, _ := c.getJSON(ctx, b, "/api/control/status", &st, maxAPIResponse)
-	if !ok {
+	okStatus, _ := c.getJSON(ctx, b, "/api/control/status", &st, maxAPIResponse)
+	if !okStatus {
 		return false
 	}
 	for _, a := range st.Agents {
 		if a.ID == agentID && a.Enabled {
+			c.soulMu.Lock()
+			c.agentReady[key] = time.Now().Add(agentReadyTTL)
+			c.soulMu.Unlock()
 			return true
 		}
 	}
 	return false
+}
+
+func (c *Client) invalidateAgent(profile, agentID string) {
+	key := profile + ":" + agentID
+	c.soulMu.Lock()
+	delete(c.agentReady, key)
+	delete(c.soulHashes, key)
+	c.soulMu.Unlock()
 }
 
 // CreateRun uploads any attached images, optionally syncs SOUL.md instructions,
@@ -501,6 +528,15 @@ func (c *Client) CreateRun(ctx context.Context, b Binding, r RunRequest) (string
 		agentID = AgentAssistant
 	}
 
+	runID, err := c.createRunForAgent(ctx, b, r, agentID, chatID, attachments)
+	if err != nil && agentID == AgentBlogCheck && CodeOf(err) == CodeCapabilityNA {
+		c.invalidateAgent(b.Profile, AgentBlogCheck)
+		return c.createRunForAgent(ctx, b, r, AgentAssistant, chatID, attachments)
+	}
+	return runID, err
+}
+
+func (c *Client) createRunForAgent(ctx context.Context, b Binding, r RunRequest, agentID, chatID string, attachments []map[string]string) (string, error) {
 	soulKey := b.Profile + ":" + agentID
 	pm := c.profileSoulLock(soulKey)
 	pm.Lock()

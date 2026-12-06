@@ -213,8 +213,8 @@ func TestCallerSuppliedProfileKeyOrSessionIsRejected(t *testing.T) {
 	b := h.userIn("s-1", "APPROVED", "READY", "USER", true)
 	for _, c := range []struct{ path, hdr string }{
 		{"/api/chats?profile=other", ""}, {"/api/chats?Profile_Name=x", ""}, {"/api/chats?api_key=k", ""},
-		{"/api/chats?session_id=abc", ""}, {"/api/chats?route_prefix=/p", ""},
-		{"/api/chats", "X-Hermes-Profile"}, {"/api/chats", "Authorization"}, {"/api/chats", "X-Hermes-Session-Id"}, {"/api/chats", "X-Api-Key"},
+		{"/api/chats?session_id=abc", ""}, {"/api/chats?nouride_session_id=abc", ""}, {"/api/chats?route_prefix=/p", ""},
+		{"/api/chats", "X-Hermes-Profile"}, {"/api/chats", "Authorization"}, {"/api/chats", "X-Hermes-Session-Id"}, {"/api/chats", "X-Hermes-Token"}, {"/api/chats", "X-Api-Key"},
 		{"/api/chats", "X-Nouride-Profile"}, {"/api/chats", "X-Nouride-Session-Id"}, {"/api/chats", "X-Nouride-Token"},
 	} {
 		hdr := map[string]string{}

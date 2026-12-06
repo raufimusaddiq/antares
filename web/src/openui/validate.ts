@@ -262,21 +262,21 @@ function flatten<R extends { m: { errors: { message: string }[] }; n: number }>(
   return changed && best ? { program, read: best } : null;
 }
 
-const TEXT_SINGLE_ARG = /\bText(\s*\(\s*)("(?:[^"\\\n]|\\.)*")/g;
+const TEXT_SINGLE_ARG = /\b((?:Bold)?Text)(\s*\(\s*)("(?:[^"\\\n]|\\.)*")/g;
 
-// A model sometimes writes 1-arg `Text("RTX 4060")` instead of `Text("text", "RTX 4060")`.
+// A model sometimes writes 1-arg `Text("RTX 4060")` or `BoldText("RTX 4060")` instead of `Text("text", "RTX 4060")`.
 // Rewrite outside string literals only when the first argument is not already "text" or "number".
 function repairTextVariant(src: string): string {
   const fixChunk = (chunk: string) =>
-    chunk.replace(TEXT_SINGLE_ARG, (full, open, firstArg) =>
-      firstArg === '"text"' || firstArg === '"number"' ? full : `Text${open}"text", ${firstArg}`,
+    chunk.replace(TEXT_SINGLE_ARG, (full, fn, open, firstArg) =>
+      firstArg === '"text"' || firstArg === '"number"' ? full : `${fn}${open}"text", ${firstArg}`,
     );
   let out = "";
   let last = 0;
   for (const m of src.matchAll(LITERAL)) {
     const prefix = src.slice(last, m.index);
-    // Check if this string literal is immediately preceded by `Text(` outside any literal.
-    const callPrefix = /\bText(\s*\(\s*)$/.exec(prefix);
+    // Check if this string literal is immediately preceded by `Text(` or `BoldText(` outside any literal.
+    const callPrefix = /\b(?:Bold)?Text(\s*\(\s*)$/.exec(prefix);
     if (callPrefix && m[0] !== '"text"' && m[0] !== '"number"') {
       out += fixChunk(prefix) + '"text", ' + m[0];
     } else {

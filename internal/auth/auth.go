@@ -592,13 +592,13 @@ func (a *Auth) refuseState(w http.ResponseWriter, r *http.Request, u store.User)
 func forbiddenInput(r *http.Request) string {
 	for k := range r.URL.Query() {
 		switch strings.ToLower(k) {
-		case "profile", "profile_name", "profile_id", "route_prefix", "api_key", "apikey", "hermes_session_id", "session_id":
+		case "profile", "profile_name", "profile_id", "route_prefix", "api_key", "apikey", "hermes_session_id", "nouride_session_id", "session_id":
 			return "query parameter"
 		}
 	}
 	for _, h := range []string{
 		"Authorization", "Proxy-Authorization", "X-Api-Key",
-		"X-Hermes-Profile", "X-Hermes-Session-Id", "X-Hermes-Session", "X-Hermes-Session-Key", "X-Hermes-Api-Key",
+		"X-Hermes-Profile", "X-Hermes-Session-Id", "X-Hermes-Session", "X-Hermes-Session-Key", "X-Hermes-Api-Key", "X-Hermes-Token",
 		"X-Nouride-Profile", "X-Nouride-Session-Id", "X-Nouride-Session", "X-Nouride-Session-Key", "X-Nouride-Api-Key", "X-Nouride-Token",
 	} {
 		if r.Header.Get(h) != "" {

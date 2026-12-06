@@ -762,18 +762,24 @@ func TestDefaultSoulMatchesProvisioner(t *testing.T) {
 
 func TestBlogCheckAgentRoutingAndFallback(t *testing.T) {
 	hasBlogCheck := true
+	var statusCalls int
 	var sawAgents []string
 	var sawSoulPaths []string
 	var deletedPath string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/api/control/status":
+			statusCalls++
 			agents := []map[string]any{{"id": "assistant", "enabled": true}}
 			if hasBlogCheck {
 				agents = append(agents, map[string]any{"id": "blog-check", "enabled": true})
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"status": "ok", "agents": agents})
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/files/SOUL.md"):
+			if !hasBlogCheck && strings.Contains(r.URL.Path, "/agents/blog-check/") {
+				http.NotFound(w, r)
+				return
+			}
 			sawSoulPaths = append(sawSoulPaths, r.URL.Path)
 			_, _ = io.WriteString(w, `{"ok":true}`)
 		case r.Method == http.MethodGet && r.URL.Path == "/api/control/mcp":
@@ -786,6 +792,10 @@ func TestBlogCheckAgentRoutingAndFallback(t *testing.T) {
 			var in map[string]any
 			_ = json.NewDecoder(r.Body).Decode(&in)
 			if a, _ := in["agent"].(string); a != "" {
+				if !hasBlogCheck && a == "blog-check" {
+					http.NotFound(w, r)
+					return
+				}
 				sawAgents = append(sawAgents, a)
 			}
 			cid, _ := in["chatId"].(string)
@@ -832,7 +842,19 @@ func TestBlogCheckAgentRoutingAndFallback(t *testing.T) {
 		t.Fatalf("deletedPath = %q, want ses_blog-check", deletedPath)
 	}
 
-	// Fallback when container has not been rotated yet (no blog-check agent).
+	// Second call for the same profile uses the cached positive agent check without hitting /api/control/status again.
+	if _, err := c.CreateRun(ctx, b, RunRequest{
+		SessionID: "ant_abc2",
+		Agent:     AgentBlogCheck,
+		Input:     "check second post",
+	}); err != nil {
+		t.Fatalf("CreateRun(blog-check cached): %v", err)
+	}
+	if statusCalls != 1 {
+		t.Fatalf("statusCalls = %d, want 1 (positive hasAgent should be cached)", statusCalls)
+	}
+
+	// If blog-check disappears while cached on the same profile, 404 invalidates the cache and falls back to assistant.
 	hasBlogCheck = false
 	runID2, err := c.CreateRun(ctx, b, RunRequest{
 		SessionID:    "ant_def",
@@ -846,8 +868,23 @@ func TestBlogCheckAgentRoutingAndFallback(t *testing.T) {
 	if !strings.HasPrefix(runID2, "nr.ant_def.") {
 		t.Fatalf("fallback runID = %q, want nr.ant_def.*", runID2)
 	}
-	if sawAgents[1] != "assistant" {
-		t.Fatalf("fallback agent = %q, want assistant", sawAgents[1])
+	if sawAgents[2] != "assistant" {
+		t.Fatalf("fallback agent = %q, want assistant", sawAgents[2])
+	}
+
+	// Next call on the same profile re-queries /api/control/status instead of hitting a stale cache.
+	if _, err := c.CreateRun(ctx, b, RunRequest{
+		SessionID: "ant_ghi",
+		Agent:     AgentBlogCheck,
+		Input:     "check post again",
+	}); err != nil {
+		t.Fatalf("CreateRun post-invalidation: %v", err)
+	}
+	if statusCalls != 2 {
+		t.Fatalf("statusCalls = %d, want 2 after cache invalidation", statusCalls)
+	}
+	if sawAgents[3] != "assistant" {
+		t.Fatalf("post-invalidation agent = %q, want assistant", sawAgents[3])
 	}
 }
 

@@ -13,6 +13,7 @@ import (
 
 const (
 	maxMemoryContentBytes = 32 << 10
+	maxMemoryEpisodes     = 25
 	maxSkillNameLen       = 64
 )
 
@@ -111,9 +112,9 @@ func (c *Client) Memory(ctx context.Context, b Binding) (Memory, error) {
 			Status  string `json:"status"`
 		} `json:"episodes"`
 	}
-	if ok, _ := c.getJSON(ctx, b, "/api/control/memory/episodes?limit=25", &eps, maxAPIResponse); ok {
+	if ok, _ := c.getJSON(ctx, b, fmt.Sprintf("/api/control/memory/episodes?limit=%d", maxMemoryEpisodes), &eps, maxAPIResponse); ok {
 		for _, e := range eps.Episodes {
-			if len(out.Episodes) >= 25 {
+			if len(out.Episodes) >= maxMemoryEpisodes {
 				break
 			}
 			if !ValidID(e.ID) {
