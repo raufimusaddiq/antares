@@ -39,17 +39,14 @@ All styling lives in `src/styles.css` (plus `src/media.css` for image attachment
 - *Wide screen:* a collapsible left linen rail (`16.5rem`, toggled via the sidebar button in `.brand` / `.chat-topbar`) beside a slim `52px` conversation top bar (`.chat-topbar`) and centered `760px` reading column. Active conversations sit as crisp elevated cards without numbered pastel badges; the shared quota meter and account menu sit cleanly at the rail footer.
 - *Composer:* an elevated 2-row editorial card (`.composer`) — full-width auto-growing textarea on row 1, inline `.composer-bar` toolbar on row 2 (Attach image, 1-click `Visualize` toggle pill, Steer/Queue when running, and cobalt Send). `.composer-chips` sits above it with Options, ModelPicker, usage glance, and Jump to latest.
 - *New chat:* centered editorial greeting card (`.hero`) directly above the composer with starter template chips.
-- *Phone (max 40rem):* slim header row, one-line conversation strip (drawer on tap), conversation, Options toggle, and compact 1-row dock so the transcript keeps maximum vertical space.
+- *Phone (max 40rem):* unified edge-to-edge warm-linen header and action strip (`+ New chat`, `Search`, `Chats` drawer), visually-hidden `<h1>` preserving heading navigation, calm ghost turn actions (`44px` touch targets), organized Options sheet, and a modern 2-row portrait composer card (with 1-tap `Visualize`) that compacts to a 1-row dock on short/landscape viewports.
 
-**Tokens** (`:root`, redefined under `prefers-color-scheme: dark` with the same names): `--canvas` `--rail` `--card` `--ink`
-`--ink-2` `--hair`; `--cobalt` / `--cobalt-ink` (send, sign-in, the live-run bar); `--mark` / `--mark-ink` (the highlighter,
-stickers, hover, status notices); `--peri` `--mint` `--blush` (panels and tiles, by meaning); `--code`; `--focus` / `--focus-halo`;
-`--r-sm|md|lg|pill` (8, 14, 20px and a full pill); `--line` (3px, the outline of a major surface); `--hard` / `--hard-sm` (6px / 3px
-offset shadow). Light: canvas `#f4f1e8`, ink `#0b0b0b`, cobalt `#2d4bff`, pink `#ff6fae`. Dark: canvas `#111111`, ink `#f4f1e8`,
-cobalt `#7d92ff`. Every text pair is at least 4.5:1 in both themes
+**Tokens** (`:root`, redefined under `prefers-color-scheme: dark` and `:root[data-theme="dark"]` with the same names): `--canvas` `--rail` `--card` `--ink`
+`--ink-2` `--hair`; `--cobalt` / `--cobalt-ink` (send, sign-in, the live-run bar); `--mark` / `--mark-ink` (Visualize active highlight and focus halo); `--peri` `--mint` `--blush` (user bubbles, status chips, and notices by meaning); `--code` / `--code-ink`; `--focus` / `--focus-halo`;
+`--r-sm|md|lg|pill` (`8`, `12`, `16px` and a full pill); `1px` `--hair` borders; `--hard` / `--hard-sm` (soft ambient elevation shadows). Light: canvas `#f6f3ec`, rail `#ede8dc`, card `#ffffff`, ink `#141311`, cobalt `#2546f0`, rose `#f472b6`. Dark: canvas `#131210`, rail `#1a1916`, card `#21201c`, ink `#f4f1ea`,
+cobalt `#7b93ff`, rose `#f472b6`. Every text pair is at least 4.5:1 in both themes
 (`cssContract.test.ts` computes them). Type: `--font-ui` and `--font-display` are Space Grotesk Variable (self-hosted); `--font-mono`
-is the system monospace (tags, labels, table heads, code). No new font file was added. In dark, the marker is a translucent block
-behind light text (`--marker-ink`), because dark text above a stripe would vanish on the dark page.
+is the system monospace (tags, labels, table heads, code). No new font file was added.
 
 **Icons.** 16 small stroke icons, painted with a CSS mask in `currentColor` from `public/icons/*.svg`, switched on by a
 `data-icon` attribute on the button (`[data-icon="plus"]` and so on). They are decorative: the accessible name is always the

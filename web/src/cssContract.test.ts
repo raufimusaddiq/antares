@@ -86,8 +86,11 @@ describe("contrast the contract promises (WCAG AA 4.5:1 for text)", () => {
       });
     }
   }
-  it("dark text on the marker is not needed: the dark marker is a translucent block behind --ink", () => {
-    expect(dark["--marker-ink"]).toBe("var(--ink)");
+  it("keeps the desktop conversation top bar's h1 in the phone accessibility tree (sr-only, not display: none)", () => {
+    const rules = css.match(/\.chat-topbar\s*\{[^}]*\}/g) ?? [];
+    expect(rules.length).toBeGreaterThanOrEqual(2);
+    for (const rule of rules) expect(rule).not.toMatch(/display:\s*none/);
+    expect(rules.some((r) => /position:\s*absolute/.test(r) && /clip:\s*rect\(0 0 0 0\)/.test(r))).toBe(true);
   });
 });
 

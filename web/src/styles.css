@@ -42,11 +42,6 @@
   --chart-3: #0f9d63;
   --chart-4: #e8590c;
   --chart-5: #7b3fe4;
-  /* Flat two-stop marker stroke (used only where explicitly highlighted). */
-  --marker: linear-gradient(transparent 44%, var(--mark) 44% 94%, transparent 94%);
-  --marker-thin: linear-gradient(transparent 66%, var(--mark) 66% 94%, transparent 94%);
-  --marker-ink: var(--mark-ink);
-  --dots: url("/icons/dots-ink.svg");
   --search-glyph: url("/icons/search-ink.svg");
   --tag-glyph: url("/icons/mark-light.svg");
 
@@ -55,7 +50,6 @@
   --r-md: 12px;
   --r-lg: 16px;
   --r-pill: 999px;
-  --line: 1px;
   --hard: 0 4px 18px rgb(20 19 17 / 0.07), 0 1px 3px rgb(20 19 17 / 0.05);
   --hard-sm: 0 1px 3px rgb(20 19 17 / 0.08);
 }
@@ -82,10 +76,6 @@
     --chart-3: #3ddc97;
     --chart-4: #ff8a4c;
     --chart-5: #b18cff;
-    --marker: linear-gradient(transparent 40%, color-mix(in srgb, var(--mark) 42%, transparent) 40% 94%, transparent 94%);
-    --marker-thin: linear-gradient(transparent 66%, color-mix(in srgb, var(--mark) 60%, transparent) 66% 94%, transparent 94%);
-    --marker-ink: var(--ink);
-    --dots: url("/icons/dots-paper.svg");
     --search-glyph: url("/icons/search-paper.svg");
     --tag-glyph: url("/icons/mark-dark.svg");
     --hard: 0 8px 24px rgb(0 0 0 / 0.36), 0 1px 3px rgb(0 0 0 / 0.24);
@@ -114,10 +104,6 @@
     --chart-3: #3ddc97;
     --chart-4: #ff8a4c;
     --chart-5: #b18cff;
-    --marker: linear-gradient(transparent 40%, color-mix(in srgb, var(--mark) 42%, transparent) 40% 94%, transparent 94%);
-    --marker-thin: linear-gradient(transparent 66%, color-mix(in srgb, var(--mark) 60%, transparent) 66% 94%, transparent 94%);
-    --marker-ink: var(--ink);
-    --dots: url("/icons/dots-paper.svg");
     --search-glyph: url("/icons/search-paper.svg");
     --tag-glyph: url("/icons/mark-dark.svg");
     --hard: 0 8px 24px rgb(0 0 0 / 0.36), 0 1px 3px rgb(0 0 0 / 0.24);
@@ -765,7 +751,9 @@ textarea:where(:not(.openui-root *)) { font-family: var(--font-ui); color: var(-
   .brand { padding: 0; font-size: 1.125rem; gap: 0.45rem; }
   .brand > svg:first-child { width: 1.75rem; height: 1.75rem; padding: 0.25rem; border-radius: 8px; }
   .sidebar-toggle { display: none; }
-  .chat-topbar { display: none; }
+  /* Keep the conversation <h1> in the phone accessibility tree while visually hiding the desktop top bar. */
+  .chat-topbar { position: absolute; width: 1px; height: 1px; min-height: 0; margin: 0; padding: 0; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); border: 0; white-space: nowrap; }
+  .chat-topbar-actions { display: none; }
   .account { display: contents; }
   .quota-meter.quota-side { display: none; }
   .quota-meter.quota-menu { display: grid; padding: 0.5rem 0.75rem 0.65rem; margin-bottom: 0.25rem; border-bottom: 1px solid var(--hair); }
