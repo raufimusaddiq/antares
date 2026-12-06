@@ -553,3 +553,69 @@ func TestNoCredentialsInTrackedFilesOrEnvExample(t *testing.T) {
 		t.Fatalf("web/package.json invalid JSON: %v", err)
 	}
 }
+
+// TestClosedErrorCodePatternInAPI enforces the recurring failure mode surfaced in ablation:
+// API error codes and Nouride error constants must belong to the closed uppercase code vocabulary
+// (never raw upstream error text or interpolated secrets).
+func TestClosedErrorCodePatternInAPI(t *testing.T) {
+	root := repoRoot(t)
+	codeRE := regexp.MustCompile(`^[A-Z][A-Z0-9_]{1,40}$`)
+	fset := token.NewFileSet()
+
+	walkFiles(t, root, func(rel string, _ fs.DirEntry) error {
+		if (!strings.HasPrefix(rel, "internal/auth/") &&
+			!strings.HasPrefix(rel, "internal/chat/") &&
+			!strings.HasPrefix(rel, "internal/blog/") &&
+			!strings.HasPrefix(rel, "internal/nouride/")) ||
+			!strings.HasSuffix(rel, ".go") || strings.HasSuffix(rel, "_test.go") {
+			return nil
+		}
+		f, err := parser.ParseFile(fset, filepath.Join(root, rel), nil, 0)
+		if err != nil {
+			return err
+		}
+		ast.Inspect(f, func(n ast.Node) bool {
+			// Check apiError(w, ..., status, "CODE", msg) string literal codes
+			if ce, ok := n.(*ast.CallExpr); ok {
+				name := ""
+				switch fn := ce.Fun.(type) {
+				case *ast.Ident:
+					name = fn.Name
+				case *ast.SelectorExpr:
+					name = fn.Sel.Name
+				}
+				if name == "apiError" && len(ce.Args) >= 4 {
+					// auth.apiError(w, r, status, code, msg) -> code at index 3;
+					// chat/blog apiError(w, status, code, msg, ...) -> code at index 2.
+					codeIdx := 2
+					if strings.HasPrefix(rel, "internal/auth/") {
+						codeIdx = 3
+					}
+					if codeIdx < len(ce.Args) {
+						if bl, ok := ce.Args[codeIdx].(*ast.BasicLit); ok && bl.Kind == token.STRING {
+							if s, err := strconv.Unquote(bl.Value); err == nil && !codeRE.MatchString(s) {
+								t.Errorf("%s:%d apiError code %q violates closed uppercase code pattern", rel, fset.Position(bl.Pos()).Line, s)
+							}
+						}
+					}
+				}
+			}
+			// Check internal/nouride Code* constants
+			if strings.HasPrefix(rel, "internal/nouride/") {
+				if vs, ok := n.(*ast.ValueSpec); ok {
+					for i, id := range vs.Names {
+						if strings.HasPrefix(id.Name, "Code") && i < len(vs.Values) {
+							if bl, ok := vs.Values[i].(*ast.BasicLit); ok && bl.Kind == token.STRING {
+								if s, err := strconv.Unquote(bl.Value); err == nil && !codeRE.MatchString(s) {
+									t.Errorf("%s:%d constant %s = %q violates closed uppercase code pattern", rel, fset.Position(bl.Pos()).Line, id.Name, s)
+								}
+							}
+						}
+					}
+				}
+			}
+			return true
+		})
+		return nil
+	})
+}
