@@ -5,7 +5,7 @@
 // The browser talks to a small in-script server that serves the built bundle
 // (internal/webui/dist) with the same CSP as the Go server and mocks /api with
 // the documented contract. It exercises the UI, not the Go backend (which
-// internal/chat tests and the Phase 1 gate cover). No Hermes, no credentials.
+// internal/chat tests and the Phase 1 gate cover). No Nouride, no credentials.
 //
 //   cd web && npm ci && npm run build && cd ..
 //   PLAYWRIGHT_CORE=/path/to/node_modules/playwright-core node scripts/browser-check.mjs [--out DIR]

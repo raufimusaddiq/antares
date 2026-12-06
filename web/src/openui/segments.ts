@@ -26,7 +26,7 @@ const prose = (para: string) => /^[^\s\])}"',]/.test(para) && !STATEMENT.test(pa
 
 function embedded(text: string): Segment[] | null {
   const m = ROOT_LINE.exec(text);
-  if (!m || text.includes("```")) return null;
+  if (!m || /^\s{0,3}`{3,}/m.test(text)) return null;
   const paras = text.slice(m.index).split(/\n[ \t]*\n/);
   let n = 1;
   while (n < paras.length && !prose(paras[n])) n++;
@@ -46,7 +46,7 @@ export function splitSegments(text: string): Segment[] {
   const around = embedded(text);
   if (around) return around;
   if (NATIVE.test(text) && text.length <= MAX_BLOCK_CHARS) return [{ kind: "openui", source: text.trim(), closed: true }];
-  if (!/```\s*openui/i.test(text)) return [{ kind: "md", text }];
+  if (!text.includes("```")) return [{ kind: "md", text }];
   const lines = text.split("\n");
   const out: Segment[] = [];
   let md: string[] = [];
@@ -69,8 +69,11 @@ export function splitSegments(text: string): Segment[] {
     while (j < lines.length && !close.test(lines[j])) j++;
     const body = lines.slice(i + 1, j);
     const closed = j < lines.length;
-    const isUI = info === "openui" || info === "openui-lang";
     const source = body.join("\n");
+    const isUI =
+      info === "openui" ||
+      info === "openui-lang" ||
+      ((info === "" || info === "text" || info === "ui") && /^\s*root\s*=\s*Card\s*\(/.test(source));
     if (isUI && blocks < MAX_BLOCKS && source.length <= MAX_BLOCK_CHARS) {
       blocks++;
       flush();

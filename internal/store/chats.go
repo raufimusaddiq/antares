@@ -22,8 +22,8 @@ var (
 	// ErrDeleteInFlight means the owner's chat is being deleted right now by another request. It is not "gone": the
 	// delete may still fail and the chat come back.
 	ErrDeleteInFlight = errors.New("store: a delete of this chat is already in progress")
-	// ErrGate means the account is not (or no longer) eligible for Hermes calls.
-	ErrGate = errors.New("store: account is not eligible for a Hermes request")
+	// ErrGate means the account is not (or no longer) eligible for assistant calls.
+	ErrGate = errors.New("store: account is not eligible for an assistant request")
 )
 
 // Run statuses (the CHECK constraint in 0001_init.sql is the source of truth).

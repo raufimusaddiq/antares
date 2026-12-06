@@ -14,10 +14,10 @@ import (
 	"github.com/raufimusaddiq/antares/internal/nouride"
 )
 
-// Hermes' media tools (an image, a voice reply, a video) name the file they generated as MEDIA:<path>, a path in the
+// Media tools (an image, a voice reply, a video) name the file they generated as MEDIA:<path>, a path in the
 // user's own profile cache. That path, and the profile it names, never reaches the browser: the history API replaces
 // each tag with MEDIA:<id>, where the id is the kind of media and the path sealed with the server's key and bound to
-// the user (sealMediaTags). GET /api/media?id= opens it again for that user only and asks the helper, with the user's
+// the user (sealMediaTags). GET /api/media?id= opens it again for that user only and asks media-mcp, with the user's
 // own profile, for the bytes.
 
 // A quoted path may hold spaces. One whose closing quote never came (a truncated reply) runs to the end of its line:

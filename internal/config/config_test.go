@@ -375,4 +375,18 @@ func TestModelsCatalogueConfig(t *testing.T) {
 			t.Errorf("%q accepted: %v", bad, err)
 		}
 	}
+	delete(base, "ANTARES_MODELS_URL")
+	for _, good := range []string{"http://literouter:20128/v1/", "https://ai.example.test/v1"} {
+		base["ANTARES_TITLE_BASE_URL"] = good
+		c, err := Load(env(base))
+		if err != nil || c.TitleBaseURL != strings.TrimRight(good, "/") {
+			t.Errorf("%q: err=%v got=%q", good, err, c.TitleBaseURL)
+		}
+	}
+	for _, bad := range []string{"ftp://x/v1", "http://u:p@x/v1", "http://x/v1?k=1", "http://x/v1#frag"} {
+		base["ANTARES_TITLE_BASE_URL"] = bad
+		if _, err := Load(env(base)); err == nil || !strings.Contains(err.Error(), "ANTARES_TITLE_BASE_URL") {
+			t.Errorf("%q accepted: %v", bad, err)
+		}
+	}
 }
