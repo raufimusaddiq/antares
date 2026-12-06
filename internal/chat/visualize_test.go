@@ -31,8 +31,8 @@ func TestVisualizeIsPerChatAndReachesOnlyItsRuns(t *testing.T) {
 
 	first := alice.send(on, "visual question")
 	instr := ownInstructions(t, runBodyFor(t, a, "visual question"))
-	vi, pi := strings.Index(instr, "[antares-openui v3]"), strings.Index(instr, "Be brief.")
-	if vi != 0 || pi < vi {
+	vi, gi, pi := strings.Index(instr, "[antares-openui v3]"), strings.Index(instr, openUIGuardrails), strings.Index(instr, "Be brief.")
+	if vi != 0 || gi < vi || pi < gi {
 		t.Errorf("instructions with visualize on: %q", instr)
 	}
 	alice.send(off, "plain question")

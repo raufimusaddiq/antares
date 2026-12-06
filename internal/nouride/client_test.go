@@ -762,12 +762,14 @@ func TestDefaultSoulMatchesProvisioner(t *testing.T) {
 
 func TestBlogCheckAgentRoutingAndFallback(t *testing.T) {
 	hasBlogCheck := true
+	var statusCalls int
 	var sawAgents []string
 	var sawSoulPaths []string
 	var deletedPath string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/api/control/status":
+			statusCalls++
 			agents := []map[string]any{{"id": "assistant", "enabled": true}}
 			if hasBlogCheck {
 				agents = append(agents, map[string]any{"id": "blog-check", "enabled": true})
@@ -832,9 +834,22 @@ func TestBlogCheckAgentRoutingAndFallback(t *testing.T) {
 		t.Fatalf("deletedPath = %q, want ses_blog-check", deletedPath)
 	}
 
-	// Fallback when container has not been rotated yet (no blog-check agent).
+	// Second call for the same profile uses the cached positive agent check without hitting /api/control/status again.
+	if _, err := c.CreateRun(ctx, b, RunRequest{
+		SessionID: "ant_abc2",
+		Agent:     AgentBlogCheck,
+		Input:     "check second post",
+	}); err != nil {
+		t.Fatalf("CreateRun(blog-check cached): %v", err)
+	}
+	if statusCalls != 1 {
+		t.Fatalf("statusCalls = %d, want 1 (positive hasAgent should be cached)", statusCalls)
+	}
+
+	// Fallback when another container has not been rotated yet (no blog-check agent).
 	hasBlogCheck = false
-	runID2, err := c.CreateRun(ctx, b, RunRequest{
+	bUnrotated := Binding{Profile: "u_alice002", Key: "tok-456"}
+	runID2, err := c.CreateRun(ctx, bUnrotated, RunRequest{
 		SessionID:    "ant_def",
 		Agent:        AgentBlogCheck,
 		Input:        "check post",
@@ -846,8 +861,8 @@ func TestBlogCheckAgentRoutingAndFallback(t *testing.T) {
 	if !strings.HasPrefix(runID2, "nr.ant_def.") {
 		t.Fatalf("fallback runID = %q, want nr.ant_def.*", runID2)
 	}
-	if sawAgents[1] != "assistant" {
-		t.Fatalf("fallback agent = %q, want assistant", sawAgents[1])
+	if sawAgents[2] != "assistant" {
+		t.Fatalf("fallback agent = %q, want assistant", sawAgents[2])
 	}
 }
 

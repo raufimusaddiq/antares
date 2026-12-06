@@ -323,12 +323,14 @@ describe("rendering", () => {
     render(<RichBlock source={'root = Card([Bogus("x")])'} />);
     expect(document.body.textContent).toContain('Bogus("x")');
   });
-  it("repairs 1-arg Text(\"label\") inside OverviewCardItem while keeping valid 2-arg Text and literals intact", () => {
-    const broken = 'root = Card([ov, note])\nov = OverviewCardBlock([OverviewCardItem("gpu", Text("RTX 4060"), MetricIndicatorInline("8 GB", "VRAM")), OverviewCardItem("ok1", Text("text", "Ready")), OverviewCardItem("ok2", Text("number", "42"))])\n' +
-      'note = TextContent("Example: Text(\\"foo\\")")';
+  it("repairs 1-arg Text(\"label\") and BoldText(\"label\") inside OverviewCardItem while keeping valid 2-arg Text and literals intact", () => {
+    const broken = 'root = Card([ov, note])\nov = OverviewCardBlock([OverviewCardItem("gpu", Text("RTX 4060"), MetricIndicatorInline("8 GB", "VRAM")), OverviewCardItem("cpu", BoldText("Ryzen 7")), OverviewCardItem("ok1", Text("text", "Ready")), OverviewCardItem("ok2", Text("number", "42"))])\n' +
+      'note = TextContent("Example: Text(\\"foo\\") BoldText(\\"bar\\")")';
     const fixed = repair(broken).program;
     expect(fixed).toContain('Text("text", "RTX 4060")');
+    expect(fixed).toContain('BoldText("text", "Ryzen 7")');
     expect(fixed).toContain('Text(\\"foo\\")');
+    expect(fixed).toContain('BoldText(\\"bar\\")');
     expect(fixed).toContain('Text("text", "Ready")');
     expect(fixed).toContain('Text("number", "42")');
     expect(check(fixed)).toEqual({ ok: true });

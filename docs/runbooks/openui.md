@@ -86,16 +86,14 @@ package is installed. `web/.npmrc` therefore sets `ignore-scripts=true`.
 - A sent (not drafted) follow-up from a block. Sending from a block would need the secured Go route first.
 - The §7.5 malicious-action rows (`/admin/*` from a block, cross-chat form submit) hold because no action issues a
   request: replies write to a local draft and links only open after a confirm.
-- Hermes exposes no OpenUI route (PRD UI-001, `docs/hermes/PHASE0-FINDINGS.md` has none), so the registry stays client-side.
+- Nouride exposes no OpenUI route, so the registry stays client-side.
 
 ## Visualize toggle (#153, LLM-008)
 
 Per chat, **on** for a new chat (owner decision 2026-10-28; `store.CreateChat` stores and returns `visualize: true`; chats made before keep their setting): `PATCH /api/chats/{chatId}` with `{"visualize": true|false}` (owner only; the chat view
 carries `visualize`), stored in `chats.visualize` (migration 0022); the composer shows the checkbox. While it is on,
-each run of that chat sends the versioned instruction `[antares-openui v2]` followed by OpenUI's generated chat-library
-prompt (`internal/chat/openui_prompt.txt`, embedded by `personality.go`, `openUIInstruction`) as the `instructions` field
-of `POST /v1/runs`, before the user's own preferences (#111). Hermes reads it into the run's ephemeral system prompt
-(`gateway/platforms/api_server_runs.py` `_resolve_conversation_history` → `ephemeral_system_prompt`), so nothing global
-or profile-wide changes. After a library upgrade, regenerate the prompt with `node web/scripts/openui-prompt.mjs`
+each run of that chat sends the versioned instruction `[antares-openui v3]` followed by OpenUI's generated chat-library
+prompt (`internal/chat/openui_prompt.txt`, embedded by `personality.go`, `openUIInstruction`) and `openUIGuardrails` as the `Instructions`
+synced to the agent's `SOUL.md` before `POST /api/control/chat/send`, before the user's own preferences (#111). After a library upgrade, regenerate the prompt with `node web/scripts/openui-prompt.mjs`
 (`prompt.test.ts` fails until you do) and bump the tag. `TestVisualizeIsPerChatAndReachesOnlyItsRuns` checks the
 instruction reaches only that chat's runs, another user cannot set it, and turning it off stops it.

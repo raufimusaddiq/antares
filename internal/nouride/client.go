@@ -118,6 +118,7 @@ type Client struct {
 	soulHashes map[string][32]byte
 	soulLocks  map[string]*sync.Mutex
 	activeRuns map[string]map[string]int
+	agentReady map[string]bool
 }
 
 // ClientOptions tunes timeouts, origin resolution, and transport overrides.
@@ -162,6 +163,7 @@ func NewClient(o ClientOptions) *Client {
 		soulHashes:      make(map[string][32]byte),
 		soulLocks:       make(map[string]*sync.Mutex),
 		activeRuns:      make(map[string]map[string]int),
+		agentReady:      make(map[string]bool),
 	}
 	if c.call <= 0 {
 		c.call = callTimeout
@@ -466,6 +468,13 @@ func resolveAgentID(agent string) (string, bool) {
 }
 
 func (c *Client) hasAgent(ctx context.Context, b Binding, agentID string) bool {
+	key := b.Profile + ":" + agentID
+	c.soulMu.Lock()
+	ready := c.agentReady[key]
+	c.soulMu.Unlock()
+	if ready {
+		return true
+	}
 	var st statusDoc
 	ok, _ := c.getJSON(ctx, b, "/api/control/status", &st, maxAPIResponse)
 	if !ok {
@@ -473,6 +482,9 @@ func (c *Client) hasAgent(ctx context.Context, b Binding, agentID string) bool {
 	}
 	for _, a := range st.Agents {
 		if a.ID == agentID && a.Enabled {
+			c.soulMu.Lock()
+			c.agentReady[key] = true
+			c.soulMu.Unlock()
 			return true
 		}
 	}
