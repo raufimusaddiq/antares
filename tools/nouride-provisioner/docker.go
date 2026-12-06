@@ -67,6 +67,9 @@ type Config struct {
 	InferenceBaseURL   string
 	InferenceAPIKey    string
 	DefaultModel       string
+	SmallModel         string
+	HighModel          string
+	FallbackModels     []string
 	Timezone           string
 	ApprovalsLevel     string
 	MediaMCPURL        string
@@ -110,6 +113,17 @@ func (c *Config) Validate() error {
 	}
 	if !ValidModelID(c.DefaultModel) {
 		return errors.New("PROVISIONER_DEFAULT_MODEL is not a valid model id")
+	}
+	if c.SmallModel != "" && !ValidModelID(c.SmallModel) {
+		return errors.New("PROVISIONER_SMALL_MODEL is not a valid model id")
+	}
+	if c.HighModel != "" && !ValidModelID(c.HighModel) {
+		return errors.New("PROVISIONER_HIGH_MODEL is not a valid model id")
+	}
+	for _, fm := range c.FallbackModels {
+		if !ValidModelID(fm) {
+			return errors.New("PROVISIONER_FALLBACK_MODELS contains an invalid model id")
+		}
 	}
 	if c.ApprovalsLevel == "" {
 		c.ApprovalsLevel = DefaultApprovalsLevel
@@ -487,7 +501,7 @@ func (m *Manager) seedTenantDir(slug, controlToken string, pol ResolvedPolicy, p
 	}
 	defer tRoot.Close()
 
-	for _, sub := range []string{"data", "agents", "agents/assistant", "workspace", "workspace/shared"} {
+	for _, sub := range []string{"data", "agents", "agents/assistant", "agents/blog-check", "workspace", "workspace/shared"} {
 		if err := tRoot.Mkdir(sub, 0o750); err != nil && !errors.Is(err, fs.ErrExist) {
 			return err
 		}
@@ -507,11 +521,25 @@ func (m *Manager) seedTenantDir(slug, controlToken string, pol ResolvedPolicy, p
 	if err := writeRootFileAtomic(tRoot, "agents/assistant/config.toml", m.renderAgentConfig(pol), 0o640); err != nil {
 		return err
 	}
+	if err := writeRootFileAtomic(tRoot, "agents/blog-check/IDENTITY.md", renderBlogCheckIdentityMD(), 0o640); err != nil {
+		return err
+	}
+	if !preserveSoul || fileMissing(tRoot, "agents/blog-check/SOUL.md") {
+		if err := writeRootFileAtomic(tRoot, "agents/blog-check/SOUL.md", renderSoulMD(), 0o640); err != nil {
+			return err
+		}
+	}
+	if err := writeRootFileAtomic(tRoot, "agents/blog-check/config.toml", m.renderBlogCheckConfig(pol), 0o640); err != nil {
+		return err
+	}
 	if m.cfg.MediaMCPURL != "" {
 		if err := writeRootFileAtomic(tRoot, "agents/mcp.toml", m.renderMCPLibrary(), 0o640); err != nil {
 			return err
 		}
 		if err := writeRootFileAtomic(tRoot, "agents/assistant/mcp.toml", renderAgentMCP(pol.MediaMCPOn), 0o640); err != nil {
+			return err
+		}
+		if err := writeRootFileAtomic(tRoot, "agents/blog-check/mcp.toml", renderAgentMCP(false), 0o640); err != nil {
 			return err
 		}
 	}
@@ -602,6 +630,20 @@ func (m *Manager) renderDaemonConfig(slug string, pol ResolvedPolicy) []byte {
 	if m.cfg.Timezone != "" {
 		tzLine = fmt.Sprintf("timezone = %q\n", m.cfg.Timezone)
 	}
+	var llmExtra strings.Builder
+	if m.cfg.SmallModel != "" {
+		fmt.Fprintf(&llmExtra, "small_model = %q\n", m.cfg.SmallModel)
+	}
+	if m.cfg.HighModel != "" {
+		fmt.Fprintf(&llmExtra, "high_model = %q\n", m.cfg.HighModel)
+	}
+	if len(m.cfg.FallbackModels) > 0 {
+		fb := make([]string, len(m.cfg.FallbackModels))
+		for i, model := range m.cfg.FallbackModels {
+			fb[i] = fmt.Sprintf(`{ provider = "kenari", model = %q }`, model)
+		}
+		fmt.Fprintf(&llmExtra, "fallbacks = [%s]\n", strings.Join(fb, ", "))
+	}
 	return []byte(fmt.Sprintf(`[daemon]
 name = %q
 log_level = "info"
@@ -627,7 +669,7 @@ api_key = "kenari_api_key"
 [llm.defaults]
 provider = "kenari"
 model = %q
-max_tokens = 0
+%smax_tokens = 0
 
 [llm.limits]
 max_tokens_per_turn = 1048576
@@ -646,11 +688,15 @@ enabled = %t
 
 [mcp_server]
 enabled = false
-`, "antares-"+slug, tzLine, m.cfg.InferenceBaseURL, m.cfg.DefaultModel, m.cfg.ApprovalsLevel, pol.CronEnabled))
+`, "antares-"+slug, tzLine, m.cfg.InferenceBaseURL, m.cfg.DefaultModel, llmExtra.String(), m.cfg.ApprovalsLevel, pol.CronEnabled))
 }
 
 func renderIdentityMD() []byte {
 	return []byte("# IDENTITY\n\n- **Name:** Assistant\n- **Headline:** Personal Antares assistant\n- **Emoji:** 🤖\n- **Bio:** Private personal assistant provisioned by Antares.\n")
+}
+
+func renderBlogCheckIdentityMD() []byte {
+	return []byte("# IDENTITY\n\n- **Name:** Blog Check\n- **Headline:** Stateless blog review assistant\n- **Emoji:** 📝\n- **Bio:** Isolated blog verification assistant provisioned by Antares.\n")
 }
 
 func renderSoulMD() []byte {
@@ -660,13 +706,21 @@ func renderSoulMD() []byte {
 // [llm.limits] max_tokens_per_turn is daemon-level only in vanilla Nouride (config.toml);
 // agent [llm] max_tokens = 0 inherits it via _O(agent.config.llm.maxTokens, model, llm.limits.maxTokensPerTurn, outputOf(model)).
 func (m *Manager) renderAgentConfig(pol ResolvedPolicy) []byte {
-	quotedTools := make([]string, len(pol.NourideTools))
-	for i, t := range pol.NourideTools {
+	return renderPackConfig("Assistant", "🤖", m.cfg.DefaultModel, pol.NourideTools)
+}
+
+func (m *Manager) renderBlogCheckConfig(pol ResolvedPolicy) []byte {
+	return renderPackConfig("Blog Check", "📝", m.cfg.DefaultModel, BlogCheckTools(pol))
+}
+
+func renderPackConfig(displayName, emoji, model string, enabledTools []string) []byte {
+	quotedTools := make([]string, len(enabledTools))
+	for i, t := range enabledTools {
 		quotedTools[i] = fmt.Sprintf("%q", t)
 	}
 	return []byte(fmt.Sprintf(`[agent]
-display_name = "Assistant"
-emoji = "🤖"
+display_name = %q
+emoji = %q
 enabled = true
 
 [llm]
@@ -678,7 +732,7 @@ max_tokens = 0
 enabled = [%s]
 approval_required = ["exec"]
 blocked = ["rm", "shutdown", "reboot"]
-`, m.cfg.DefaultModel, strings.Join(quotedTools, ", ")))
+`, displayName, emoji, model, strings.Join(quotedTools, ", ")))
 }
 
 func (m *Manager) renderMCPLibrary() []byte {

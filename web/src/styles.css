@@ -957,6 +957,34 @@ textarea:where(:not(.openui-root *)) { font-family: var(--font-ui); color: var(-
 .memory-panel h4 { margin: 0.6rem 0 0.25rem; font-size: 0.9rem; }
 /* #248 memory entries: the assistant's own text, kept as written (line breaks included). */
 .memory-entries { margin: 0.25rem 0 0.5rem; padding-left: 1.25rem; display: grid; gap: 0.4rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+.memory-editor { display: grid; gap: 0.5rem; margin: 0.5rem 0; }
+.memory-editor .actions { display: flex; gap: 0.5rem; }
+.memory-episodes { list-style: none; margin: 0.25rem 0 0.5rem; padding: 0; display: grid; gap: 0.4rem; }
+.memory-episodes li { display: flex; align-items: flex-start; justify-content: space-between; gap: 0.5rem; padding: 0.4rem 0.6rem; border: 1px solid var(--hair); border-radius: var(--r-sm); background: var(--canvas); }
+.skill-row { display: grid; gap: 0.2rem; }
+.skill-head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
+
+/* Knowledge base in Settings. */
+.knowledge-panel summary { cursor: pointer; }
+.knowledge-panel h3 { margin: 0.75rem 0 0.25rem; font-size: 1rem; }
+.knowledge-panel h4 { margin: 0.6rem 0 0.25rem; font-size: 0.9rem; }
+.knowledge-panel textarea { width: 100%; min-height: 4rem; }
+.knowledge-search { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0.5rem; margin: 0.5rem 0; }
+.knowledge-hits ul, .knowledge-collections, .knowledge-docs ul { list-style: none; margin: 0.4rem 0; padding: 0; display: grid; gap: 0.5rem; }
+.knowledge-hits li, .knowledge-collections > li { padding: 0.5rem 0.65rem; border: 1px solid var(--hair); border-radius: var(--r-sm); background: var(--canvas); }
+.knowledge-col-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 0.5rem; }
+.knowledge-col-head .actions { display: flex; flex-wrap: wrap; gap: 0.25rem; }
+.knowledge-docs { margin-top: 0.5rem; padding-top: 0.5rem; border-top: 1px solid var(--hair); display: grid; gap: 0.5rem; }
+
+/* Per-chat scratchpad notes in the extras drawer. */
+.notes-panel summary { cursor: pointer; }
+.notes-panel textarea { width: 100%; min-height: 5rem; margin: 0.25rem 0; }
+.notes-plan { margin: 0.35rem 0; padding: 0.4rem 0.6rem; border: 1px solid var(--hair); border-radius: var(--r-sm); background: var(--canvas); }
+.notes-tasks { list-style: none; margin: 0.35rem 0; padding: 0; display: grid; gap: 0.2rem; }
+
+.job-history { margin-top: 0.4rem; padding-top: 0.4rem; border-top: 1px solid var(--hair); }
+.job-history ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.35rem; }
+.job-history li p { margin: 0.1rem 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* #153 the per-chat Visualize toggle, beside the composer tools. */
 .visualize-toggle { display: flex; align-items: center; gap: 0.35rem; font-size: 0.9rem; }

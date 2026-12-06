@@ -69,13 +69,26 @@ var builtProbes = []probe{
 	{"rewind", "POST /api/chats/{chatId}/rewind"},
 	{"staged audio read", "GET /api/assets/{assetId}"},
 	{"staged audio delete", "DELETE /api/assets/{assetId}"},
+	{"chat notes read", "GET /api/chats/{chatId}/notes"},
+	{"chat notes write", "PUT /api/chats/{chatId}/notes"},
 }
 
 // idFree are built routes with no id in the path: they must scope by the caller.
 var idFree = []string{"GET /api/media", "GET /api/chats", "POST /api/chats", "GET /api/search/chats", "GET /api/me/budget", "PUT /api/me/budget", "GET /api/me/spending-limits",
 	"PUT /api/me/spending-limits", "GET /api/capabilities", "POST /api/assets", "GET /api/models", "GET /api/me/model-visibility", "PUT /api/me/model-visibility", "GET /api/me/new-chat-draft",
 	"PUT /api/me/new-chat-draft", "DELETE /api/me/new-chat-draft", "GET /api/me/templates", "POST /api/me/templates", "GET /api/me/personality", "PUT /api/me/personality", "GET /api/jobs",
-	"POST /api/jobs", "GET /api/me/usage", "GET /api/me/memory"} // memory: memory_view_test.go
+	"POST /api/jobs", "GET /api/me/usage", "GET /api/me/memory", "PUT /api/me/memory", "GET /api/me/knowledge", "POST /api/me/knowledge", "GET /api/me/knowledge/search"} // memory/knowledge: memory_view_test.go, nouride_native_test.go
+
+// nourideNativeRoutes carry collection/episode/skill/job ids and are probed in nouride_native_test.go.
+var nourideNativeRoutes = []string{
+	"DELETE /api/me/memory/episodes/{episodeId}",
+	"POST /api/me/skills/{skillName}",
+	"DELETE /api/me/knowledge/{collectionId}",
+	"GET /api/me/knowledge/{collectionId}/documents",
+	"POST /api/me/knowledge/{collectionId}/documents",
+	"DELETE /api/me/knowledge/{collectionId}/documents",
+	"GET /api/jobs/{jobId}/runs",
+}
 
 // templateRoutes carry a template id, not a chat or run id; their cross-user probes live in
 // drafts_test.go (TestTemplatesAreOwnerScoped), which owns the fixture that creates one.
@@ -453,6 +466,9 @@ func TestEveryChatRouteIsClassified(t *testing.T) {
 	}
 	for _, k := range jobRoutes {
 		covered[k] = "probed in jobs_test.go"
+	}
+	for _, k := range nourideNativeRoutes {
+		covered[k] = "probed in nouride_native_test.go"
 	}
 	for k := range built {
 		if covered[k] == "" {

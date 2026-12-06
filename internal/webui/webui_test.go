@@ -163,8 +163,10 @@ func TestBrowserCodeReachesOnlyTheIdentityAPI(t *testing.T) {
 		// /api/admin/users/{id}/revoke-sessions, covered above.
 		"/api/version":           true,
 		"/api/me/new-chat-draft": true, "/api/me/templates": true, "/api/me/templates/": true,
-		// #248 what the assistant remembers in the caller's own workspace, read only; the server picks the profile.
-		"/api/me/memory": true,
+		// #248 what the assistant remembers in the caller's own workspace; the server picks the profile.
+		"/api/me/memory": true, "/api/me/memory/episodes/": true,
+		"/api/me/skills/":   true,
+		"/api/me/knowledge": true, "/api/me/knowledge/": true, "/api/me/knowledge/search": true,
 		// The blog (specs/001-blog-cms-openui-publish): the author's own posts and capability probe, and the public read
 		// of published posts, which like /api/shared/ needs no session.
 		"/api/blog/posts": true, "/api/blog/notices": true, "/api/blog/notices/": true, "/api/admin/blog-posts": true, "/api/admin/models": true, "/api/admin/model-policy": true, "/api/admin/model-defaults": true, "/api/admin/writing-rules": true, "/api/admin/blog-posts/": true, "/api/blog/capabilities": true, "/api/blog/limits": true, "/api/public/blog/posts": true, "/api/public/blog/posts/": true,

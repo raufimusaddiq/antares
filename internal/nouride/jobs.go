@@ -12,7 +12,17 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/raufimusaddiq/antares/internal/redact"
 )
+
+type JobRun struct {
+	ID         string  `json:"id"`
+	StartedAt  string  `json:"startedAt"`
+	FinishedAt *string `json:"finishedAt"`
+	Status     string  `json:"status"`
+	Result     string  `json:"result,omitempty"`
+}
 
 type Job struct {
 	ID              string      `json:"id"`
@@ -190,6 +200,47 @@ func isDurationExpr(s string) bool {
 
 func (c *Client) GetJob(ctx context.Context, b Binding, id string) (Job, error) {
 	return c.jobOne(ctx, b, http.MethodGet, "/api/control/cron/"+url.PathEscape(id), nil)
+}
+
+func (c *Client) ListJobRuns(ctx context.Context, b Binding, id string) ([]JobRun, error) {
+	if !ValidJobID(id) {
+		return nil, ErrJobGone
+	}
+	var out struct {
+		Runs []struct {
+			ID         string `json:"id"`
+			StartedAt  int64  `json:"startedAt"`
+			FinishedAt *int64 `json:"finishedAt"`
+			Status     string `json:"status"`
+			Result     string `json:"result"`
+		} `json:"runs"`
+	}
+	if err := c.jobCall(ctx, b, http.MethodGet, "/api/control/cron/"+url.PathEscape(id), nil, &out); err != nil {
+		return nil, err
+	}
+	runs := make([]JobRun, 0, len(out.Runs))
+	for _, r := range out.Runs {
+		if len(runs) >= 50 {
+			break
+		}
+		var started string
+		if r.StartedAt > 0 {
+			started = time.UnixMilli(r.StartedAt).UTC().Format(time.RFC3339)
+		}
+		var finished *string
+		if r.FinishedAt != nil && *r.FinishedAt > 0 {
+			s := time.UnixMilli(*r.FinishedAt).UTC().Format(time.RFC3339)
+			finished = &s
+		}
+		runs = append(runs, JobRun{
+			ID:         clip(r.ID, 64),
+			StartedAt:  started,
+			FinishedAt: finished,
+			Status:     clip(r.Status, 32),
+			Result:     clip(redact.Clean(r.Result), 2000),
+		})
+	}
+	return runs, nil
 }
 
 func (c *Client) JobAction(ctx context.Context, b Binding, id, action string) (Job, error) {

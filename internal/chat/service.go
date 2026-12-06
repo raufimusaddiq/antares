@@ -315,6 +315,7 @@ func (s *Service) follow(ctx context.Context, l *liveRun, userID, runID string, 
 	var terminal *nouride.Normalized
 	failClosed := false
 	hold := "" // the tail of the reply that may be an unfinished MEDIA: tag (streamMedia)
+	toolStarted := make(map[string]time.Time)
 	for attempt := 0; ; attempt++ {
 		// A stream can stay open (keep-alives) while a tool never returns; the run then ends TIMED_OUT rather than hanging.
 		sctx, scancel := context.WithCancel(ctx)
@@ -341,11 +342,27 @@ func (s *Service) follow(ctx context.Context, l *liveRun, userID, runID string, 
 					l.emit("assistant.delta", map[string]string{"text": text}, false)
 				}
 			case nouride.KindToolStarted:
+				if n.ToolID != "" {
+					toolStarted[n.ToolID] = s.now()
+				}
 				l.emit("tool.started", map[string]string{"toolCallId": n.ToolID, "label": n.Label, "detail": n.Detail}, false)
 			case nouride.KindToolCompleted:
-				l.emit("tool.completed", map[string]any{"toolCallId": n.ToolID, "summary": n.Summary, "failed": n.Failed, "durationMs": n.DurationMs}, false)
+				dur := n.DurationMs
+				if dur == nil && n.ToolID != "" {
+					if t0, ok := toolStarted[n.ToolID]; ok {
+						ms := s.now().Sub(t0).Milliseconds()
+						if ms < 0 {
+							ms = 0
+						}
+						dur = &ms
+						delete(toolStarted, n.ToolID)
+					}
+				}
+				l.emit("tool.completed", map[string]any{"toolCallId": n.ToolID, "summary": n.Summary, "failed": n.Failed, "durationMs": dur}, false)
 			case nouride.KindThinking:
 				l.emit("run.thinking", map[string]any{}, false)
+			case nouride.KindStatus:
+				l.emit("run.status", map[string]string{"text": n.Text}, false)
 			case nouride.KindApproval, nouride.KindClarify:
 				if !s.holdPrompt(ctx, l, userID, runID, b, n) {
 					failClosed = true

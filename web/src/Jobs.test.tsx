@@ -56,6 +56,24 @@ describe("scheduled tasks", () => {
     fireEvent.click(screen.getByRole("button", { name: "Add task" }));
     expect((await screen.findByRole("alert")).textContent).toContain("at most once an hour");
   });
+
+  it("loads and renders job run history when History is clicked", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (path: string) => {
+        if (path === "/api/jobs") return json(200, { jobs: [job], max: 10 });
+        if (path === "/api/jobs/0123456789ab/runs") {
+          return json(200, { runs: [{ id: "r1", startedAt: "2026-12-06T09:00:00Z", finishedAt: "2026-12-06T09:00:05Z", status: "success", result: "Digest ready" }] });
+        }
+        return json(404, { error: { code: "NOT_FOUND", message: "x" } });
+      }),
+    );
+    const { container } = render(<JobsPanel />);
+    open(container);
+    await screen.findByText("Morning digest");
+    fireEvent.click(screen.getByRole("button", { name: "History" }));
+    await screen.findByText("Digest ready");
+  });
 });
 
 it("shows times in UTC, as the panel says", () => {

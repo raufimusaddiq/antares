@@ -19,6 +19,7 @@ const (
 	KindClarify
 	KindPromptSettled
 	KindThinking
+	KindStatus
 	KindTerminal
 )
 
@@ -100,6 +101,20 @@ func Normalize(ev Event) Normalized {
 			Text:     text,
 			Choices:  parseApprovalChoices(data),
 		}
+	case "compact":
+		phase, _ := data["phase"].(string)
+		switch strings.ToLower(phase) {
+		case "start", "trimmed", "pruned":
+			return Normalized{Kind: KindStatus, Text: "Compacting conversation…"}
+		case "done":
+			return Normalized{Kind: KindStatus, Text: ""}
+		}
+	case "retry":
+		reason, _ := data["reason"].(string)
+		if strings.ToLower(reason) == "fallback" {
+			return Normalized{Kind: KindStatus, Text: "Retrying with fallback model…"}
+		}
+		return Normalized{Kind: KindStatus, Text: "Retrying request…"}
 	case "turn":
 		phase, _ := data["phase"].(string)
 		if strings.ToLower(phase) != "end" {
