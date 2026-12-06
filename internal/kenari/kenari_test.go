@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -298,5 +299,55 @@ func TestUnreadableBodyStillMakesCatalogueUnavailable(t *testing.T) {
 				t.Fatalf("err = %v", err)
 			}
 		})
+	}
+}
+
+func TestLiteRouterRowsDecode(t *testing.T) {
+	const body = `{"data":[
+{"id":"vision-reasoner","capabilities":{"vision":true,"pdf":true,"reasoning":true,"contextWindow":1000000},"limit":{"context":900000,"output":65536},"thinking_levels":["low","high"]},
+{"id":"plain","capabilities":{"reasoning":false,"contextWindow":8000}},
+{"id":"search","kind":"webSearch","capabilities":{}},
+{"id":"native","endpoints":["images"],"modalities":{"input":["text"],"output":["image"]},"context_length":42,"capabilities":{"vision":true,"contextWindow":1}}
+]}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(body)) }))
+	defer srv.Close()
+	rows, err := New(srv.URL, nil).List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	by := map[string]Model{}
+	for _, m := range rows {
+		by[m.ID] = m
+	}
+	v := by["vision-reasoner"]
+	if !v.Chat() || !v.Modalities.AcceptsInput("image") || !v.Modalities.AcceptsInput("pdf") || v.Reasoning == nil || !*v.Reasoning ||
+		v.ContextLength == nil || *v.ContextLength != 900000 || len(v.ReasoningLevels) != 2 {
+		t.Errorf("vision-reasoner: %+v", v)
+	}
+	if p := by["plain"]; !p.Chat() || p.Modalities.AcceptsInput("image") || p.ContextLength == nil || *p.ContextLength != 8000 {
+		t.Errorf("plain: %+v", p)
+	}
+	if by["search"].Chat() {
+		t.Errorf("a webSearch entry must not be a chat model")
+	}
+	if n := by["native"]; n.Chat() || !n.Modalities.Produces("image") || *n.ContextLength != 42 {
+		t.Errorf("Kenari's own fields must win: %+v", n)
+	}
+}
+
+func TestNewWithAuthSendsBearerAndNeverLeaksIt(t *testing.T) {
+	const key = "lr-secret-key-1234567890"
+	var got string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.Header.Get("Authorization")
+		http.Error(w, "no", http.StatusUnauthorized)
+	}))
+	defer srv.Close()
+	_, err := NewWithAuth(srv.URL, key, nil).List(context.Background())
+	if got != "Bearer "+key {
+		t.Errorf("Authorization = %q", got)
+	}
+	if err == nil || strings.Contains(err.Error(), key) {
+		t.Errorf("err = %v", err)
 	}
 }

@@ -63,6 +63,8 @@ type Options struct {
 	DefaultToolsets []string
 	// Catalogue is Kenari's model list, the source of the admin's image and video model choices; nil lists none.
 	Catalogue ModelCatalogue
+	// MediaCatalogue is the list the image and video choices come from (always Kenari's). Nil: the same as Catalogue.
+	MediaCatalogue ModelCatalogue
 	// MediaModelsSync, if set, pushes updated image/video model defaults to the isolated media-mcp service.
 	MediaModelsSync MediaModelsSync
 }
@@ -106,7 +108,10 @@ type Auth struct {
 	limits     *requestLimits
 	tools      []string // DefaultToolsets
 	catalogue  ModelCatalogue
-	mediaSync  MediaModelsSync
+	// mediaCatalogue serves images and videos; sameCatalogue is true when it is the chat catalogue itself (read once).
+	mediaCatalogue ModelCatalogue
+	sameCatalogue  bool
+	mediaSync      MediaModelsSync
 }
 
 func New(o Options) (*Auth, error) {
@@ -127,8 +132,13 @@ func New(o Options) (*Auth, error) {
 	if limits.RunsPerMinute < 1 || limits.MessagesPerMinute < 1 || limits.UploadsPerMinute < 1 || limits.ArtifactsPerMinute < 1 || limits.HistoryPerMinute < 1 || limits.DraftWritesPerMinute < 1 || limits.SSEConnections < 1 {
 		return nil, errors.New("request limits must be positive integers")
 	}
+	mediaCat := o.MediaCatalogue
+	sameCat := mediaCat == nil
+	if sameCat {
+		mediaCat = o.Catalogue
+	}
 	a := &Auth{limits: newRequestLimits(limits), db: o.DB, ep: o.Endpoints, clientID: o.ClientID, secret: o.ClientSecret,
-		origin: strings.TrimRight(o.PublicOrigin, "/"), client: o.HTTPClient, now: o.Now, flows: newFlowStore(), tenants: o.Tenants, chat: o.Chat, push: o.Push, blog: o.Blog, usage: o.KenariUsage, tools: o.DefaultToolsets, catalogue: o.Catalogue, mediaSync: o.MediaModelsSync}
+		origin: strings.TrimRight(o.PublicOrigin, "/"), client: o.HTTPClient, now: o.Now, flows: newFlowStore(), tenants: o.Tenants, chat: o.Chat, push: o.Push, blog: o.Blog, usage: o.KenariUsage, tools: o.DefaultToolsets, catalogue: o.Catalogue, mediaCatalogue: mediaCat, sameCatalogue: sameCat, mediaSync: o.MediaModelsSync}
 	a.blogReads = a.publicBucket(blogReadsPerMinute, "Too many reads; retry later")
 	a.blogImages = a.publicBucket(blogImagesPerMinute, "Too many image reads; retry later")
 	a.ver = &verifier{ep: o.Endpoints, clientID: o.ClientID, client: o.HTTPClient, now: o.Now}

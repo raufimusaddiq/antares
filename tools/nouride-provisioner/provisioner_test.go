@@ -222,8 +222,11 @@ func TestProvisionRotateStopAndDeprovisionLifecycle(t *testing.T) {
 			t.Fatalf("read %s: %v", rel, err)
 		}
 		txt := string(b)
-		if (rel == "config.toml" || rel == "agents/assistant/config.toml") && !strings.Contains(txt, "max_tokens = 32000") {
-			t.Fatalf("%s missing max_tokens = 32000", rel)
+		if (rel == "config.toml" || rel == "agents/assistant/config.toml") && !strings.Contains(txt, "max_tokens = 0\n") {
+			t.Fatalf("%s missing max_tokens = 0", rel)
+		}
+		if rel == "config.toml" && !strings.Contains(txt, "max_tokens_per_turn = 1048576") {
+			t.Fatalf("config.toml missing max_tokens_per_turn")
 		}
 		for _, secret := range []string{testInferenceKey, testMediaSecret, testMediaIntToken, testProvToken} {
 			if strings.Contains(txt, secret) {

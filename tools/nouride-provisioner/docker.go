@@ -627,7 +627,10 @@ api_key = "kenari_api_key"
 [llm.defaults]
 provider = "kenari"
 model = %q
-max_tokens = 32000
+max_tokens = 0
+
+[llm.limits]
+max_tokens_per_turn = 1048576
 
 [security]
 approvals = %q
@@ -667,7 +670,7 @@ enabled = true
 [llm]
 provider = "kenari"
 model = %q
-max_tokens = 32000
+max_tokens = 0
 
 [tools]
 enabled = [%s]

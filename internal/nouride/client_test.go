@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -416,31 +417,88 @@ func TestAdvertisesAndRespondClarify(t *testing.T) {
 	}
 }
 
-func TestNormalizeClearsTruncatedReplyAndCreateRunResetsSoul(t *testing.T) {
-	trunc := Normalize(Event{
-		Name: "message",
-		Data: []byte(`{"kind":"turn","data":{"phase":"end","status":"done","reply":"short","replyChars":5000}}`),
-	})
-	if trunc.Kind != KindTerminal || trunc.Output != "" {
-		t.Fatalf("truncated turn = %+v, want empty Output for /turns fallback", trunc)
+func TestNormalizeTurnReplyTruncation(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		data string
+		want string
+	}{
+		{
+			name: "truncated",
+			data: `{"kind":"turn","data":{"phase":"end","status":"done","reply":"short","replyChars":5000}}`,
+			want: "",
+		},
+		{
+			name: "exact",
+			data: `{"kind":"turn","data":{"phase":"end","status":"done","reply":"exact","replyChars":5}}`,
+			want: "exact",
+		},
+		{
+			name: "absent_replyChars",
+			data: `{"kind":"turn","data":{"phase":"end","status":"done","reply":"plain"}}`,
+			want: "plain",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := Normalize(Event{Name: "message", Data: []byte(tc.data)})
+			if got.Kind != KindTerminal || got.Output != tc.want {
+				t.Fatalf("Normalize = %+v, want KindTerminal with Output=%q", got, tc.want)
+			}
+		})
 	}
-	full := Normalize(Event{
-		Name: "message",
-		Data: []byte(`{"kind":"turn","data":{"phase":"end","status":"done","reply":"exact","replyChars":5}}`),
-	})
-	if full.Kind != KindTerminal || full.Output != "exact" {
-		t.Fatalf("full turn = %+v, want Output='exact'", full)
-	}
+}
 
-	var lastSoul string
+func TestGetRunReturnsFullLongReplyFromTurns(t *testing.T) {
+	longReply := strings.Repeat("x", 5000)
+	sid := nourideSessionID("ant_s1")
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/control/sessions/"+sid+"/live":
+			_, _ = w.Write([]byte(`{"turn":null}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/control/sessions/"+sid+"/turns":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"turns": []map[string]any{
+					{"status": "done", "reply": longReply, "model": "hy4-flash", "inputTokens": 100, "outputTokens": 1500},
+				},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	c := NewClient(ClientOptions{OriginFor: func(string) string { return srv.URL }})
+	b := Binding{Profile: "u_alice001", Key: "tok-a-secret-value-1234567890"}
+	st, err := c.GetRun(context.Background(), b, "nr.ant_s1.0")
+	if err != nil {
+		t.Fatalf("GetRun: %v", err)
+	}
+	if st.State != StateCompleted || len([]rune(st.Output)) != 5000 || st.Output != longReply {
+		t.Fatalf("GetRun = (state=%q len=%d), want completed with 5000 runes", st.State, len([]rune(st.Output)))
+	}
+}
+
+func newSoulFakeServer(t *testing.T, initialSoul string) (*httptest.Server, *string, *atomic.Int32) {
+	t.Helper()
+	var mu sync.Mutex
+	soul := initialSoul
+	var writes atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/control/agents/assistant/files/SOUL.md":
+			mu.Lock()
+			cur := soul
+			mu.Unlock()
+			_ = json.NewEncoder(w).Encode(map[string]string{"content": cur})
 		case r.Method == http.MethodPost && r.URL.Path == "/api/control/agents/assistant/files/SOUL.md":
 			var body struct {
 				Content string `json:"content"`
 			}
 			_ = json.NewDecoder(r.Body).Decode(&body)
-			lastSoul = body.Content
+			mu.Lock()
+			soul = body.Content
+			mu.Unlock()
+			writes.Add(1)
 			_, _ = w.Write([]byte(`{"ok":true}`))
 		case r.Method == http.MethodGet && r.URL.Path == "/api/control/mcp":
 			_, _ = w.Write([]byte(`{"servers":[]}`))
@@ -454,20 +512,133 @@ func TestNormalizeClearsTruncatedReplyAndCreateRunResetsSoul(t *testing.T) {
 			http.NotFound(w, r)
 		}
 	}))
+	t.Cleanup(srv.Close)
+	return srv, &soul, &writes
+}
+
+func TestCreateRunResetsSoulWhenIdle(t *testing.T) {
+	b := Binding{Profile: "u_alice001", Key: "tok-a-secret-value-1234567890"}
+
+	t.Run("in_process_custom_then_default", func(t *testing.T) {
+		srv, soul, _ := newSoulFakeServer(t, "")
+		c := NewClient(ClientOptions{OriginFor: func(string) string { return srv.URL }})
+		if _, err := c.CreateRun(context.Background(), b, RunRequest{SessionID: "ant_s1", Input: "check", Instructions: "blog-check v3"}); err != nil {
+			t.Fatalf("CreateRun with instructions: %v", err)
+		}
+		if !strings.Contains(*soul, "blog-check v3") {
+			t.Fatalf("SOUL.md = %q, want blog-check v3", *soul)
+		}
+		if _, err := c.CreateRun(context.Background(), b, RunRequest{SessionID: "ant_s1", Input: "plain chat"}); err != nil {
+			t.Fatalf("CreateRun reset soul: %v", err)
+		}
+		if !strings.Contains(*soul, defaultSoulInstructions) || strings.Contains(*soul, "blog-check v3") {
+			t.Fatalf("SOUL.md after empty Instructions = %q, want default reset", *soul)
+		}
+	})
+
+	t.Run("cross_restart_seeds_custom_and_resets", func(t *testing.T) {
+		srv, soul, writes := newSoulFakeServer(t, "# SOUL\n\nblog-check leftover\n")
+		c := NewClient(ClientOptions{OriginFor: func(string) string { return srv.URL }})
+		if _, err := c.CreateRun(context.Background(), b, RunRequest{SessionID: "ant_s1", Input: "plain chat"}); err != nil {
+			t.Fatalf("CreateRun: %v", err)
+		}
+		if writes.Load() != 1 || !strings.Contains(*soul, defaultSoulInstructions) {
+			t.Fatalf("writes=%d soul=%q, want 1 write resetting to default", writes.Load(), *soul)
+		}
+	})
+
+	t.Run("cross_restart_default_skips_write", func(t *testing.T) {
+		srv, _, writes := newSoulFakeServer(t, "# SOUL\n\n"+defaultSoulInstructions+"\n")
+		c := NewClient(ClientOptions{OriginFor: func(string) string { return srv.URL }})
+		if _, err := c.CreateRun(context.Background(), b, RunRequest{SessionID: "ant_s1", Input: "plain chat"}); err != nil {
+			t.Fatalf("CreateRun: %v", err)
+		}
+		if writes.Load() != 0 {
+			t.Fatalf("writes=%d, want 0 when SOUL.md is already default", writes.Load())
+		}
+	})
+}
+
+func TestCreateRunSkipsSoulResetWhileRunActive(t *testing.T) {
+	var mu sync.Mutex
+	soul := ""
+	streamConnected := make(chan struct{})
+	releaseStream := make(chan struct{})
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/api/control/agents/assistant/files/SOUL.md":
+			var body struct {
+				Content string `json:"content"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			mu.Lock()
+			soul = body.Content
+			mu.Unlock()
+			_, _ = w.Write([]byte(`{"ok":true}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/control/mcp":
+			_, _ = w.Write([]byte(`{"servers":[]}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/control/approvals":
+			_, _ = w.Write([]byte(`{"approvals":[]}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/control/events":
+			_, _ = w.Write([]byte(`{"latest":1}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/api/control/chat/send":
+			_, _ = w.Write([]byte(`{"chatId":"ant_s1"}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/control/events/stream":
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.WriteHeader(http.StatusOK)
+			if f, ok := w.(http.Flusher); ok {
+				f.Flush()
+			}
+			close(streamConnected)
+			<-releaseStream
+			_, _ = w.Write([]byte("event: message\ndata: {\"seq\":2,\"kind\":\"turn\",\"data\":{\"phase\":\"end\",\"status\":\"done\",\"reply\":\"ok\"}}\n\n"))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
 	defer srv.Close()
 
-	c := NewClient(ClientOptions{OriginFor: func(string) string { return srv.URL }})
+	c := NewClient(ClientOptions{
+		OriginFor:  func(string) string { return srv.URL },
+		StreamIdle: 5 * time.Second,
+		StreamMax:  10 * time.Second,
+	})
 	b := Binding{Profile: "u_alice001", Key: "tok-a-secret-value-1234567890"}
-	if _, err := c.CreateRun(context.Background(), b, RunRequest{SessionID: "ant_s1", Input: "check", Instructions: "blog-check v3"}); err != nil {
-		t.Fatalf("CreateRun with instructions: %v", err)
+
+	runID, err := c.CreateRun(context.Background(), b, RunRequest{SessionID: "ant_s1", Input: "check", Instructions: "blog-check active"})
+	if err != nil {
+		t.Fatalf("CreateRun custom: %v", err)
 	}
-	if !strings.Contains(lastSoul, "blog-check v3") {
-		t.Fatalf("SOUL.md = %q, want blog-check v3", lastSoul)
+
+	streamDone := make(chan error, 1)
+	go func() {
+		streamDone <- c.StreamEvents(context.Background(), b, runID, func(Event) error { return nil })
+	}()
+	<-streamConnected
+
+	if _, err := c.CreateRun(context.Background(), b, RunRequest{SessionID: "ant_s2", Input: "concurrent plain"}); err != nil {
+		t.Fatalf("CreateRun while active: %v", err)
 	}
-	if _, err := c.CreateRun(context.Background(), b, RunRequest{SessionID: "ant_s1", Input: "plain chat"}); err != nil {
-		t.Fatalf("CreateRun reset soul: %v", err)
+	mu.Lock()
+	during := soul
+	mu.Unlock()
+	if !strings.Contains(during, "blog-check active") {
+		t.Fatalf("SOUL.md during active stream = %q, want blog-check active preserved", during)
 	}
-	if !strings.Contains(lastSoul, defaultSoulInstructions) || strings.Contains(lastSoul, "blog-check v3") {
-		t.Fatalf("SOUL.md after empty Instructions = %q, want default reset", lastSoul)
+
+	close(releaseStream)
+	if err := <-streamDone; err != nil {
+		t.Fatalf("StreamEvents: %v", err)
+	}
+
+	if _, err := c.CreateRun(context.Background(), b, RunRequest{SessionID: "ant_s2", Input: "after stream"}); err != nil {
+		t.Fatalf("CreateRun after stream: %v", err)
+	}
+	mu.Lock()
+	after := soul
+	mu.Unlock()
+	if !strings.Contains(after, defaultSoulInstructions) || strings.Contains(after, "blog-check active") {
+		t.Fatalf("SOUL.md after stream = %q, want default reset", after)
 	}
 }

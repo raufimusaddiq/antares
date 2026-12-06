@@ -93,9 +93,10 @@ func (m Model) PastSunset(now time.Time) bool {
 func (m Model) Chat() bool { return contains(m.Endpoints, "chat") }
 
 type Catalogue struct {
-	url string
-	hc  *http.Client
-	now func() time.Time
+	url    string
+	bearer string // optional key for a catalogue that requires one (LiteRouter); never logged
+	hc     *http.Client
+	now    func() time.Time
 
 	mu        sync.Mutex
 	models    []Model
@@ -107,13 +108,16 @@ type Catalogue struct {
 
 // New returns a catalogue reading url. A nil client gets a bounded default; redirects are
 // refused so the request cannot be steered elsewhere.
-func New(url string, hc *http.Client) *Catalogue {
+func New(url string, hc *http.Client) *Catalogue { return NewWithAuth(url, "", hc) }
+
+// NewWithAuth is New for a catalogue that wants a Bearer key. An empty bearer sends no credential.
+func NewWithAuth(url, bearer string, hc *http.Client) *Catalogue {
 	if hc == nil {
 		hc = &http.Client{Timeout: fetchTime}
 	}
 	cp := *hc
 	cp.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return &Catalogue{url: url, hc: &cp, now: time.Now}
+	return &Catalogue{url: url, bearer: bearer, hc: &cp, now: time.Now}
 }
 
 // Lookup returns the published modalities of model id. found is false when the catalogue was
@@ -186,6 +190,9 @@ func (c *Catalogue) fetch(ctx context.Context) ([]Model, error) {
 		return nil, err
 	}
 	req.Header.Set("Accept", "application/json")
+	if c.bearer != "" {
+		req.Header.Set("Authorization", "Bearer "+c.bearer)
+	}
 	resp, err := c.hc.Do(req)
 	if err != nil {
 		return nil, err
@@ -224,7 +231,25 @@ type wireRow struct {
 	Reasoning     *bool           `json:"reasoning"`
 	Levels        []string        `json:"supported_reasoning_levels"`
 	SunsetAt      json.RawMessage `json:"sunset_at"`
-	Pricing       *struct {
+
+	// LiteRouter's shape, read only where Kenari's own fields are absent.
+	Kind           string   `json:"kind"`
+	ThinkingLevels []string `json:"thinking_levels"`
+	Capabilities   *struct {
+		Vision        bool     `json:"vision"`
+		PDF           bool     `json:"pdf"`
+		AudioInput    bool     `json:"audioInput"`
+		VideoInput    bool     `json:"videoInput"`
+		ImageOutput   bool     `json:"imageOutput"`
+		AudioOutput   bool     `json:"audioOutput"`
+		Reasoning     *bool    `json:"reasoning"`
+		ContextWindow *float64 `json:"contextWindow"`
+	} `json:"capabilities"`
+	Limit *struct {
+		Context *float64 `json:"context"`
+		Output  *float64 `json:"output"`
+	} `json:"limit"`
+	Pricing *struct {
 		Currency  string   `json:"currency"`
 		Unit      string   `json:"unit"`
 		Free      bool     `json:"free"`
@@ -257,6 +282,39 @@ func decodeRow(raw json.RawMessage) (Model, bool) {
 	row := Model{ID: m.ID, Name: m.Name, Endpoints: m.Endpoints, ContextLength: m.ContextLength, Reasoning: m.Reasoning, ReasoningLevels: m.Levels}
 	if m.Modalities != nil { // a model with no published modalities stays unknown
 		row.Modalities, row.HasModalities = Modalities{Input: m.Modalities.Input, Output: m.Modalities.Output}, true
+	}
+	if cp := m.Capabilities; cp != nil {
+		if len(row.Endpoints) == 0 && m.Kind == "" {
+			row.Endpoints = []string{"chat"}
+		}
+		if m.Modalities == nil {
+			in, out := []string{"text"}, []string{"text"}
+			for _, f := range []struct {
+				on   bool
+				kind string
+				dst  *[]string
+			}{{cp.Vision, "image", &in}, {cp.PDF, "pdf", &in}, {cp.AudioInput, "audio", &in}, {cp.VideoInput, "video", &in},
+				{cp.ImageOutput, "image", &out}, {cp.AudioOutput, "audio", &out}} {
+				if f.on {
+					*f.dst = append(*f.dst, f.kind)
+				}
+			}
+			row.Modalities, row.HasModalities = Modalities{Input: in, Output: out}, true
+		}
+		if row.Reasoning == nil {
+			row.Reasoning = cp.Reasoning
+		}
+	}
+	if row.ContextLength == nil {
+		switch {
+		case m.Limit != nil && m.Limit.Context != nil:
+			row.ContextLength = m.Limit.Context
+		case m.Capabilities != nil && m.Capabilities.ContextWindow != nil:
+			row.ContextLength = m.Capabilities.ContextWindow
+		}
+	}
+	if len(row.ReasoningLevels) == 0 && len(m.ThinkingLevels) > 0 {
+		row.ReasoningLevels = m.ThinkingLevels
 	}
 	var ok bool
 	if row.SunsetAt, ok = parseSunset(m.SunsetAt); !ok {

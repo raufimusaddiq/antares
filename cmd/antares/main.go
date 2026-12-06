@@ -165,12 +165,16 @@ func run() error {
 	defer pusher.Close()           // after chats.Close below has stopped the workers that call it
 	var titler chat.Titler         // without a key, a chat's title is its first words
 	var summarizer chat.Summarizer // and a shared picture is the whole answer
-	kenariCat := kenari.New(kenari.DefaultURL, nil)
+	chatCat := kenari.NewWithAuth(cfg.ModelsURL, string(cfg.ModelsAPIKey), nil)
+	mediaCat := chatCat
+	if cfg.ModelsURL != kenari.DefaultURL {
+		mediaCat = kenari.New(kenari.DefaultURL, nil)
+	}
 	if len(cfg.TitleAPIKey) > 0 {
 		m := &chat.TitleModel{URL: cfg.TitleBaseURL, Key: string(cfg.TitleAPIKey), Model: cfg.TitleModel,
 			// The administrator's default for summaries and titles, when usable; a switched-off model makes no call.
 			Pick: func(ctx context.Context, configured string) (string, bool) {
-				return modelpolicy.Pick(ctx, db, kenariCat, "summary", configured, time.Now())
+				return modelpolicy.Pick(ctx, db, chatCat, "summary", configured, time.Now())
 			},
 			// The same writing rules chat runs carry, for summaries only; off when the administrator switched them off.
 			Rules: func(ctx context.Context) string {
@@ -181,14 +185,14 @@ func run() error {
 			}}
 		titler, summarizer = m, m
 	}
-	chats, err := chat.New(chat.Options{DB: db, Box: box, Nouride: nourideClient, Kenari: kenariCat, Notifier: pusher,
+	chats, err := chat.New(chat.Options{DB: db, Box: box, Nouride: nourideClient, Kenari: chatCat, Notifier: pusher,
 		Jobs: os.Getenv("ANTARES_JOBS") == "on", Media: mediaSource, Titler: titler, Summarizer: summarizer})
 	if err != nil {
 		return err
 	}
 	defer chats.Close() // after the server drains (serve returns first), before db.Close
 
-	blogs, err := blog.New(blog.Options{DB: db, Nouride: nourideClient, Box: box, Spend: chats, Catalogue: kenariCat, CheckMode: os.Getenv("ANTARES_BLOG_CHECK")}) // the AI check is on by default; off or smoke narrow it (docs/runbooks/blog-check.md)
+	blogs, err := blog.New(blog.Options{DB: db, Nouride: nourideClient, Box: box, Spend: chats, Catalogue: chatCat, CheckMode: os.Getenv("ANTARES_BLOG_CHECK")}) // the AI check is on by default; off or smoke narrow it (docs/runbooks/blog-check.md)
 	if err != nil {
 		return err
 	}
@@ -208,7 +212,8 @@ func run() error {
 		Limits:       &cfg.Limits,
 		// Admin → Assistant tools shows this while no policy is saved.
 		DefaultToolsets: cfg.TenantToolsets,
-		Catalogue:       kenari.New(kenari.DefaultURL, nil),
+		Catalogue:       chatCat,
+		MediaCatalogue:  mediaCat,
 		MediaModelsSync: mediaSync,
 	})
 	if err != nil {

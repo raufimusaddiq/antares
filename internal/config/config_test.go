@@ -354,3 +354,25 @@ func TestKenariAPIKeyIsOptionalAndNeverPrints(t *testing.T) {
 		}
 	}
 }
+
+func TestModelsCatalogueConfig(t *testing.T) {
+	base := map[string]string{"ANTARES_DB_PATH": "/x/a.db", "ANTARES_SECRET_KEY": goodKey}
+	c, err := Load(env(base))
+	if err != nil || c.ModelsURL != "https://kenari.id/v1/models" || len(c.ModelsAPIKey) != 0 {
+		t.Fatalf("default: err=%v url=%q", err, c.ModelsURL)
+	}
+	base["ANTARES_MODELS_URL"], base["ANTARES_MODELS_API_KEY"] = "http://literouter:20128/v1/models", " lr-fabricated-key-0123456789 "
+	c, err = Load(env(base))
+	if err != nil || c.ModelsURL != "http://literouter:20128/v1/models" || string(c.ModelsAPIKey) != "lr-fabricated-key-0123456789" {
+		t.Fatalf("custom: err=%v url=%q", err, c.ModelsURL)
+	}
+	if strings.Contains(fmt.Sprintf("%v %+v", c, c.ModelsAPIKey), "lr-fabricated") {
+		t.Fatal("models key leaked")
+	}
+	for _, bad := range []string{"ftp://x/v1/models", "http://u:p@x/v1/models", "http://x/v1/models?k=1", "not a url"} {
+		base["ANTARES_MODELS_URL"] = bad
+		if _, err := Load(env(base)); err == nil || !strings.Contains(err.Error(), "ANTARES_MODELS_URL") {
+			t.Errorf("%q accepted: %v", bad, err)
+		}
+	}
+}

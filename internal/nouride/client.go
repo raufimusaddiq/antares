@@ -112,8 +112,10 @@ type Client struct {
 	maxStream       time.Duration
 	transcripts     chan struct{}
 
-	soulMu     sync.Mutex
-	soulHashes map[string][32]byte
+	soulMu        sync.Mutex
+	soulHashes    map[string][32]byte
+	soulLocks     map[string]*sync.Mutex
+	activeStreams map[string]int
 }
 
 // ClientOptions tunes timeouts, origin resolution, and transport overrides.
@@ -156,6 +158,8 @@ func NewClient(o ClientOptions) *Client {
 		maxStream:       o.StreamMax,
 		transcripts:     make(chan struct{}, maxTranscriptReads),
 		soulHashes:      make(map[string][32]byte),
+		soulLocks:       make(map[string]*sync.Mutex),
+		activeStreams:   make(map[string]int),
 	}
 	if c.call <= 0 {
 		c.call = callTimeout
@@ -409,21 +413,6 @@ func (c *Client) CreateRun(ctx context.Context, b Binding, r RunRequest) (string
 	}
 	chatID := chatIDFrom(r.SessionID)
 
-	if r.Instructions != "" {
-		if err := c.syncSoulIfChanged(ctx, b, r.Instructions); err != nil {
-			return "", err
-		}
-	} else {
-		c.soulMu.Lock()
-		_, hadSoul := c.soulHashes[b.Profile]
-		c.soulMu.Unlock()
-		if hadSoul {
-			if err := c.syncSoulIfChanged(ctx, b, defaultSoulInstructions); err != nil {
-				return "", err
-			}
-		}
-	}
-
 	var attachments []map[string]string
 	if len(r.Images) > 0 {
 		uploaded, err := c.uploadImages(ctx, b, r.Images)
@@ -431,6 +420,32 @@ func (c *Client) CreateRun(ctx context.Context, b Binding, r RunRequest) (string
 			return "", err
 		}
 		attachments = uploaded
+	}
+
+	pm := c.profileSoulLock(b.Profile)
+	pm.Lock()
+	defer pm.Unlock()
+
+	if r.Instructions != "" {
+		if err := c.syncSoulIfChangedLocked(ctx, b, r.Instructions); err != nil {
+			return "", err
+		}
+	} else if !c.hasActiveStream(b.Profile) {
+		c.soulMu.Lock()
+		_, hadSoul := c.soulHashes[b.Profile]
+		c.soulMu.Unlock()
+		if !hadSoul {
+			c.seedSoulHashLocked(ctx, b)
+		}
+		c.soulMu.Lock()
+		prev, hadSoul := c.soulHashes[b.Profile]
+		c.soulMu.Unlock()
+		defaultSum := sha256.Sum256([]byte("# SOUL\n\n" + strings.TrimSpace(defaultSoulInstructions) + "\n"))
+		if hadSoul && prev != defaultSum {
+			if err := c.syncSoulIfChangedLocked(ctx, b, defaultSoulInstructions); err != nil {
+				return "", err
+			}
+		}
 	}
 
 	// Register approval watcher before dispatching so Nouride parks on approvals.
@@ -494,7 +509,49 @@ func mapEffort(r string) string {
 	}
 }
 
-func (c *Client) syncSoulIfChanged(ctx context.Context, b Binding, instructions string) error {
+func (c *Client) profileSoulLock(profile string) *sync.Mutex {
+	c.soulMu.Lock()
+	defer c.soulMu.Unlock()
+	if c.soulLocks == nil {
+		c.soulLocks = make(map[string]*sync.Mutex)
+	}
+	m, ok := c.soulLocks[profile]
+	if !ok {
+		m = &sync.Mutex{}
+		c.soulLocks[profile] = m
+	}
+	return m
+}
+
+func (c *Client) hasActiveStream(profile string) bool {
+	c.soulMu.Lock()
+	defer c.soulMu.Unlock()
+	return c.activeStreams[profile] > 0
+}
+
+func (c *Client) seedSoulHashLocked(ctx context.Context, b Binding) {
+	cctx, cancel := c.withTimeout(ctx)
+	defer cancel()
+	resp, err := c.do(cctx, b, http.MethodGet, "/api/control/agents/"+defaultAgentID+"/files/SOUL.md", nil, nil)
+	if err != nil {
+		return
+	}
+	var out struct {
+		Content string `json:"content"`
+	}
+	if err := readJSON(resp, &out, maxAPIResponse); err != nil || out.Content == "" {
+		return
+	}
+	sum := sha256.Sum256([]byte(out.Content))
+	c.soulMu.Lock()
+	if c.soulHashes == nil {
+		c.soulHashes = make(map[string][32]byte)
+	}
+	c.soulHashes[b.Profile] = sum
+	c.soulMu.Unlock()
+}
+
+func (c *Client) syncSoulIfChangedLocked(ctx context.Context, b Binding, instructions string) error {
 	content := "# SOUL\n\n" + strings.TrimSpace(instructions) + "\n"
 	sum := sha256.Sum256([]byte(content))
 
@@ -517,6 +574,9 @@ func (c *Client) syncSoulIfChanged(ctx context.Context, b Binding, instructions 
 	resp.Body.Close()
 
 	c.soulMu.Lock()
+	if c.soulHashes == nil {
+		c.soulHashes = make(map[string][32]byte)
+	}
 	c.soulHashes[b.Profile] = sum
 	c.soulMu.Unlock()
 
@@ -882,6 +942,21 @@ func (c *Client) StreamEvents(ctx context.Context, b Binding, runID string, fn f
 	if !ok {
 		return fail(CodeBackendUnavailable)
 	}
+	c.soulMu.Lock()
+	if c.activeStreams == nil {
+		c.activeStreams = make(map[string]int)
+	}
+	c.activeStreams[b.Profile]++
+	c.soulMu.Unlock()
+	defer func() {
+		c.soulMu.Lock()
+		if n := c.activeStreams[b.Profile] - 1; n <= 0 {
+			delete(c.activeStreams, b.Profile)
+		} else {
+			c.activeStreams[b.Profile] = n
+		}
+		c.soulMu.Unlock()
+	}()
 	parent := ctx
 	ctx, cancel := context.WithTimeout(ctx, c.maxStream)
 	defer cancel()
