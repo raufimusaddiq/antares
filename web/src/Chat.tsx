@@ -1690,7 +1690,7 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
             <h1 className="chat-topbar-title">{currentTitle}</h1>
           </div>
           <div className="chat-topbar-actions">
-            <span className="chat-topbar-status">{run ? "Working…" : "Ready"}</span>
+            <span className="chat-topbar-status" aria-hidden="true">{run ? "Replying" : "Ready"}</span>
           </div>
         </div>
         {banner && (
