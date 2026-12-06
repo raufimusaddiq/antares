@@ -657,6 +657,8 @@ func renderSoulMD() []byte {
 	return []byte("# SOUL\n\nBe helpful, accurate, and concise.\n")
 }
 
+// [llm.limits] max_tokens_per_turn is daemon-level only in vanilla Nouride (config.toml);
+// agent [llm] max_tokens = 0 inherits it via _O(agent.config.llm.maxTokens, model, llm.limits.maxTokensPerTurn, outputOf(model)).
 func (m *Manager) renderAgentConfig(pol ResolvedPolicy) []byte {
 	quotedTools := make([]string, len(pol.NourideTools))
 	for i, t := range pol.NourideTools {

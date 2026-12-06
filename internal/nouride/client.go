@@ -115,7 +115,7 @@ type Client struct {
 	soulMu     sync.Mutex
 	soulHashes map[string][32]byte
 	soulLocks  map[string]*sync.Mutex
-	activeRuns map[string]map[string]struct{}
+	activeRuns map[string]map[string]int
 }
 
 // ClientOptions tunes timeouts, origin resolution, and transport overrides.
@@ -159,7 +159,7 @@ func NewClient(o ClientOptions) *Client {
 		transcripts:     make(chan struct{}, maxTranscriptReads),
 		soulHashes:      make(map[string][32]byte),
 		soulLocks:       make(map[string]*sync.Mutex),
-		activeRuns:      make(map[string]map[string]struct{}),
+		activeRuns:      make(map[string]map[string]int),
 	}
 	if c.call <= 0 {
 		c.call = callTimeout
@@ -524,18 +524,20 @@ func (c *Client) profileSoulLock(profile string) *sync.Mutex {
 	return m
 }
 
+const maxActiveRunProbeFailures = 3
+
 func (c *Client) markRunActive(profile, runID string) {
 	c.soulMu.Lock()
 	defer c.soulMu.Unlock()
 	if c.activeRuns == nil {
-		c.activeRuns = make(map[string]map[string]struct{})
+		c.activeRuns = make(map[string]map[string]int)
 	}
 	runs := c.activeRuns[profile]
 	if runs == nil {
-		runs = make(map[string]struct{})
+		runs = make(map[string]int)
 		c.activeRuns[profile] = runs
 	}
-	runs[runID] = struct{}{}
+	runs[runID] = 0
 }
 
 func (c *Client) markRunDone(profile, runID string) {
@@ -549,6 +551,39 @@ func (c *Client) markRunDone(profile, runID string) {
 	if len(runs) == 0 {
 		delete(c.activeRuns, profile)
 	}
+}
+
+func (c *Client) resetRunProbeFailures(profile, runID string) {
+	c.soulMu.Lock()
+	defer c.soulMu.Unlock()
+	if runs := c.activeRuns[profile]; runs != nil {
+		if _, ok := runs[runID]; ok {
+			runs[runID] = 0
+		}
+	}
+}
+
+func (c *Client) noteRunProbeFailure(profile, runID string) bool {
+	c.soulMu.Lock()
+	defer c.soulMu.Unlock()
+	runs := c.activeRuns[profile]
+	if runs == nil {
+		return true
+	}
+	n, ok := runs[runID]
+	if !ok {
+		return true
+	}
+	n++
+	if n >= maxActiveRunProbeFailures {
+		delete(runs, runID)
+		if len(runs) == 0 {
+			delete(c.activeRuns, profile)
+		}
+		return true
+	}
+	runs[runID] = n
+	return false
 }
 
 func (c *Client) activeRunIDs(profile string) []string {
@@ -570,6 +605,13 @@ func (c *Client) hasActiveRunLocked(ctx context.Context, b Binding) bool {
 	for _, id := range ids {
 		st, err := c.GetRun(ctx, b, id)
 		if errors.Is(err, ErrRunGone) || (err == nil && st.Terminal()) {
+			continue
+		}
+		if err == nil {
+			c.resetRunProbeFailures(b.Profile, id)
+			return true
+		}
+		if c.noteRunProbeFailure(b.Profile, id) {
 			continue
 		}
 		return true
@@ -939,9 +981,7 @@ func (c *Client) SteerRun(ctx context.Context, b Binding, runID, text string) er
 		return err
 	}
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
-	err = resp.Body.Close()
-	c.markRunDone(b.Profile, runID)
-	return err
+	return resp.Body.Close()
 }
 
 // RespondApproval resolves a pending Nouride approval via POST /api/control/approvals/{id}/{decision}.
@@ -970,9 +1010,7 @@ func (c *Client) RespondApproval(ctx context.Context, b Binding, runID, requestI
 		return err
 	}
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
-	err = resp.Body.Close()
-	c.markRunDone(b.Profile, runID)
-	return err
+	return resp.Body.Close()
 }
 
 // Advertises reports whether the tenant's backend exposes the named control endpoint.

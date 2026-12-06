@@ -589,6 +589,8 @@ func TestCreateRunSkipsSoulResetWhileRunActive(t *testing.T) {
 			}
 			_ = json.NewDecoder(r.Body).Decode(&body)
 			_ = json.NewEncoder(w).Encode(map[string]string{"chatId": body.ChatID})
+		case r.Method == http.MethodPost && r.URL.Path == "/api/control/approvals/apr_1/allow-once":
+			_, _ = w.Write([]byte(`{"ok":true}`))
 		case r.Method == http.MethodGet && r.URL.Path == "/api/control/sessions/"+sid1+"/live":
 			liveCalls.Add(1)
 			_, _ = w.Write([]byte(`{"turn":{"status":"running"}}`))
@@ -629,9 +631,15 @@ func TestCreateRunSkipsSoulResetWhileRunActive(t *testing.T) {
 		t.Fatalf("before stream: soul=%q liveCalls=%d, want active instruction preserved", beforeStream, liveCalls.Load())
 	}
 
-	// Window 2: between StreamEvents reconnect attempts (EOF without terminal event).
+	// Window 2: between StreamEvents reconnect attempts (EOF without terminal event), plus SteerRun and RespondApproval.
 	if err := c.StreamEvents(context.Background(), b, runID, func(Event) error { return nil }); err != nil {
 		t.Fatalf("StreamEvents first attempt: %v", err)
+	}
+	if err := c.SteerRun(context.Background(), b, runID, "keep going"); err != nil {
+		t.Fatalf("SteerRun: %v", err)
+	}
+	if err := c.RespondApproval(context.Background(), b, runID, "apr_1", nil, "once"); err != nil {
+		t.Fatalf("RespondApproval: %v", err)
 	}
 	if _, err := c.CreateRun(context.Background(), b, RunRequest{SessionID: "ant_s2", Input: "between streams"}); err != nil {
 		t.Fatalf("CreateRun between streams: %v", err)
@@ -659,5 +667,95 @@ func TestCreateRunSkipsSoulResetWhileRunActive(t *testing.T) {
 	}
 	if liveCalls.Load() != liveBeforeAfter {
 		t.Fatalf("expected 0 /live calls after terminal event, got %d", liveCalls.Load()-liveBeforeAfter)
+	}
+}
+
+func TestCreateRunPrunesStaleRunAfterRepeatedProbeErrors(t *testing.T) {
+	var mu sync.Mutex
+	soul := ""
+	var liveCalls atomic.Int32
+	sid1 := nourideSessionID("ant_s1")
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/api/control/agents/assistant/files/SOUL.md":
+			var body struct {
+				Content string `json:"content"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			mu.Lock()
+			soul = body.Content
+			mu.Unlock()
+			_, _ = w.Write([]byte(`{"ok":true}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/control/mcp":
+			_, _ = w.Write([]byte(`{"servers":[]}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/control/approvals":
+			_, _ = w.Write([]byte(`{"approvals":[]}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/control/events":
+			_, _ = w.Write([]byte(`{"latest":1}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/api/control/chat/send":
+			var body struct {
+				ChatID string `json:"chatId"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			_ = json.NewEncoder(w).Encode(map[string]string{"chatId": body.ChatID})
+		case r.Method == http.MethodGet && r.URL.Path == "/api/control/sessions/"+sid1+"/live":
+			liveCalls.Add(1)
+			http.Error(w, "boom", http.StatusInternalServerError)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	c := NewClient(ClientOptions{OriginFor: func(string) string { return srv.URL }})
+	b := Binding{Profile: "u_alice001", Key: "tok-a-secret-value-1234567890"}
+
+	if _, err := c.CreateRun(context.Background(), b, RunRequest{SessionID: "ant_s1", Input: "check", Instructions: "blog-check stale"}); err != nil {
+		t.Fatalf("CreateRun custom: %v", err)
+	}
+
+	// Calls 1 and 2 hit /live errors below maxActiveRunProbeFailures and preserve custom SOUL.md.
+	for i := 1; i <= 2; i++ {
+		if _, err := c.CreateRun(context.Background(), b, RunRequest{SessionID: "ant_s2", Input: "plain"}); err != nil {
+			t.Fatalf("CreateRun #%d: %v", i, err)
+		}
+		mu.Lock()
+		cur := soul
+		mu.Unlock()
+		if !strings.Contains(cur, "blog-check stale") {
+			t.Fatalf("call #%d: soul=%q, want blog-check stale preserved", i, cur)
+		}
+	}
+
+	// Call 3 reaches maxActiveRunProbeFailures, prunes the stale run, and resets SOUL.md.
+	if _, err := c.CreateRun(context.Background(), b, RunRequest{SessionID: "ant_s2", Input: "plain"}); err != nil {
+		t.Fatalf("CreateRun #3: %v", err)
+	}
+	mu.Lock()
+	afterPrune := soul
+	mu.Unlock()
+	if !strings.Contains(afterPrune, defaultSoulInstructions) || strings.Contains(afterPrune, "blog-check stale") {
+		t.Fatalf("after prune: soul=%q, want default reset", afterPrune)
+	}
+
+	// Call 4 must make 0 /live calls because the stale run was pruned.
+	beforeFourth := liveCalls.Load()
+	if _, err := c.CreateRun(context.Background(), b, RunRequest{SessionID: "ant_s2", Input: "plain"}); err != nil {
+		t.Fatalf("CreateRun #4: %v", err)
+	}
+	if liveCalls.Load() != beforeFourth {
+		t.Fatalf("expected 0 /live calls after prune, got %d", liveCalls.Load()-beforeFourth)
+	}
+}
+
+func TestDefaultSoulMatchesProvisioner(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "tools", "nouride-provisioner", "docker.go"))
+	if err != nil {
+		t.Fatalf("read provisioner docker.go: %v", err)
+	}
+	want := fmt.Sprintf("%q", "# SOUL\n\n"+defaultSoulInstructions+"\n")
+	if !strings.Contains(string(raw), want) {
+		t.Fatalf("tools/nouride-provisioner/docker.go does not contain %s", want)
 	}
 }
