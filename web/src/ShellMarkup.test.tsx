@@ -2,7 +2,7 @@
 // The markup the stylesheet's grid relies on (#139): the header holds the brand and one account group (identity, Menu toggle,
 // actions popover), the starting card is real markup, and decorative parts are hidden from assistive technology.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 const api = vi.hoisted(() => ({ listChats: vi.fn(), getMessages: vi.fn(), getRun: vi.fn(), getUsage: vi.fn() }));
 vi.mock("./chatApi", async (orig) => ({ ...(await orig<typeof import("./chatApi")>()), ...api }));
@@ -17,6 +17,8 @@ beforeEach(() => {
   api.getUsage.mockResolvedValue({ ok: false, code: "NOT_FOUND" });
 });
 afterEach(() => {
+  cleanup();
+  localStorage.clear();
   Object.values(api).forEach((m) => m.mockReset());
 });
 
@@ -50,5 +52,33 @@ describe("shell markup", () => {
     await waitFor(() => expect(screen.queryByText("Loading…")).toBeNull());
     for (const name of ["New chat", "Search", "Menu", "Sign out"]) expect(screen.getByRole("button", { name })).toBeTruthy();
     for (const el of document.querySelectorAll("[data-icon]")) expect((el.textContent ?? "").trim().length, el.outerHTML.slice(0, 80)).toBeGreaterThan(0);
+  });
+
+  it("collapses and expands the sidebar and persists the preference", async () => {
+    render(<Chat email="a@example.test" onSignOut={() => {}} />);
+    await waitFor(() => expect(screen.queryByText("Loading…")).toBeNull());
+    const app = document.querySelector(".chat-app")!;
+    expect(app.getAttribute("data-sidebar")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Collapse sidebar" }));
+    expect(app.getAttribute("data-sidebar")).toBe("collapsed");
+    expect(localStorage.getItem("antares.sidebar.collapsed")).toBe("1");
+    fireEvent.click(screen.getByRole("button", { name: "Expand sidebar" }));
+    expect(app.getAttribute("data-sidebar")).toBeNull();
+    expect(localStorage.getItem("antares.sidebar.collapsed")).toBe("0");
+  });
+
+  it("toggles Visualize from the inline composer pill in sync with Options", async () => {
+    render(<Chat email="a@example.test" onSignOut={() => {}} />);
+    await waitFor(() => expect(screen.queryByText("Loading…")).toBeNull());
+    const pill = screen.getByRole("button", { name: "Visualize" });
+    const checkbox = screen.getByRole("checkbox", { name: /Visualize/ }) as HTMLInputElement;
+    expect(pill.getAttribute("aria-pressed")).toBe("false");
+    expect(checkbox.checked).toBe(false);
+    fireEvent.click(pill);
+    expect(pill.getAttribute("aria-pressed")).toBe("true");
+    expect(checkbox.checked).toBe(true);
+    fireEvent.click(pill);
+    expect(pill.getAttribute("aria-pressed")).toBe("false");
+    expect(checkbox.checked).toBe(false);
   });
 });

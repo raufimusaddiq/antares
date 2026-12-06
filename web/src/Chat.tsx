@@ -457,10 +457,17 @@ export interface ComposerQueue {
   onQueue: () => void;
 }
 
-export function Composer(props: { value: string; busy: boolean; onChange: (v: string) => void; onSubmit: () => void; templates?: readonly Template[]; images?: ComposerImages; steer?: ComposerSteer; queue?: ComposerQueue }) {
+export interface ComposerVisualize {
+  on: boolean;
+  busy?: boolean;
+  onToggle: () => void;
+}
+
+export function Composer(props: { value: string; busy: boolean; onChange: (v: string) => void; onSubmit: () => void; templates?: readonly Template[]; images?: ComposerImages; steer?: ComposerSteer; queue?: ComposerQueue; visualize?: ComposerVisualize }) {
   const steer = props.steer;
   const queue = props.queue;
   const img = props.images;
+  const viz = props.visualize;
   const blocked = img?.pending === true;
   const empty = props.value.trim() === "";
   const [refusal, setRefusal] = useState("");
@@ -602,58 +609,82 @@ export function Composer(props: { value: string; busy: boolean; onChange: (v: st
       <span className="sr" role="status">
         {releasedNote ? "Tab now moves focus out of the code block." : ""}
       </span>
-      {img?.available && (
-        <>
-          <input
-            ref={picker}
-            type="file"
-            accept={IMAGE_ACCEPT}
-            multiple
-            hidden
-            aria-label="Choose images"
-            onChange={(e) => {
-              takeFiles(Array.from(e.target.files ?? []));
-              e.target.value = "";
-            }}
-          />
-          <button type="button" className="quiet" data-icon="clip" onClick={() => picker.current?.click()}>
-            <span className="btn-label">Attach image</span>
-          </button>
-          {coarse && (
+      <div className="composer-bar">
+        <div className="composer-bar-left">
+          {img?.available && (
             <>
               <input
-                ref={camera}
+                ref={picker}
                 type="file"
                 accept={IMAGE_ACCEPT}
-                capture="environment"
+                multiple
                 hidden
-                aria-label="Take a photo"
+                aria-label="Choose images"
                 onChange={(e) => {
                   takeFiles(Array.from(e.target.files ?? []));
                   e.target.value = "";
                 }}
               />
-              <button type="button" className="quiet" data-icon="camera" onClick={() => camera.current?.click()}>
-                <span className="btn-label">Take photo</span>
+              <button type="button" className="quiet" data-icon="clip" onClick={() => picker.current?.click()}>
+                <span className="btn-label">Attach image</span>
               </button>
+              {coarse && (
+                <>
+                  <input
+                    ref={camera}
+                    type="file"
+                    accept={IMAGE_ACCEPT}
+                    capture="environment"
+                    hidden
+                    aria-label="Take a photo"
+                    onChange={(e) => {
+                      takeFiles(Array.from(e.target.files ?? []));
+                      e.target.value = "";
+                    }}
+                  />
+                  <button type="button" className="quiet" data-icon="camera" onClick={() => camera.current?.click()}>
+                    <span className="btn-label">Take photo</span>
+                  </button>
+                </>
+              )}
             </>
           )}
-        </>
-      )}
+          {viz && (
+            <button
+              type="button"
+              className={viz.on ? "quiet viz-pill on" : "quiet viz-pill"}
+              aria-pressed={viz.on}
+              disabled={viz.busy}
+              onClick={viz.onToggle}
+              title="Toggle rich OpenUI charts, tables, and cards"
+            >
+              <span className="btn-label">{viz.on ? "Visualize: ON" : "Visualize"}</span>
+            </button>
+          )}
+        </div>
+        <div className="composer-bar-right">
+          {steer?.available && (
+            <button type="button" data-intent="steer" onClick={steer.onSteer} disabled={empty || blocked || steer.note === "sending"} aria-describedby="steer-note">
+              <span className="btn-label">Steer</span>
+            </button>
+          )}
+          {queue && (
+            <button type="button" data-intent="queue" onClick={queue.onQueue} disabled={empty || blocked}>
+              <span className="btn-label">Queue</span>
+            </button>
+          )}
+          <button type="submit" disabled={empty || props.busy || blocked}>
+            <span className="btn-label">Send</span>
+            <svg className="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+              <path d="M5 12h14M13 6l6 6-6 6" />
+            </svg>
+          </button>
+        </div>
+      </div>
       {blocked && (
         <span data-media="wait" role="status">
           Waiting for images: let uploads finish, or retry or remove a failed one.
         </span>
-      )}
-      {steer?.available && (
-        <button type="button" data-intent="steer" onClick={steer.onSteer} disabled={empty || blocked || steer.note === "sending"} aria-describedby="steer-note">
-          <span className="btn-label">Steer</span>
-        </button>
-      )}
-      {queue && (
-        <button type="button" data-intent="queue" onClick={queue.onQueue} disabled={empty || blocked}>
-          <span className="btn-label">Queue</span>
-        </button>
       )}
       {queue?.failure && (
         <span role="alert" data-queue="failed">
@@ -665,12 +696,6 @@ export function Composer(props: { value: string; busy: boolean; onChange: (v: st
           {steer.note === "failed" ? steer.failure : STEER_WORDS[steer.note]}
         </span>
       )}
-      <button type="submit" disabled={empty || props.busy || blocked}>
-        <span className="btn-label">Send</span>
-        <svg className="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-          <path d="M5 12h14M13 6l6 6-6 6" />
-        </svg>
-      </button>
     </form>
   );
 }
@@ -725,6 +750,22 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
   };
   const reuseText = useCallback((t: string) => reuseInto.current(t), []);
   const [banner, setBanner] = useState("");
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
+    try {
+      return localStorage.getItem("antares.sidebar.collapsed") === "1";
+    } catch {
+      return false;
+    }
+  });
+  const toggleSidebar = (next: boolean) => {
+    setSidebarCollapsed(next);
+    try {
+      localStorage.setItem("antares.sidebar.collapsed", next ? "1" : "0");
+    } catch {
+      // ignore private-mode storage errors
+    }
+  };
+  const [vizBusy, setVizBusy] = useState(false);
   // Phone layout: keep the open conversation's chip in view in the sideways-scrolling strip.
   useEffect(() => {
     document.querySelector<HTMLElement>(".side button.item.current")?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
@@ -1492,8 +1533,29 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
 
   // Nothing to read yet: the conversation area shows the starting card instead of an empty list.
   const empty = turns.length === 0 && !pending && !run && !turnsError && current === null;
+  const activeChatSummary = current ? chats.find((c) => c.id === current) ?? (openSummary?.id === current ? openSummary : undefined) : undefined;
+  const currentTitle = current !== null ? activeChatSummary?.title || openTitle.current || "Conversation" : "New conversation";
+  const toggleQuickVisualize = () => {
+    if (!current) {
+      setDraftVisualize((v) => !v);
+      return;
+    }
+    if (!activeChatSummary || vizBusy) return;
+    setVizBusy(true);
+    const pendingSave = changeChat(activeChatSummary.id, { visualize: !activeChatSummary.visualize });
+    visualizeSaving.current++;
+    void pendingSave.finally(() => {
+      visualizeSaving.current--;
+      setVizBusy(false);
+    }).then((r) => {
+      if (r.ok) {
+        setChats((l) => l.map((x) => (x.id === r.value.id ? { ...x, visualize: r.value.visualize } : x)));
+        setOpenSummary((u) => (u?.id === r.value.id ? { ...u, visualize: r.value.visualize } : u));
+      }
+    });
+  };
   return (
-    <div className="chat-app">
+    <div className="chat-app" data-sidebar={sidebarCollapsed ? "collapsed" : undefined}>
       <header
         className="bar"
         onKeyDown={(e) => {
@@ -1502,7 +1564,19 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
       >
         <strong className="brand">
           <AntaresMark size={20} />
-          Antares
+          <span className="brand-name">Antares</span>
+          <button
+            type="button"
+            className="quiet sidebar-toggle"
+            aria-label="Collapse sidebar"
+            title="Collapse sidebar"
+            onClick={() => toggleSidebar(true)}
+          >
+            <svg className="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+              <rect x="3" y="4" width="18" height="16" rx="2" />
+              <path d="M9 4v16" />
+            </svg>
+          </button>
         </strong>
         <div className="account">
           {/* Desktop: above the account line. On a phone it moves into the menu (only one is ever displayed). */}
@@ -1583,10 +1657,40 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
         />
       </nav>
       <main className={empty ? "pane empty" : "pane"}>
-        {/* The page's one h1: the conversation's own name, so a reader who navigates by heading lands on the page
-            rather than on the first "Assistant" h2. Visually hidden — the design shows the title in the rail, not
-            over the conversation. */}
-        <h1 className="sr">{current !== null ? chats.find((c) => c.id === current)?.title || openTitle.current || "Conversation" : "New conversation"}</h1>
+        <div className="chat-topbar">
+          <div className="chat-topbar-left">
+            {sidebarCollapsed && (
+              <button
+                type="button"
+                className="quiet sidebar-toggle"
+                aria-label="Expand sidebar"
+                title="Expand sidebar"
+                onClick={() => toggleSidebar(false)}
+              >
+                <svg className="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <rect x="3" y="4" width="18" height="16" rx="2" />
+                  <path d="M9 4v16" />
+                </svg>
+              </button>
+            )}
+            <h1 className="chat-topbar-title">{currentTitle}</h1>
+          </div>
+          <div className="chat-topbar-actions">
+            {current !== null ? (
+              <button
+                type="button"
+                className="quiet chat-topbar-btn"
+                aria-expanded={moreOpen}
+                aria-controls="chat-extras"
+                onClick={() => setMoreOpen((o) => !o)}
+              >
+                Notes &amp; tools
+              </button>
+            ) : (
+              <span className="chat-topbar-status">Ready</span>
+            )}
+          </div>
+        </div>
         {banner && (
           <p className="notice" role="alert">
             {banner}
@@ -1753,6 +1857,13 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
           queue={busy && current && run !== null && !isTerminal(run.phase) ? { failure: queueFailure, onQueue } : undefined}
           steer={canSteer || steerShown ? { available: canSteer, note: steerShown ? steer.note : null, failure: steerShown ? steer.failure : "", onSteer } : undefined}
           templates={mergeTemplates(ownTemplates)}
+          visualize={
+            current
+              ? activeChatSummary
+                ? { on: activeChatSummary.visualize, busy: vizBusy, onToggle: toggleQuickVisualize }
+                : undefined
+              : { on: draftVisualize, onToggle: toggleQuickVisualize }
+          }
           images={{
             available: imageInput?.available === true,
             reason: imageInput ? imageInput.reason : current ? "CATALOGUE_UNAVAILABLE" : "NO_CHAT",

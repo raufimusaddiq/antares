@@ -6,9 +6,17 @@ It started as a one-time capture of the web UI (`web/src`). From here, changes s
 built in code. Nothing regenerates the file from code.
 
 Pages: Design system (colour and number variables with Light/Dark modes, text and effect styles, components),
-Chat, Dialogs, Settings, Admin, Account states, Phone, Tablet, Phone landscape. Frames are bound to the `Antares`
+Chat, Dialogs, Settings, Admin, Account states, Phone, Tablet, Phone landscape, and **Editorial Redesign (v2)**. Frames are bound to the `Antares`
 variable collection; dark frames switch the collection's mode. Clickable flows between frames are prototype
 interactions (use Present).
+
+## Editorial Redesign (v2 — Concept 1: Refined Editorial / Tactile Minimal)
+
+Page **Editorial Redesign (v2)** defines the active visual system across Chat, Phone, Settings, Blog, and Admin, backed by updated Light and Dark values in the `Antares` variable collection:
+
+- **Palette & elevation:** Warm paper canvas (`#f6f3ec` light / `#131210` dark), soft linen sidebar (`#ede8dc` / `#1a1916`), pure elevated cards (`#ffffff` / `#21201c`), deep charcoal ink (`#141311` / `#f4f1ea`), warm secondary ink (`#595348` / `#b3aba0`), crisp `1px` hairlines (`#d8d1c1` / `#35322c`), refined cobalt action (`#2546f0` / `#7b93ff`), rose Visualize highlight (`#f472b6`), and semantic pastel fills (`--peri`, `--mint`, `--blush`). Heavy `3px` borders and `6px` hard offset shadows are replaced by `1px` hairlines and soft tactile shadows; every text/background pair maintains WCAG AA (≥4.5:1) contrast in both themes.
+- **Chat UX upgrades:** Collapsible decluttered sidebar rail (without noisy numbered tiles), slim `52px` conversation top bar (title, model pill, quick `Notes` trigger), centered New Chat empty state (greeting + 2-row composer + starter chips), modern 2-row composer card (auto-grow textarea above an inline toolbar with Attach, quick Visualize toggle, Steer/Queue, and cobalt Send), cleaner `760px` reading stream, and native OpenUI card/KPI/table framing.
+- **Frames:** `Chat / Conversation + OpenUI (Light & Dark)`, `Chat / New Chat (Light & Dark)`, `Phone / Conversation + OpenUI`, `Phone / New Chat`, `Settings / General & Memory`, `Blog / My Posts & Public Post`, and `Admin / Users & Capabilities`.
 
 ## Blog (built; the frames are the reference)
 

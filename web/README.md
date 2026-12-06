@@ -30,30 +30,16 @@ CSP retains `default-src 'none'`, with exactly `worker-src 'self'` and `manifest
 `internal/server/server_test.go` pins the complete policy, including the offline document. The worker and
 manifest revalidate; the app document and API responses retain `no-store`.
 
-## Visual contract (#139)
+## Visual contract (Editorial Redesign v2 — Concept 1)
 
-All styling lives in `src/styles.css` (plus `src/media.css` for image attachments, restyled in a later stage of #139). The look is
-neo-brutalist: warm off-white paper, rounded shapes under thick ink outlines, one saturated action colour, one highlighter colour, a few meaningful pastels, hard offset shadows,
-crisp ink outlines **only where a box means something**. It is not glass: there is no blur, no translucent tier, no ambient layer,
-no gradient surface. `src/cssContract.test.ts` pins this (see "What is tested").
+All styling lives in `src/styles.css` (plus `src/media.css` for image attachments). The look is **Refined Editorial / Tactile Minimal**: warm paper canvas (`#f6f3ec` light / `#131210` dark), soft linen sidebar (`#ede8dc` / `#1a1916`), pure elevated cards (`#ffffff` / `#21201c`), crisp `1px` hairlines (`--hair`), soft tactile elevation (`--hard` / `--hard-sm`), refined cobalt primary CTA (`#2546f0` / `#7b93ff`), rose Visualize highlight (`#f472b6`), and semantic pastel fills (`--peri`, `--mint`, `--blush`). It is not glass: there is no blur, no translucent tier, no ambient layer, and no gradient surface. `src/cssContract.test.ts` pins this and checks ≥4.5:1 WCAG AA contrast across all 13 token pairs in both themes.
 
 **Composition.**
 
-- *Wide screen:* a left rail beside the conversation. Brand on top, the conversation list in the middle (numbered tiles, three
-  colour blocks in turn; the open one is a filled ink pill), the account (address, Menu) at the bottom. The Menu opens an actions popover
-  upward. There is no top bar. The header element is `display: contents` here, so its two children, `.brand` and `.account`, are
-  grid items of `.chat-app` (areas `brand` / `side` / `account` / `pane`); the rail's tinted dotted backdrop is `.chat-app::before`.
-- *Phone (max 40rem):* one slim header row (mark, address, Menu), a one-line conversation strip (chips are a 32px pill inside a
-  44px hit area), the conversation, an `Options` toggle, a one-row dock (attach, camera, message, send). Options opens the same card panel
-  as on a wide screen. The header is a flex row here and the account actions open as a panel over the log.
-- *Reading:* the assistant's answer is open text on the page (tag: mono caps and a small star tile). The user's message is the
-  headline: large, tight, with a marker stroke behind its first line, no box. Code is an ink block, tables are two ink rules, a
-  badge is a tilted sticker.
-- *Boxed, on purpose:* the composer dock (3px outline, 6px hard shadow), the user's message (a periwinkle block), generated-UI (OpenUI) cards,
-  notices (status pink, alert blush), popovers and panels, the starting card (`.hero`, the empty conversation) and the status-screen account card.
-- *Note above the history* ("Start of the conversation", "Scroll up for older messages") is the first row of the log, **in the flow**
-  (never sticky, fixed or absolute), so it cannot cover text. `scripts/browser-check.mjs` (`ONLY=desktop-layout`) tests every text
-  node in the log against it at every scroll position, with no exemption.
+- *Wide screen:* a collapsible left linen rail (`16.5rem`, toggled via the sidebar button in `.brand` / `.chat-topbar`) beside a slim `52px` conversation top bar (`.chat-topbar`) and centered `760px` reading column. Active conversations sit as crisp elevated cards without numbered pastel badges; the shared quota meter and account menu sit cleanly at the rail footer.
+- *Composer:* an elevated 2-row editorial card (`.composer`) — full-width auto-growing textarea on row 1, inline `.composer-bar` toolbar on row 2 (Attach image, 1-click `Visualize` toggle pill, Steer/Queue when running, and cobalt Send). `.composer-chips` sits above it with Options, ModelPicker, usage glance, and Jump to latest.
+- *New chat:* centered editorial greeting card (`.hero`) directly above the composer with starter template chips.
+- *Phone (max 40rem):* slim header row, one-line conversation strip (drawer on tap), conversation, Options toggle, and compact 1-row dock so the transcript keeps maximum vertical space.
 
 **Tokens** (`:root`, redefined under `prefers-color-scheme: dark` with the same names): `--canvas` `--rail` `--card` `--ink`
 `--ink-2` `--hair`; `--cobalt` / `--cobalt-ink` (send, sign-in, the live-run bar); `--mark` / `--mark-ink` (the highlighter,
