@@ -323,4 +323,25 @@ describe("rendering", () => {
     render(<RichBlock source={'root = Card([Bogus("x")])'} />);
     expect(document.body.textContent).toContain('Bogus("x")');
   });
+  it("repairs 1-arg Text(\"label\") inside OverviewCardItem while keeping valid 2-arg Text and literals intact", () => {
+    const broken = 'root = Card([ov, note])\nov = OverviewCardBlock([OverviewCardItem("gpu", Text("RTX 4060"), MetricIndicatorInline("8 GB", "VRAM")), OverviewCardItem("ok1", Text("text", "Ready")), OverviewCardItem("ok2", Text("number", "42"))])\n' +
+      'note = TextContent("Example: Text(\\"foo\\")")';
+    const fixed = repair(broken).program;
+    expect(fixed).toContain('Text("text", "RTX 4060")');
+    expect(fixed).toContain('Text(\\"foo\\")');
+    expect(fixed).toContain('Text("text", "Ready")');
+    expect(fixed).toContain('Text("number", "42")');
+    expect(check(fixed)).toEqual({ ok: true });
+  });
+  it("extracts untagged/text/ui fences and embedded programs with fenced literals, leaving language code blocks as Markdown", () => {
+    const prog = 'root = Card([TextContent("hi")])';
+    expect(splitSegments("```\n" + prog + "\n```")).toEqual([{ kind: "openui", source: prog, closed: true }]);
+    expect(splitSegments("```text\n" + prog + "\n```")).toEqual([{ kind: "openui", source: prog, closed: true }]);
+    expect(splitSegments("```js\n" + prog + "\n```")).toEqual([{ kind: "md", text: "```js\n" + prog + "\n```" }]);
+    const emb = 'Here it is:\n\nroot = Card([t])\n\nt = TextContent("```bash\\necho hi\\n```")';
+    expect(splitSegments(emb)).toEqual([
+      { kind: "md", text: "Here it is:\n\n" },
+      { kind: "openui", source: 'root = Card([t])\n\nt = TextContent("```bash\\necho hi\\n```")', closed: true },
+    ]);
+  });
 });

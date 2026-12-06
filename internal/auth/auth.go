@@ -596,7 +596,11 @@ func forbiddenInput(r *http.Request) string {
 			return "query parameter"
 		}
 	}
-	for _, h := range []string{"Authorization", "Proxy-Authorization", "X-Api-Key", "X-Hermes-Profile", "X-Hermes-Session-Id", "X-Hermes-Session", "X-Hermes-Session-Key", "X-Hermes-Api-Key"} {
+	for _, h := range []string{
+		"Authorization", "Proxy-Authorization", "X-Api-Key",
+		"X-Hermes-Profile", "X-Hermes-Session-Id", "X-Hermes-Session", "X-Hermes-Session-Key", "X-Hermes-Api-Key",
+		"X-Nouride-Profile", "X-Nouride-Session-Id", "X-Nouride-Session", "X-Nouride-Session-Key", "X-Nouride-Api-Key", "X-Nouride-Token",
+	} {
 		if r.Header.Get(h) != "" {
 			return "header"
 		}
