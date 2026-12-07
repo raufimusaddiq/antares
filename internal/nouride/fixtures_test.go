@@ -134,6 +134,10 @@ func TestPhase0RESTFixturesDecode(t *testing.T) {
 	if len(inv.Toolsets) < 2 {
 		t.Fatalf("expected assistant + mcp toolsets, got %+v", inv.Toolsets)
 	}
+	mcp := inv.Toolsets[len(inv.Toolsets)-1]
+	if mcp.Name != "mcp:media" || mcp.Status != StatusAvailable || mcp.ToolCount != 1 {
+		t.Fatalf("expected connected mcp:media to report its 1 tool, got %+v", mcp)
+	}
 
 	cat, err := c.ModelOptions(context.Background(), b, false)
 	if err != nil {
