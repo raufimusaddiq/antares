@@ -1,3 +1,4 @@
-registry=https://registry.npmjs.org/
+[install]
+registry = "https://registry.npmjs.org/"
 # Dependencies must not run install scripts (e.g. @openuidev/lang-core posts install telemetry).
-ignore-scripts=true
+ignore-scripts = true

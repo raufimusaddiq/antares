@@ -7,8 +7,8 @@
     "dev": "vite",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "probe:sandbox": "node scripts/sandbox-probe.mjs",
-    "build": "vite build && node scripts/stamp.mjs"
+    "probe:sandbox": "bun scripts/sandbox-probe.mjs",
+    "build": "vite build && bun scripts/stamp.mjs"
   },
   "dependencies": {
     "@openuidev/react-headless": "0.18.1",
