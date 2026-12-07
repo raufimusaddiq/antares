@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import {
   cancelRun,
   changeChat,
@@ -24,6 +24,7 @@ import {
   putBudget,
   listChats,
   newIdempotencyKey,
+  putChatModel,
   runEventsUrl,
   sendMessage,
   steerRun,
@@ -33,6 +34,7 @@ import {
   type ChatSummary,
   type ChatUsage,
   type Inventory,
+  type ModelChoice,
   offers,
   type SearchResult,
   type Turn,
@@ -220,10 +222,40 @@ export interface TurnReuse {
 
 /** The turn's one working action, when there is one: it reuses earlier text as a new message (#166, #139 stage 3: an
  * action the assistant cannot honour, such as regenerate, edit or rewind, is not shown at all). */
-export function TurnControls({ reuse, onImage }: { reuse?: TurnReuse; onImage?: () => void }) {
-  if (!reuse && !onImage) return null;
+export function TurnControls({
+  reuse,
+  onImage,
+  copyText,
+  latest = false,
+}: {
+  reuse?: TurnReuse;
+  onImage?: () => void;
+  copyText?: string;
+  latest?: boolean;
+}) {
+  const [copied, setCopied] = useState<"idle" | "copied" | "failed">("idle");
+  useEffect(() => {
+    if (copied === "idle") return;
+    const t = window.setTimeout(() => setCopied("idle"), 1800);
+    return () => window.clearTimeout(t);
+  }, [copied]);
+  const onCopy = async () => {
+    if (!copyText) return;
+    try {
+      await navigator.clipboard.writeText(copyText);
+      setCopied("copied");
+    } catch {
+      setCopied("failed");
+    }
+  };
+  if (!reuse && !onImage && !copyText) return null;
   return (
-    <div className="turn-controls" role="group" aria-label="Turn controls">
+    <div className="turn-controls" role="group" aria-label="Turn controls" data-latest={latest ? "true" : undefined}>
+      {copyText && (
+        <button type="button" className="quiet" data-control="copy" data-icon="copy" onClick={() => void onCopy()}>
+          {copied === "copied" ? "Copied" : copied === "failed" ? "Copy failed" : "Copy"}
+        </button>
+      )}
       {reuse && (
         <button type="button" className="quiet" data-control="reuse" data-icon="edit" onClick={reuse.onClick}>
           {reuse.label}
@@ -334,12 +366,14 @@ export function Transcript(props: TranscriptProps) {
         {t.role === "user" && t.attachments && <SentImages refs={t.attachments} />}
         {t.role === "assistant" && chatId && t.ref && <Artifacts chatId={chatId} seq={t.seq} turnRef={t.ref} text={t.text} />}
         {chatId && t.role === "user" && t.seq === lastUser && (
-          <TurnControls reuse={onReuse && { label: "Edit as new message", onClick: () => onReuse(t.text) }} />
+          <TurnControls reuse={onReuse && { label: "Edit as new message", onClick: () => onReuse(t.text) }} latest />
         )}
         {chatId && t.role === "assistant" && (
           <TurnControls
+            copyText={t.text.trim() ? t.text : undefined}
             reuse={t.seq === lastAssistant && onReuse && askedText ? { label: "Ask again", onClick: () => onReuse(askedText) } : undefined}
             onImage={answers.has(t.seq) ? () => setImage({ question: questionOf.get(t.seq) ?? "", answer: t.text, seq: t.seq, turnRef: t.ref }) : undefined}
+            latest={t.seq === lastAssistant}
           />
         )}
       </article>
@@ -463,7 +497,7 @@ export interface ComposerVisualize {
   onToggle: () => void;
 }
 
-export function Composer(props: { value: string; busy: boolean; onChange: (v: string) => void; onSubmit: () => void; templates?: readonly Template[]; images?: ComposerImages; steer?: ComposerSteer; queue?: ComposerQueue; visualize?: ComposerVisualize }) {
+export function Composer(props: { value: string; busy: boolean; onChange: (v: string) => void; onSubmit: () => void; templates?: readonly Template[]; images?: ComposerImages; steer?: ComposerSteer; queue?: ComposerQueue; visualize?: ComposerVisualize; toolsLeft?: ReactNode; toolsRight?: ReactNode }) {
   const steer = props.steer;
   const queue = props.queue;
   const img = props.images;
@@ -661,8 +695,10 @@ export function Composer(props: { value: string; busy: boolean; onChange: (v: st
               <span className="btn-label">{viz.on ? "Visualize: ON" : "Visualize"}</span>
             </button>
           )}
+          {props.toolsLeft}
         </div>
         <div className="composer-bar-right">
+          {props.toolsRight}
           {steer?.available && (
             <button type="button" data-intent="steer" onClick={steer.onSteer} disabled={empty || blocked || steer.note === "sending"} aria-describedby="steer-note">
               <span className="btn-label">Steer</span>
@@ -765,6 +801,21 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
       // ignore private-mode storage errors
     }
   };
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const drawerTriggerRef = useRef<HTMLButtonElement>(null);
+  const closeDrawer = useCallback((refocus = false) => {
+    setDrawerOpen(false);
+    if (refocus) drawerTriggerRef.current?.focus();
+  }, []);
+  useEffect(() => {
+    if (!drawerOpen) return;
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      closeDrawer(true);
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [drawerOpen, closeDrawer]);
   const [vizBusy, setVizBusy] = useState(false);
   const [vizError, setVizError] = useState("");
   useEffect(() => setVizError(""), [current]);
@@ -800,6 +851,8 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
 
   const [ownTemplates, setOwnTemplates] = useState<OwnTemplate[]>([]);
   const [draftVisualize, setDraftVisualize] = useState(false); // the Visualize choice for a chat not created yet: saved with its first message
+  const [draftModel, setDraftModel] = useState<ModelChoice | null>(null);
+  const [modelReloadTick, setModelReloadTick] = useState(0);
   useEffect(() => {
     void listOwnTemplates().then((l) => l && setOwnTemplates(l));
   }, []);
@@ -1152,7 +1205,9 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
       setPending(null);
       dispatch({ k: "clear" });
     }
+    setDraftModel(null);
     setBanner("");
+    setDrawerOpen(false);
     focusComposer();
   }, [detach, discardImages, writeUrl]);
 
@@ -1163,6 +1218,8 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
         setBanner("");
         let chat = current;
         let created = false;
+        const chosenModel = draftModel;
+        const chosenViz = draftVisualize;
         if (!chat) {
           created = true;
           const c = await newChat();
@@ -1182,12 +1239,21 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
           setTurns([]);
           setCursor("");
           chat = c.id;
-          // A Visualize choice made on the empty screen is saved into the chat before the first message runs.
-          if (draftVisualize) {
+          // A Visualize or Model choice made on the empty screen is saved into the chat before the first message runs.
+          if (chosenViz) {
             const v = await changeChat(c.id, { visualize: true });
             setChats((l) => l.map((x) => (x.id === c.id && v.ok ? { ...x, visualize: v.value.visualize } : x)));
             if (!v.ok) setBanner("The Visualize setting could not be saved; this message is sent without it.");
             setDraftVisualize(false);
+          }
+          if (chosenModel) {
+            const m = await putChatModel(c.id, { model: chosenModel.model, reasoningEffort: chosenModel.reasoningEffort || undefined });
+            if (!m.ok) setBanner(`The model (${chosenModel.model}) could not be saved; this message is sent with the default model.`);
+            else {
+              setModelTick((n) => n + 1);
+              setModelReloadTick((n) => n + 1);
+            }
+            setDraftModel(null);
           }
         }
         dispatch({ k: "clear" });
@@ -1214,6 +1280,8 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
             setCursor("");
             setPending(null);
             dispatch({ k: "clear" });
+            setDraftModel(chosenModel);
+            setDraftVisualize(chosenViz);
             const typed = draftNow.current;
             if (hold.text.trim() !== "") onDraft(typed.trim() === "" ? hold.text : `${hold.text.replace(/\s*$/, "")}\n\n${typed}`);
             setBanner(describeCode(r.code));
@@ -1247,7 +1315,7 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
         hold.release(false); // a path that left without an answer (no-op if already released)
       }
     },
-    [attach, current, detach, newChat, email, releaseImages, draftVisualize],
+    [attach, current, detach, newChat, email, releaseImages, draftModel, draftVisualize],
   );
 
   // A disconnected run still occupies the chat: reconnect or cancel it first.
@@ -1559,17 +1627,26 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
         } else {
           const msg = describeCode(r.code);
           setVizError(msg);
-          setBanner(msg);
+          if (!moreOpen) setBanner(msg);
         }
       });
   };
   const toggleQuickVisualize = () => toggleVisualize(current ? !activeChatSummary?.visualize : !draftVisualize);
   return (
-    <div className="chat-app" data-sidebar={sidebarCollapsed ? "collapsed" : undefined}>
+    <div
+      className="chat-app"
+      data-sidebar={sidebarCollapsed ? "collapsed" : undefined}
+      data-drawer={drawerOpen ? "open" : undefined}
+    >
+      <div className="drawer-scrim" aria-hidden="true" onClick={() => closeDrawer(false)} />
       <header
         className="bar"
         onKeyDown={(e) => {
-          if (e.key === "Escape" && menuOpen) setMenuOpen(false);
+          if (e.key === "Escape" && menuOpen) {
+            e.preventDefault();
+            e.stopPropagation();
+            setMenuOpen(false);
+          }
         }}
       >
         <strong className="brand">
@@ -1587,6 +1664,19 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
             <svg className="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
               <rect x="3" y="4" width="18" height="16" rx="2" />
               <path d="M9 4v16" />
+            </svg>
+          </button>
+          <button
+            type="button"
+            className="quiet mobile-drawer-close"
+            aria-label="Close sidebar"
+            title="Close sidebar"
+            aria-expanded={drawerOpen}
+            aria-controls="chat-rail"
+            onClick={() => closeDrawer(true)}
+          >
+            <svg className="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+              <path d="M6 6l12 12M18 6l-12 12" />
             </svg>
           </button>
         </strong>
@@ -1647,13 +1737,21 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
             )}
           </div>
         )}
-        <SearchPanel key={searchEpoch} current={current} onOpen={(r) => void openResult(r)} />
+        <SearchPanel
+          key={searchEpoch}
+          current={current}
+          onOpen={(r) => {
+            closeDrawer(false);
+            void openResult(r);
+          }}
+        />
         {listState === "loading" && <p className="label">Loading…</p>}
         {listState === "ready" && chats.length === 0 && <p className="label">No conversations yet.</p>}
         <ChatList
           chats={chats}
           current={current}
           onOpen={open}
+          onAfterOpen={() => closeDrawer(false)}
           actions={chatActions}
           deleteBlocked={deleteBlocked}
           listArchive={listArchive}
@@ -1671,6 +1769,20 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
       <main className={empty ? "pane empty" : "pane"}>
         <div className="chat-topbar">
           <div className="chat-topbar-left">
+            <button
+              ref={drawerTriggerRef}
+              type="button"
+              className="quiet mobile-drawer-open"
+              aria-label="Open sidebar"
+              title="Open sidebar"
+              aria-expanded={drawerOpen}
+              aria-controls="chat-rail"
+              onClick={() => setDrawerOpen(true)}
+            >
+              <svg className="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                <path d="M4 6h16M4 12h16M4 18h16" />
+              </svg>
+            </button>
             {sidebarCollapsed && (
               <button
                 type="button"
@@ -1690,7 +1802,20 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
             <h1 className="chat-topbar-title">{currentTitle}</h1>
           </div>
           <div className="chat-topbar-actions">
-            <span className="chat-topbar-status" aria-hidden="true">{run ? "Replying" : "Ready"}</span>
+            <span className="chat-topbar-status" aria-hidden="true">
+              {run !== null && !isTerminal(run.phase) ? "Replying" : "Ready"}
+            </span>
+            <button
+              type="button"
+              className="quiet mobile-new-chat"
+              aria-label="Start new chat"
+              title="New chat"
+              onClick={() => void startChat()}
+            >
+              <svg className="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                <path d="M12 5v14M5 12h14" />
+              </svg>
+            </button>
           </div>
         </div>
         {banner && (
@@ -1706,20 +1831,27 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
         {empty && (
           <div className="hero">
             <span className="hero-tag" aria-hidden="true">
-              New chat
+              <AntaresMark size={24} />
             </span>
+            <h2 className="hero-title">What can I help you with?</h2>
             <p className="hero-text">Start a conversation below.</p>
-            {ownTemplates.length > 0 && (
-              <ul className="starters" aria-label="Your templates">
-                {ownTemplates.map((t) => (
-                  <li key={t.id}>
-                    <button type="button" className="quiet" onClick={() => reuseText(t.body)}>
-                      {t.name}
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
+            <ul className="starters" aria-label={ownTemplates.length > 0 ? "Your templates" : "Starter prompts"}>
+              {(ownTemplates.length > 0
+                ? ownTemplates.map((t) => ({ id: t.id, name: t.name, body: t.body }))
+                : [
+                    { id: "s-compare", name: "Compare technical options", body: "Compare the trade-offs, performance, and cost of " },
+                    { id: "s-draft", name: "Draft & tighten writing", body: "Tighten and improve the clarity of this draft:\n\n" },
+                    { id: "s-debug", name: "Debug code or SQL", body: "Help me find and fix the bug in this code:\n\n" },
+                    { id: "s-viz", name: "Summarize & visualize data", body: "Summarize the key findings and show a clear comparison table:\n\n" },
+                  ]
+              ).map((t) => (
+                <li key={t.id}>
+                  <button type="button" className="quiet" onClick={() => reuseText(t.body)}>
+                    {t.name}
+                  </button>
+                </li>
+              ))}
+            </ul>
           </div>
         )}
         <ReplyContext.Provider value={addToDraft}>
@@ -1761,31 +1893,7 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
           }}
         />
         </ReplyContext.Provider>
-        {/* Beside the input (#164): the chat's model and effort, one open away from changing, and usage at a glance. */}
-        <div className="composer-chips">
-          <button type="button" className="quiet extras-toggle" data-icon="chevron" aria-expanded={moreOpen} aria-controls="chat-extras" onClick={() => setMoreOpen((o) => !o)}>
-            {budgetReached && !moreOpen ? "Options · token limit reached" : "Options"}
-          </button>
-          {current && offers(inventory, "models") && <ModelPicker chatId={current} disabled={busy} onChanged={() => setModelTick((n) => n + 1)} />}
-          {!current && offers(inventory, "models") && <span className="label">Model: assistant default (choose one once the chat exists)</span>}
-          {current && inventoryFailed && (
-            <p role="status">
-              Could not check which models are available.{" "}
-              <button type="button" onClick={() => setInventoryTick((n) => n + 1)}>Retry model check</button>
-            </p>
-          )}
-          {usage && (
-            <button type="button" className="quiet" data-chip="usage" title={GLANCE_TITLE} aria-controls="chat-extras" aria-expanded={moreOpen} onClick={() => setMoreOpen((o) => !o)}>
-              {describeGlance(usage)}
-            </button>
-          )}
-          {usage?.spending && (usage.spending.warnings.length > 0 || usage.spending.hardReached) && (
-            <span className="sr" role="status">
-              {usage.spending.hardReached ? "The daily spending limit is reached: new messages are refused." : `Spending warning: the ${usage.spending.warnings.join(" and ")} warning is reached. Messages still go through.`}
-            </span>
-          )}
-          <span className="jump-slot" ref={setJumpSlot} />
-        </div>
+        <span className="jump-slot" ref={setJumpSlot} />
         <div id="chat-extras" className={moreOpen ? "extras open" : "extras"}>
           <div className="chat-actions-slot" ref={setActionsSlot} />
           {current !== null && <ExportChat chatId={current} title={chats.find((c) => c.id === current)?.title ?? openTitle.current} />}
@@ -1823,7 +1931,7 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
             <OpenChatVisualize
               chat={activeChatSummary}
               busy={vizBusy}
-              error={vizError}
+              error={moreOpen ? vizError : ""}
               onToggle={toggleVisualize}
             />
           ) : (
@@ -1861,6 +1969,23 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
                 : undefined
               : { on: draftVisualize, onToggle: toggleQuickVisualize }
           }
+          toolsLeft={
+            <button type="button" className="quiet extras-toggle" data-icon="chevron" aria-expanded={moreOpen} aria-controls="chat-extras" onClick={() => setMoreOpen((o) => !o)}>
+              {budgetReached && !moreOpen ? "Options · token limit reached" : "Options"}
+            </button>
+          }
+          toolsRight={
+            offers(inventory, "models") ? (
+              <ModelPicker
+                chatId={current}
+                disabled={busy}
+                draftChoice={draftModel}
+                onDraftChange={setDraftModel}
+                reloadTick={modelReloadTick}
+                onChanged={() => setModelTick((n) => n + 1)}
+              />
+            ) : undefined
+          }
           images={{
             available: imageInput?.available === true,
             reason: imageInput ? imageInput.reason : current ? "CATALOGUE_UNAVAILABLE" : "NO_CHAT",
@@ -1872,6 +1997,26 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
             onRetry: att.retry,
           }}
         />
+        {(usage || (current && inventoryFailed)) && (
+          <div className="composer-meta">
+            {current && inventoryFailed && (
+              <p role="status">
+                Could not check which models are available.{" "}
+                <button type="button" onClick={() => setInventoryTick((n) => n + 1)}>Retry model check</button>
+              </p>
+            )}
+            {usage && (
+              <button type="button" className="quiet" data-chip="usage" title={GLANCE_TITLE} aria-controls="chat-extras" aria-expanded={moreOpen} onClick={() => setMoreOpen((o) => !o)}>
+                {describeGlance(usage)}
+              </button>
+            )}
+            {usage?.spending && (usage.spending.warnings.length > 0 || usage.spending.hardReached) && (
+              <span className="sr" role="status">
+                {usage.spending.hardReached ? "The daily spending limit is reached: new messages are refused." : `Spending warning: the ${usage.spending.warnings.join(" and ")} warning is reached. Messages still go through.`}
+              </span>
+            )}
+          </div>
+        )}
       </main>
     </div>
   );

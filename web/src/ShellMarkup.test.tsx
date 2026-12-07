@@ -27,7 +27,7 @@ describe("shell markup", () => {
     render(<Chat email="a@example.test" onSignOut={() => {}} />);
     await waitFor(() => expect(screen.queryByText("Loading…")).toBeNull());
     const app = document.querySelector(".chat-app")!;
-    expect([...app.children].map((c) => c.tagName + "." + c.className.split(" ")[0])).toEqual(["HEADER.bar", "NAV.side", "MAIN.pane"]);
+    expect([...app.children].map((c) => c.tagName + "." + c.className.split(" ")[0])).toEqual(["DIV.drawer-scrim", "HEADER.bar", "NAV.side", "MAIN.pane"]);
     const bar = app.querySelector("header.bar")!;
     expect([...bar.children].map((c) => c.className.split(" ")[0])).toEqual(["brand", "account"]);
     const account = bar.querySelector(".account")!;

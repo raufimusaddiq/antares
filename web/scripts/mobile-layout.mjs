@@ -64,7 +64,7 @@ export const measure = async (scope) => {
   const noteText = noteEl ? (noteEl.textContent ?? "").trim() : "";
   const noteShown = noteEl ? Boolean(shown(noteEl) && noteEl.getBoundingClientRect().height > 8) : false;
   const reach = {};
-  for (const name of ["Menu", "New chat", "Search", "Close search", "Options", "Attach image", "Take photo", "Send", "Jump to latest"]) {
+  for (const name of ["Menu", "New chat", "Open sidebar", "Close sidebar", "Start new chat", "Search", "Close search", "Options", "Attach image", "Take photo", "Send", "Jump to latest"]) {
     // The Options toggle also says when a token limit is reached ("Options · token limit reached").
     // Matched by accessible name (aria-label, else text), as a screen reader and getByRole find it: an icon-only
     // button such as the round "Jump to latest" arrow has no visible text.
@@ -85,7 +85,7 @@ export const measure = async (scope) => {
   }).map((el) => label(el));
   // Labels that must be whole on screen: the top row (Menu, New chat, Search / Close search) and the open conversation's chip.
   const cut = [];
-  for (const el of [...document.querySelectorAll(".bar button, .side > button, .search-toggle, .side button.item.current")].filter(visible)) {
+  for (const el of [...document.querySelectorAll(".chat-topbar button, .bar button, .side > button, .search-toggle, .side button.item.current")].filter(visible)) {
     const r = el.getBoundingClientRect();
     const v = shown(el);
     if (!v || v.right - v.left < r.width - 1 || v.bottom - v.top < r.height - 1 || r.right > vw + 0.5 || r.left < -0.5) cut.push(label(el));
@@ -111,6 +111,10 @@ export const measure = async (scope) => {
   const comp = q(".composer");
   const vstatus = q(".vstatus span");
   const firstTurn = q(".log .turn");
+  const topbar = q(".chat-topbar");
+  const chromeHeight = (topbar && getComputedStyle(topbar).display !== "none" ? topbar.getBoundingClientRect().height : 0)
+    + (bar && getComputedStyle(bar).display !== "none" ? bar.getBoundingClientRect().height : 0)
+    + (side && getComputedStyle(side).display !== "none" ? side.getBoundingClientRect().height : 0);
   return {
     vw, vh,
     pageOverflowX: document.documentElement.scrollWidth - vw,
@@ -118,7 +122,7 @@ export const measure = async (scope) => {
     bodyScrollable: document.documentElement.scrollHeight - vh,
     bar: bar && rect(bar), side: side && rect(side), log: log && rect(log), composer: comp && rect(comp), textarea: ta && rect(ta),
     logShare: log ? +(log.getBoundingClientRect().height / vh).toFixed(2) : 0,
-    chromeShare: bar ? +(((bar.getBoundingClientRect().height + (side && getComputedStyle(side).display !== "none" ? side.getBoundingClientRect().height : 0))) / vh).toFixed(2) : 0,
+    chromeShare: +(chromeHeight / vh).toFixed(2),
     textareaClipped: ta ? ta.scrollHeight > ta.clientHeight + 1 : null,
     vstatusOverFirstTurn: vstatus && firstTurn ? (() => { const a = vstatus.getBoundingClientRect(); const b = firstTurn.getBoundingClientRect(); return Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 2 && Math.min(a.right, b.right) - Math.max(a.left, b.left) > 2; })() : false,
     small, outside, overlaps, occluded, reach, cut, newestInView, scrolledUp, atTop, noteText, noteShown,
@@ -155,7 +159,7 @@ export const verdicts = (m, keyboard, scoped, relax = 1, searchOpen = false) => 
   // With a search open the strip is the working area (input, filters, results), so the chrome-share rule does not apply to that step.
   // With a search open on a short viewport the keyboard belongs to the search box, so the composer steps aside (and must be back after Close).
   const composerAside = searchOpen && m.vh <= 576;
-  const required = searchOpen ? ["Menu", "Close search"] : ["Menu", "New chat", "Search", "Options", "Attach image", "Take photo", "Send"];
+  const required = searchOpen ? ["Menu", "Close sidebar"] : ["Open sidebar", "Start new chat", "Options", "Attach image", "Take photo", "Send"];
   for (const name of required) if (!m.reach[name] && !(composerAside && ["Attach image", "Take photo", "Send"].includes(name))) v.push(`"${name}" is not reachable on screen`);
   if (composerAside) { /* nothing below applies to the composer */ }
   else if (!m.textarea || m.textarea.w === 0) v.push("composer textarea missing");

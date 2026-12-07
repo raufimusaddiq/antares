@@ -63,6 +63,26 @@ describe("phone layout toggles", () => {
     expect(document.querySelector(".search")?.classList.contains("open")).toBe(true);
   });
 
+  it("opens and closes the mobile slide-over drawer and returns focus on Escape", async () => {
+    api.listChats.mockResolvedValue(ok({ chats: [{ id: "c1", title: "Talk", createdAt: "", updatedAt: "", activeRunId: "" }], nextCursor: "" }));
+    await mount();
+    const app = document.querySelector(".chat-app")!;
+    const openBtn = screen.getByRole("button", { name: "Open sidebar" });
+    expect(app.getAttribute("data-drawer")).toBeNull();
+    expect(openBtn.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(openBtn);
+    expect(app.getAttribute("data-drawer")).toBe("open");
+    expect(openBtn.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(app.getAttribute("data-drawer")).toBeNull();
+    expect(document.activeElement).toBe(openBtn);
+    // Choosing a chat closes the drawer as well.
+    fireEvent.click(openBtn);
+    expect(app.getAttribute("data-drawer")).toBe("open");
+    fireEvent.click(screen.getByRole("link", { name: "Talk" }));
+    expect(app.getAttribute("data-drawer")).toBeNull();
+  });
+
   it("opens the conversation list as a drawer and closes it when a conversation is chosen", async () => {
     api.listChats.mockResolvedValue(ok({ chats: [{ id: "c1", title: "Talk", createdAt: "", updatedAt: "", activeRunId: "" }], nextCursor: "" }));
     await mount();

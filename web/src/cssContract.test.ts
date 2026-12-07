@@ -29,8 +29,8 @@ describe("flat surfaces, no glass", () => {
     expect(css).not.toMatch(/body::(before|after)/);
     expect(css).not.toMatch(/--(chrome|raised|rest|solid|amb)-/);
   });
-  it("uses a gradient only as the flat two-stop marker stroke", () => {
-    for (const m of css.matchAll(/linear-gradient\(([^;]*)\)/g)) expect(m[1], m[0]).toMatch(/^transparent \d+%, (var\(--mark\)|color-mix\(in srgb, var\(--mark\) \d+%, transparent\)) \d+% \d+%, transparent \d+%$/);
+  it("has no linear-gradient anywhere (flat editorial surfaces)", () => {
+    expect(css).not.toMatch(/linear-gradient/);
   });
   it("keeps the note above the history in the flow (it must never cover text)", () => {
     const rule = css.match(/\.vstatus\s*\{[^}]*\}/)?.[0] ?? "";
@@ -90,12 +90,11 @@ describe("contrast the contract promises (WCAG AA 4.5:1 for text)", () => {
     expect(css).toMatch(/var\(--mark-ink\)/);
     expect(css).toMatch(/:root\[data-sidebar\]\s+\.chat-app\[data-sidebar="collapsed"\]/);
   });
-  it("clips .chat-topbar (sr-only) on phones without display: none on .chat-topbar or .chat-topbar-title", () => {
+  it("keeps the desktop conversation top bar and its h1 visible on phones as the single-row header", () => {
     const topbarRules = css.match(/\.chat-topbar\s*\{[^}]*\}/g) ?? [];
     const titleRules = css.match(/\.chat-topbar-title\s*\{[^}]*\}/g) ?? [];
     expect(topbarRules.length).toBeGreaterThanOrEqual(2);
     for (const rule of [...topbarRules, ...titleRules]) expect(rule).not.toMatch(/display:\s*none/);
-    expect(topbarRules.some((r) => /position:\s*absolute/.test(r) && /clip:\s*rect\(0 0 0 0\)/.test(r))).toBe(true);
   });
 });
 
