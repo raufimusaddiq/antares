@@ -1,6 +1,5 @@
 /* Antares visual contract (Editorial Redesign v2 — Concept 1): warm paper & charcoal, crisp 1px hairlines,
    soft tactile elevation, generous reading hierarchy, and full Light/Dark WCAG AA contrast.
-   See web/README.md "Visual contract" and docs/design/README.md.
    Every url() below is a same-origin file under /icons or /fonts: CSP is img-src 'self', so no data: URI may be used. */
 /* Self-hosted, latin subset, OFL. No remote font host. The fallback faces are metric-matched to Arial
    (size-adjust and the ascent/descent overrides measured from the font files) so the swap does not move the layout. */
@@ -308,6 +307,9 @@ dd:where(:not(.openui-root *)):last-child { margin-bottom: 0; }
 
 /* Managing a conversation: a row is the open button and its actions button. */
 .side li { position: relative; display: flex; align-items: center; gap: 0.1rem; }
+.side li.side-group { display: block; margin: 0.7rem 0.55rem 0.2rem; font-family: var(--font-mono); font-size: 0.65rem; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: var(--ink-2); }
+.side li.side-group:first-child { margin-top: 0.35rem; }
+.side ul::before { display: none; }
 .side li > .item { flex: 1 1 0; width: auto; min-width: 0; padding-right: 0.5rem; }
 /* A row's actions appear over its end on hover or focus, so the title gets the row's whole width. */
 .side button.row-more { position: absolute; right: 0.2rem; top: 50%; transform: translateY(-50%); z-index: 1; visibility: hidden; width: 2rem; min-width: 2rem; min-height: 2rem; margin: 0; padding: 0; justify-content: center; border-color: transparent; border-radius: var(--r-sm); font-size: 1.1rem; line-height: 1; color: var(--ink-2); }
@@ -347,16 +349,19 @@ button.danger:where(:not(.openui-root *)) { background: var(--blush); color: var
 .chat-topbar-title { margin: 0; font-family: var(--font-ui); font-size: 0.95rem; font-weight: 700; letter-spacing: -0.015em; line-height: 1.3; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-topbar-actions { display: flex; align-items: center; gap: 0.5rem; flex: none; }
 .chat-topbar-status { display: inline-flex; align-items: center; padding: 0.2rem 0.65rem; background: var(--mint); color: var(--ink); border: 1px solid var(--hair); border-radius: var(--r-pill); font-family: var(--font-mono); font-size: 0.7rem; font-weight: 600; }
+.drawer-scrim, .mobile-drawer-open, .mobile-drawer-close, .mobile-new-chat { display: none; }
 .log { --log-pad: 1rem; flex: 1; min-height: 0; overflow: auto; padding: var(--log-pad) 0.25rem 0.5rem; position: relative; overflow-anchor: none; overscroll-behavior: contain; }
 
-/* ---- starting card: calm centered editorial greeting above the composer ------------ */
+/* ---- starting card: calm open editorial welcome above the composer ------------ */
 .pane.empty .log { flex: 0 0 0; min-height: 0; padding: 0; overflow: hidden; }
-.hero { position: relative; display: flex; flex-direction: column; align-items: center; text-align: center; width: min(44rem, 100%); margin: auto auto 1.25rem; padding: 2rem 1.75rem 1.65rem; background: var(--card); border: 1px solid var(--hair); border-radius: var(--r-lg); box-shadow: var(--hard); }
-.hero-tag { display: inline-block; margin-bottom: 0.75rem; padding: 0.2rem 0.75rem; background: var(--rail); color: var(--ink-2); border: 1px solid var(--hair); border-radius: var(--r-pill); font-family: var(--font-mono); font-size: 0.7rem; font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase; }
-.hero-text { margin: 0; font-family: var(--font-display); font-size: clamp(1.65rem, 3.2vw, 2.25rem); font-weight: 700; line-height: 1.15; letter-spacing: -0.03em; color: var(--ink); }
-/* Starters: the reader's own saved templates, offered on the new-chat card. */
-.hero .starters { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.5rem; margin: 1.15rem 0 0; padding: 0; list-style: none; }
-.hero .starters button { min-height: 2.25rem; padding: 0.25rem 0.9rem; font-size: 0.85rem; font-weight: 500; background: var(--canvas); border-color: var(--hair); box-shadow: var(--hard-sm); }
+.hero { display: flex; flex-direction: column; align-items: center; text-align: center; width: min(44rem, 100%); margin: auto auto 1.25rem; padding: 1.25rem 1rem 0.5rem; background: transparent; border: 0; box-shadow: none; }
+.hero-tag { display: inline-grid; place-items: center; width: 2.5rem; height: 2.5rem; margin-bottom: 0.85rem; background: var(--cobalt); color: var(--cobalt-ink); border: 0; border-radius: 12px; box-shadow: var(--hard-sm); }
+.hero-title { margin: 0 0 0.35rem; font-family: var(--font-display); font-size: clamp(1.6rem, 3.2vw, 2.2rem); font-weight: 700; line-height: 1.15; letter-spacing: -0.03em; color: var(--ink); }
+.hero-text { margin: 0; font-family: var(--font-ui); font-size: 0.95rem; font-weight: 400; line-height: 1.5; color: var(--ink-2); }
+/* Starters: built-in prompts or the reader's own saved templates, offered on the new-chat welcome. */
+.hero .starters { display: grid; grid-template-columns: repeat(auto-fit, minmax(11.5rem, 1fr)); gap: 0.55rem; width: 100%; max-width: 38rem; margin: 1.35rem 0 0; padding: 0; list-style: none; }
+.hero .starters button { width: 100%; min-height: 2.65rem; justify-content: flex-start; text-align: left; padding: 0.45rem 0.85rem; font-size: 0.84rem; font-weight: 500; background: var(--card); border: 1px solid var(--hair); border-radius: var(--r-md); box-shadow: var(--hard-sm); }
+.hero .starters button:hover:not(:disabled) { border-color: color-mix(in srgb, var(--cobalt) 45%, var(--hair)); background: var(--card); }
 .pane.empty .composer { margin-bottom: auto; }
 
 /* ---- messages ------------------------------------------------------------------ */
@@ -407,8 +412,13 @@ pre.plain { white-space: pre-wrap; overflow-wrap: anywhere; }
 .turn .notice { margin: 0.5rem 0; }
 .tools { margin: 0.3rem 0; padding-left: 1.1rem; font-size: 0.85rem; color: var(--ink-2); }
 
-/* Turn actions: clean muted editorial chips beneath each turn. */
-.turn-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; margin: 0.4rem 0 0; font-size: 0.75rem; }
+/* Turn actions: clean muted editorial chips beneath each turn; hover-reveal on older desktop turns. */
+.turn-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; margin: 0.4rem 0 0; font-size: 0.75rem; transition: opacity 0.15s var(--ease-out); }
+@media (hover: hover) and (min-width: 40.01rem) {
+  .turn .turn-controls:not([data-latest="true"]) { opacity: 0; }
+  .turn .turn-controls[data-latest="true"] { opacity: 0.85; }
+  .turn:hover .turn-controls, .turn:focus-within .turn-controls { opacity: 1; }
+}
 .turn-control { display: inline-flex; flex-wrap: wrap; align-items: center; min-width: 0; max-width: 100%; }
 .turn-control button, .turn-controls > button { min-height: 1.9rem; padding: 0 0.65rem; background: var(--card); border: 1px solid var(--hair); border-radius: var(--r-sm); font-family: var(--font-ui); font-size: 0.75rem; font-weight: 500; letter-spacing: 0; box-shadow: none; }
 .turn-control button { color: var(--ink-2); cursor: help; }
@@ -420,8 +430,16 @@ pre.plain { white-space: pre-wrap; overflow-wrap: anywhere; }
 .turn-control[data-reason="shown"] small, .turn-control:has(button:focus-visible) small { position: static; width: auto; height: auto; flex-basis: 100%; margin: 0.25rem 0 0; overflow: visible; clip: auto; clip-path: none; white-space: normal; padding: 0.25rem 0.7rem; background: var(--ink); color: var(--canvas); border-radius: var(--r-sm); font-family: var(--font-mono); font-size: 0.75rem; }
 @media (hover: hover) { .turn-control:hover small { position: static; width: auto; height: auto; flex-basis: 100%; margin: 0.25rem 0 0; overflow: visible; clip: auto; clip-path: none; white-space: normal; padding: 0.25rem 0.7rem; background: var(--ink); color: var(--canvas); border-radius: var(--r-sm); font-family: var(--font-mono); font-size: 0.75rem; } }
 
-/* ---- composer: modern 2-row elevated editorial card -------------------------------- */
-.composer { display: flex; flex-direction: column; flex-shrink: 0; align-items: stretch; gap: 0.45rem; width: 100%; max-width: 47.5rem; margin: 0 auto 1rem; padding: 0.75rem 0.9rem 0.65rem; background: var(--card); border: 1px solid var(--hair); border-radius: var(--r-lg); box-shadow: var(--hard); }
+/* ---- composer: modern 2-row unified editorial card -------------------------------- */
+.composer { position: relative; display: flex; flex-direction: column; flex-shrink: 0; align-items: stretch; gap: 0.45rem; width: 100%; max-width: 47.5rem; margin: 0 auto 0.45rem; padding: 0.75rem 0.9rem 0.65rem; background: var(--card); border: 1px solid var(--hair); border-radius: var(--r-lg); box-shadow: var(--hard); }
+.composer-meta { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 0.35rem 0.75rem; width: 100%; max-width: 47.5rem; margin: 0 auto 0.55rem; padding: 0 0.25rem; }
+.composer-meta button.quiet, .composer-meta p { margin: 0; font-family: var(--font-ui); font-size: 0.75rem; font-weight: 500; color: var(--ink-2); }
+.composer-meta button.quiet { min-height: 1.5rem; padding: 0.1rem 0.45rem; border-color: transparent; background: transparent; }
+.composer-bar .extras-toggle { min-height: 2.15rem; padding: 0.25rem 0.65rem; border: 1px solid var(--hair); background: var(--canvas); border-radius: var(--r-sm); font-family: var(--font-ui); font-size: 0.8rem; font-weight: 500; color: var(--ink-2); }
+.composer-bar .extras-toggle:hover:not(:disabled) { color: var(--ink); background: var(--rail); border-color: color-mix(in srgb, var(--ink) 25%, var(--hair)); }
+.composer-bar .model-picker { margin: 0; position: static; }
+.composer-bar .model-picker > summary { min-height: 2.15rem; padding: 0.25rem 0.65rem; border: 1px solid var(--hair); background: var(--canvas); border-radius: var(--r-sm); font-family: var(--font-ui); font-size: 0.8rem; font-weight: 500; color: var(--ink); max-width: 16rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.composer-bar .model-picker > summary:hover { background: var(--rail); border-color: color-mix(in srgb, var(--ink) 25%, var(--hair)); }
 .composer textarea { width: 100%; min-width: 0; font: inherit; font-size: 0.96875rem; line-height: 1.5; padding: 0.2rem 0.25rem; color: var(--ink); background: transparent; border: 0; border-radius: 0; resize: vertical; min-height: 2.5rem; max-height: 12rem; field-sizing: content; }
 @supports (field-sizing: content) { .composer textarea { resize: none; } }
 .composer textarea::placeholder { color: var(--ink-2); }
@@ -452,7 +470,7 @@ pre.plain { white-space: pre-wrap; overflow-wrap: anywhere; }
 .vjump button { position: relative; top: -2.9rem; width: 2.35rem; height: 2.35rem; min-height: 0; margin: 0; padding: 0; border-radius: 50%; box-shadow: var(--hard-sm); animation: fade-in 0.18s var(--ease-out) both; }
 .vjump button[data-icon]::before { width: 1rem; height: 1rem; margin: 0; }
 @media (pointer: coarse) { .vjump button { width: 2.75rem; height: 2.75rem; } }
-.jump-slot { display: inline-flex; flex: none; margin-left: auto; }
+.jump-slot { display: flex; justify-content: flex-end; width: 100%; max-width: 47.5rem; margin: 0 auto 0.35rem; flex: none; }
 .jump-slot:empty { display: none; }
 .jump-slot button { width: 2.25rem; height: 2.25rem; min-height: 0; margin: 0; padding: 0; border-radius: 50%; box-shadow: var(--hard-sm); animation: fade-in 0.18s var(--ease-out) both; }
 .jump-slot button[data-icon]::before { width: 1rem; height: 1rem; margin: 0; }
@@ -610,12 +628,8 @@ textarea:where(:not(.openui-root *)) { font-family: var(--font-ui); color: var(-
 .turn[data-found] { outline: 2px solid var(--cobalt); outline-offset: 4px; border-radius: var(--r-md); }
 @media (max-width: 760px) { .search { flex: none; width: min(22rem, 80vw); margin: 0; } }
 
-/* ---- the options under the conversation: Record, templates, model, usage ------------------ */
-.composer-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.65rem; width: 100%; max-width: 47.5rem; margin: 0.45rem auto 0.45rem; }
-.composer-chips button.quiet { border-color: transparent; padding: 0.15rem 0.55rem; border-radius: var(--r-sm); }
-.composer-chips summary, .composer-chips button { font-family: var(--font-ui); font-size: 0.8rem; font-weight: 500; color: var(--ink-2); cursor: pointer; min-height: 1.9rem; }
-.composer-chips summary:hover, .composer-chips button:hover { color: var(--ink); }
-.extras { display: flex; flex-wrap: wrap; align-items: center; gap: 0.1rem 0.9rem; width: 100%; max-width: 47.5rem; margin: 0 auto 0.75rem; }
+/* ---- the options drawer above the composer: export, share, notes, usage, visualize, voice ---- */
+.extras { display: flex; flex-wrap: wrap; align-items: center; gap: 0.1rem 0.9rem; width: 100%; max-width: 47.5rem; margin: 0 auto 0.55rem; }
 .extras summary { font-family: var(--font-ui); font-size: 0.85rem; font-weight: 600; color: var(--ink); cursor: pointer; min-height: 2rem; }
 .extras summary[data-icon]::before { width: 1.05em; height: 1.05em; }
 .extras button { font-family: var(--font-ui); font-size: 0.825rem; font-weight: 500; }
@@ -732,93 +746,63 @@ textarea:where(:not(.openui-root *)) { font-family: var(--font-ui); color: var(-
   .bar-toggle { order: 2; }
 }
 
-/* ---- phone layout (#138, Concept 1 Refined Editorial mobile) ------------------------------
-   Unified edge-to-edge warm-linen header + action strip, calm editorial conversation with ghost
-   turn actions, organized Options sheet, and a modern 2-row composer card (auto-compacting to
-   a 1-row dock on short/landscape viewports). */
+/* ---- phone layout (Chat UX v2 — single-row topbar + slide-over left drawer + unified composer) ---- */
 @media (max-width: 40rem) {
-  .chat-app { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr); grid-template-areas: "bar" "side" "pane"; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); gap: 0; }
+  .chat-app { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); grid-template-areas: "pane"; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); gap: 0; }
   .chat-app::before { display: none; }
-  /* Unified edge-to-edge mobile top bar; its z-index keeps its menu popover above the log. */
-  .chat-app > .bar { grid-area: bar; display: flex; align-items: center; position: relative; z-index: 6; flex-wrap: nowrap; gap: 0.5rem; min-height: 2.75rem; padding: 0.35rem 0.75rem 0.1rem; background: var(--rail); border-radius: 0; }
-  .brand { padding: 0; font-size: 1.125rem; gap: 0.45rem; }
-  .brand > svg:first-child { width: 1.75rem; height: 1.75rem; padding: 0.25rem; border-radius: 8px; }
-  .sidebar-toggle { display: none; }
-  /* Keep the conversation <h1> in the phone accessibility tree while visually hiding the desktop top bar. */
-  .chat-topbar { position: absolute; width: 1px; height: 1px; min-height: 0; margin: 0; padding: 0; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); border: 0; white-space: nowrap; }
-  .chat-topbar-actions { display: none; }
-  .account { display: contents; }
+  /* Single 52px modern mobile header bar: Open drawer · Chat Title · Start new chat */
+  .chat-topbar { display: flex; align-items: center; justify-content: space-between; gap: 0.45rem; flex: none; min-height: 3.25rem; margin: 0; padding: 0.2rem 0.4rem; border-bottom: 1px solid var(--hair); background: var(--canvas); }
+  .chat-topbar-left { flex: 1 1 0; min-width: 0; gap: 0.35rem; }
+  .chat-topbar-title { font-size: 0.95rem; text-align: left; }
+  .sidebar-toggle, .chat-topbar-status { display: none; }
+  button.quiet.mobile-drawer-open, button.quiet.mobile-new-chat, button.quiet.mobile-drawer-close { display: inline-flex; flex: none; width: 2.75rem; height: 2.75rem; min-width: 2.75rem; min-height: 2.75rem; padding: 0; justify-content: center; align-items: center; border-radius: var(--r-sm); background: transparent; border: 1px solid transparent; color: var(--ink); }
+  button.quiet.mobile-new-chat { background: var(--cobalt); color: var(--cobalt-ink); border-color: transparent; box-shadow: var(--hard-sm); }
+  button.quiet.mobile-new-chat:disabled { background: var(--rail); color: var(--ink-2); opacity: 0.55; box-shadow: none; }
+  button.quiet.mobile-drawer-open:hover:not(:disabled), button.quiet.mobile-drawer-close:hover:not(:disabled) { background: var(--rail); }
+  /* Slide-over left drawer (hidden until data-drawer="open") */
+  .chat-app > .bar, .chat-app > .side { display: none; }
+  .chat-app[data-drawer="open"] .drawer-scrim { display: block; position: fixed; inset: 0; z-index: 19; background: color-mix(in srgb, var(--ink) 40%, transparent); }
+  .chat-app[data-drawer="open"] > .bar { display: contents; }
+  .chat-app[data-drawer="open"] .brand {
+    display: flex; align-items: center; gap: 0.55rem;
+    position: fixed; top: 0; left: 0; width: min(85vw, 20rem); height: 3.5rem; z-index: 20; box-sizing: border-box;
+    padding: 0.5rem 0.65rem 0.5rem 1rem; background: var(--rail); border-right: 1px solid var(--hair); border-bottom: 1px solid var(--hair);
+    font-size: 1.15rem;
+  }
+  .chat-app[data-drawer="open"] .brand > svg:first-child { width: 1.75rem; height: 1.75rem; padding: 0.25rem; border-radius: 8px; }
+  .chat-app[data-drawer="open"] > .side {
+    display: block; position: fixed; top: 3.5rem; bottom: 5.5rem; left: 0; width: min(85vw, 20rem); z-index: 20; box-sizing: border-box;
+    overflow: hidden auto; overscroll-behavior: contain; padding: 0.75rem 0.85rem;
+    background: var(--rail); border-right: 1px solid var(--hair);
+  }
+  .chat-app[data-drawer="open"] .account {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem;
+    position: fixed; bottom: 0; left: 0; width: min(85vw, 20rem); height: 5.5rem; z-index: 21; box-sizing: border-box;
+    padding: 0.55rem 0.85rem; background: var(--rail); border-right: 1px solid var(--hair); border-top: 1px solid var(--hair);
+  }
   .quota-meter.quota-side { display: none; }
   .quota-meter.quota-menu { display: grid; padding: 0.5rem 0.75rem 0.65rem; margin-bottom: 0.25rem; border-bottom: 1px solid var(--hair); }
-  .who-am-i { flex: 1 1 0; max-width: 9rem; font-size: 0.78rem; color: var(--ink-2); }
+  .who-am-i { flex: 1 1 0; max-width: 11rem; font-size: 0.8rem; color: var(--ink); }
   button.bar-toggle { display: inline-flex; flex: none; margin-left: auto; min-height: 2.75rem; padding: 0 0.75rem; border: 5px solid transparent; background-clip: padding-box; background-color: var(--card); color: var(--ink); box-shadow: inset 0 0 0 1px var(--hair); border-radius: var(--r-pill); font-size: 0.825rem; font-weight: 500; }
-  button.bar-toggle:hover:not(:disabled), .side > button.chats-toggle:hover:not(:disabled), .side button.search-toggle:hover:not(:disabled), .composer button.viz-pill:hover:not(:disabled), .composer [data-intent]:hover:not(:disabled) { border-color: transparent; background-color: var(--card); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 28%, var(--hair)); }
-  button.bar-toggle[data-icon="chevron"]::after { transform: none; }
-  button.bar-toggle[data-icon="chevron"][aria-expanded="true"]::after { transform: rotate(180deg); }
-  .bar-actions.open { top: calc(100% + 0.3rem); bottom: auto; left: 0.65rem; right: 0.65rem; }
+  button.bar-toggle[data-icon="chevron"]::after { transform: rotate(180deg); }
+  button.bar-toggle[data-icon="chevron"][aria-expanded="true"]::after { transform: none; }
+  .bar-actions.open { bottom: calc(100% + 0.35rem); top: auto; left: 0.65rem; right: 0.65rem; }
   .bar-actions .notify-panel { position: static; width: auto; }
-  /* Unified action strip seamlessly attached to the warm-linen header: New chat, Search and Chats. */
-  .side { display: flex; align-items: center; gap: 0.35rem; overflow: hidden; padding: 0.05rem 0.6rem 0.35rem; background: var(--rail); border-bottom: 1px solid var(--hair); scrollbar-width: thin; scrollbar-color: var(--hair) transparent; }
-  .side > .rail-blogs { display: none; } /* a phone reaches the blog from the Menu, where the strip has no room for it */
-  .side > span.rail-item { width: auto; min-height: 2.75rem; padding: 0 0.6rem; }
-  .side > button, .side button.chats-toggle, .side button.search-toggle { flex: none; width: auto; min-height: 2.75rem; margin: 0; padding: 0 0.7rem; border: 5px solid transparent; background-clip: padding-box; border-radius: var(--r-pill); font-size: 0.85rem; }
-  .side > button { background-color: var(--cobalt); color: var(--cobalt-ink); box-shadow: none; }
-  .side > button[data-icon]::before { width: 1.05rem; height: 1.05rem; margin-right: 0.3rem; }
-  .side > button.chats-toggle { display: inline-flex; margin-left: auto; background-color: var(--card); color: var(--ink); border-color: transparent; box-shadow: inset 0 0 0 1px var(--hair); font-weight: 500; }
-  .side button.search-toggle { display: inline-flex; background-color: var(--card); color: var(--ink); border-color: transparent; box-shadow: inset 0 0 0 1px var(--hair); font-weight: 500; }
-  /* Hide stray status labels ("No conversations yet.") while the Chats drawer is closed. */
-  .side:not(:has(> ul.open)) > .label { display: none; }
-  /* On narrow phones tighten strip padding so New chat, Search and Chats never clip. */
-  @media (max-width: 400px) {
-    .side { gap: 0.1rem; padding-inline: 0.45rem; }
-    .side > button, .side button.chats-toggle, .side button.search-toggle { padding: 0 0.5rem; border-width: 4px; }
-    .side > button[data-icon]::before { margin-right: 0.2rem; }
-    .chats-toggle::after { margin-left: 0.15rem; }
-  }
-  @media (max-width: 355px) {
-    .who-am-i { display: none; }
-  }
-  @media (max-width: 340px) {
-    .side > button, .side button.chats-toggle, .side button.search-toggle { padding: 0 0.35rem; border-width: 3px; font-size: 0.825rem; }
-  }
-  .side .label { flex: 1 1 0; min-width: 0; margin: 0.25rem 0.25rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  /* Elevated Chats drawer: clean card surface with full 44px rows and clear actions button. */
-  .side > ul { display: none; }
-  .side:has(> ul.open) { display: block; max-height: 70dvh; padding: 0.45rem 0.75rem 0.75rem; background: var(--card); box-shadow: var(--hard); overflow: hidden auto; overscroll-behavior: contain; }
-  .side:has(> ul.open) > :is(button:not(.quiet), .rail-blogs, .search) { display: none; }
-  .side > ul.open { display: grid; gap: 0.2rem; margin: 0.25rem 0 0; }
-  .side > ul.open::before { display: block; margin-top: 0.35rem; }
-  .side > ul.open > li { flex: none; max-width: 100%; gap: 0.15rem; }
-  .side > ul.open > li > .item.current { background: var(--rail); border-color: var(--hair); box-shadow: none; }
-  .side > ul.open > li > button.row-more { display: inline-flex; }
-  /* "Show more" belongs to the list, so it opens with it (the strip holds the three ways in and nothing else). */
-  .side:not(:has(> ul.open)) > button.quiet:not(.chats-toggle) { display: none; }
-  .side .archive button.row-more { border: 0; background-clip: padding-box; }
-  /* An open archive takes the strip, like an open search: the toggle and the archived list, one under the other. */
-  .side:has(.archive) { display: block; max-height: 45dvh; padding: 0.5rem 0.75rem 0.75rem; background: var(--card); box-shadow: var(--hard); overflow: hidden auto; }
-  .side:has(.archive) > :not(.archive):not(.sr):not(.row-menu):not(.scrim) { display: none; }
-  .side li.archive-toggle button { white-space: nowrap; }
-  .side .archive ul { display: grid; gap: 0.25rem; margin: 0; overflow: visible; }
-  .side .archive ul::before { display: block; }
-  .side .archive li { flex: none; max-width: 100%; }
-  /* A phone shows no desktop-style scrollbars: the list and the log still scroll by touch. */
+  /* Inside the slide-over drawer, Search and Chats are directly visible just like desktop (no extra toggle taps). */
+  .side > button.chats-toggle, .side button.search-toggle { display: none; }
+  .search-body { display: block; }
+  .side > ul { display: block; margin: 0.5rem 0 0; }
   .side, .log { scrollbar-width: none; }
   .side::-webkit-scrollbar, .log::-webkit-scrollbar { display: none; }
-  .search { flex: none; width: auto; margin: 0; }
-  .search-body { display: none; }
-  .search.open { width: 100%; }
-  .search.open .search-body { display: block; flex: 1 1 100%; width: 100%; min-width: 0; margin-top: 0.35rem; }
-  .search.open input[type="search"], .search.open .search-results button.hit { max-width: 100%; }
-  .side:has(.search.open) { display: block; max-height: 45dvh; padding: 0.45rem 0.75rem 0.75rem; background: var(--card); box-shadow: var(--hard); overflow: hidden auto; }
-  .side:has(.search.open) > :not(.search) { display: none; }
   .search-filters label { display: inline-flex; align-items: center; gap: 0.5rem; min-height: 2.75rem; }
   .search-filters input[type="checkbox"] { width: 1.5rem; height: 1.5rem; }
   .chat-app .search input[type="search"] { min-height: 2.75rem; }
   /* Reading column: clean horizontal breathing room and calm ghost turn actions. */
   .pane { gap: 0.1rem; padding: 0; }
   .log { --log-pad: 0.85rem; }
-  .hero { width: calc(100% - 1.5rem); padding: 1.5rem 1.25rem 1.25rem; min-height: 0; margin: auto auto 0.85rem; }
-  .hero-text { font-size: 1.65rem; }
+  .hero { width: calc(100% - 1.5rem); padding: 1rem 0.5rem 0.5rem; min-height: 0; margin: auto auto 0.75rem; }
+  .hero-title { font-size: 1.55rem; }
+  .hero .starters { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.4rem; margin-top: 0.85rem; }
   .turn { margin-bottom: 0.35rem; }
   .turn.user { max-width: 100%; margin: 1.1rem auto 0.35rem; }
   .turn.user :is(p, .plain) { font-size: 0.96875rem; }
@@ -829,73 +813,61 @@ textarea:where(:not(.openui-root *)) { font-family: var(--font-ui); color: var(-
   .turn-controls { gap: 0 0.25rem; margin: 0.1rem 0 0; }
   .turn-control button, .turn-controls > button { background: transparent; border-color: transparent; box-shadow: none; color: var(--ink-2); padding: 0 0.45rem; font-size: 0.78rem; border-radius: var(--r-sm); }
   .turn-controls > button:hover:not(:disabled), .turn-controls > button:active:not(:disabled), .turn-control button:hover:not(:disabled) { background: var(--rail); color: var(--ink); border-color: transparent; }
-  /* Compact Options + Model strip directly above the mobile composer card. */
-  .composer-chips { flex-wrap: nowrap; gap: 0.35rem; width: calc(100% - 1.3rem); margin: 0.1rem auto 0.15rem; padding-inline: 0.25rem; }
-  .composer-chips > * { flex: 0 1 auto; min-width: 0; white-space: nowrap; }
-  .composer-chips > .extras-toggle, .composer-chips > .jump-slot { flex: none; }
-  .composer-chips summary, .composer-chips button { min-height: 2.75rem; font-size: 0.78rem; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
-  .composer-chips button[data-chip] { display: block; text-align: left; }
-  .composer-chips > button[data-chip="usage"] { display: none; }
   /* Organized Options sheet on mobile. */
   .extras.open { width: calc(100% - 1.3rem); max-height: 42dvh; margin: 0.15rem auto 0.45rem; padding: 0.85rem 0.95rem 0.9rem; border-radius: var(--r-lg); }
   .extras.open button.quiet, .extras.open .export button, .extras.open .share > button { background: var(--canvas); border-radius: var(--r-sm); padding: 0 0.85rem; }
   .extras.open details { padding-top: 0.35rem; border-top: 1px solid var(--hair); }
-  /* Modern 2-row elevated composer card on portrait phones: full-width input on Row 1,
-     Attach / Camera / 1-tap Visualize + primary cobalt Send on Row 2. */
-  .composer { flex-direction: column; flex-wrap: nowrap; align-items: stretch; gap: 0.15rem; width: calc(100% - 1.3rem); max-width: none; margin: 0 auto max(0.5rem, env(safe-area-inset-bottom)); padding: 0.45rem 0.6rem 0.3rem; border-radius: 20px; background: var(--card); border: 1px solid var(--hair); box-shadow: var(--hard); }
+  /* Modern 2-row unified composer card on portrait phones */
+  .composer { flex-direction: column; flex-wrap: nowrap; align-items: stretch; gap: 0.15rem; width: calc(100% - 1.3rem); max-width: none; margin: 0 auto max(0.35rem, env(safe-area-inset-bottom)); padding: 0.45rem 0.55rem 0.3rem; border-radius: 20px; background: var(--card); border: 1px solid var(--hair); box-shadow: var(--hard); }
+  .composer-meta { width: calc(100% - 1.3rem); margin: 0 auto 0.35rem; justify-content: flex-start; }
+  .composer-meta > [data-chip="usage"] { display: none; }
   .composer textarea { width: 100%; min-width: 0; padding: 0.4rem 0.35rem 0.15rem; font-size: 1rem; line-height: 1.45; resize: none; min-height: 2.75rem; max-height: min(7rem, 16dvh); }
-  .composer-bar { display: flex; flex-wrap: nowrap; align-items: center; justify-content: space-between; gap: 0.25rem; padding-top: 0; }
-  .composer-bar-left, .composer-bar-right { display: flex; flex-wrap: nowrap; align-items: center; gap: 0.1rem; }
-  .composer button.quiet[data-icon] { flex: 0 0 2.75rem; width: 2.75rem; min-width: 2.75rem; min-height: 2.75rem; padding: 0; background: transparent; border: 0; border-radius: var(--r-pill); }
-  .composer button.quiet[data-icon]:hover:not(:disabled) { background: var(--rail); }
-  .composer button.quiet[data-icon] .btn-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; }
-  .composer button.quiet[data-icon]::before { width: 1.3rem; height: 1.3rem; margin: 0; color: var(--ink-2); }
-  .composer button.viz-pill { display: inline-flex; flex: 0 0 auto; width: auto; min-height: 2.75rem; padding: 0 0.7rem; border: 5px solid transparent; background-clip: padding-box; background-color: var(--canvas); color: var(--ink-2); box-shadow: inset 0 0 0 1px var(--hair); border-radius: var(--r-pill); font-size: 0.8rem; font-weight: 500; }
+  .composer-bar { display: flex; flex-wrap: nowrap; align-items: flex-end; justify-content: space-between; gap: 0.25rem; padding-top: 0; }
+  .composer-bar-left { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem; flex: 1 1 auto; min-width: 0; }
+  .composer-bar-right { display: flex; flex-wrap: nowrap; align-items: center; gap: 0.2rem; flex: none; }
+  .composer button.quiet[data-icon]:not(.extras-toggle) { flex: 0 0 2.75rem; width: 2.75rem; min-width: 2.75rem; min-height: 2.75rem; padding: 0; background: transparent; border: 0; border-radius: var(--r-pill); }
+  .composer button.quiet[data-icon]:not(.extras-toggle):hover:not(:disabled) { background: var(--rail); }
+  .composer button.quiet[data-icon]:not(.extras-toggle) .btn-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; }
+  .composer button.quiet[data-icon]:not(.extras-toggle)::before { width: 1.3rem; height: 1.3rem; margin: 0; color: var(--ink-2); }
+  .composer-bar .extras-toggle { flex: 0 0 auto; min-height: 2.75rem; padding: 0 0.5rem; border: 5px solid transparent; background-clip: padding-box; background-color: var(--canvas); box-shadow: inset 0 0 0 1px var(--hair); border-radius: var(--r-pill); font-size: 0.78rem; }
+  .composer-bar .model-picker { flex: 0 1 auto; max-width: 100%; min-width: 0; }
+  .composer-bar .model-picker > summary { display: block; max-width: 7rem; min-height: 2.75rem; line-height: calc(2.75rem - 10px); padding: 0 0.5rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border: 5px solid transparent; background-clip: padding-box; background-color: var(--canvas); box-shadow: inset 0 0 0 1px var(--hair); border-radius: var(--r-pill); font-size: 0.75rem; }
+  .composer button.viz-pill { display: none; }
   .composer button.viz-pill.on { background-color: var(--mark); color: var(--mark-ink); border-color: transparent; box-shadow: inset 0 0 0 1px var(--mark); font-weight: 600; }
   .composer button.viz-pill.on:hover:not(:disabled) { background-color: var(--mark); color: var(--mark-ink); border-color: transparent; box-shadow: inset 0 0 0 1px var(--mark); }
-  .composer button[type="submit"] { flex: 0 0 auto; min-height: 2.75rem; padding: 0 0.95rem; border: 4px solid transparent; background-clip: padding-box; border-radius: var(--r-pill); font-size: 0.9rem; box-shadow: none; }
-  .composer [data-intent] { flex: 0 0 auto; min-height: 2.75rem; padding: 0 0.85rem; border: 4px solid transparent; background-clip: padding-box; background-color: var(--canvas); color: var(--ink); box-shadow: inset 0 0 0 1px var(--hair); border-radius: var(--r-pill); font-size: 0.85rem; font-weight: 600; }
+  .composer button[type="submit"] { flex: 0 0 auto; min-height: 2.75rem; padding: 0 0.85rem; border: 4px solid transparent; background-clip: padding-box; border-radius: var(--r-pill); font-size: 0.88rem; box-shadow: none; }
+  .composer [data-intent] { flex: 0 0 auto; min-height: 2.75rem; padding: 0 0.8rem; border: 4px solid transparent; background-clip: padding-box; background-color: var(--canvas); color: var(--ink); box-shadow: inset 0 0 0 1px var(--hair); border-radius: var(--r-pill); font-size: 0.84rem; font-weight: 600; }
   .composer:has([data-intent]) button[type="submit"] { display: none; }
   .composer [data-steer], .composer [data-queue] { flex: 0 0 auto; width: 100%; padding: 0 0.35rem 0.2rem; }
 }
 @media (max-width: 22rem) {
   .log { --log-pad: 0.55rem; }
   .composer { width: calc(100% - 0.8rem); padding: 0.35rem 0.45rem 0.25rem; }
-  .composer-chips, .extras.open { width: calc(100% - 0.8rem); }
+  .extras.open, .composer-meta { width: calc(100% - 0.8rem); }
   .composer button.viz-pill { display: none; }
+  .composer-bar .model-picker > summary { max-width: 5.5rem; }
   .composer button[type="submit"] .icon { display: none; }
-  .composer button[type="submit"] { padding: 0 0.75rem; }
+  .composer button[type="submit"] { padding: 0 0.7rem; }
 }
 /* Narrow desktop window (641-928px): keep 2-row composer compact by collapsing Attach/Camera labels to icons. */
 @media (min-width: 40.01rem) and (max-width: 58rem) {
-  .composer button.quiet[data-icon] { flex: 0 0 2.25rem; width: 2.25rem; padding: 0; }
-  .composer button.quiet[data-icon] .btn-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; }
-  .composer button.quiet[data-icon]::before { width: 1.2rem; height: 1.2rem; margin: 0; }
+  .composer button.quiet[data-icon]:not(.extras-toggle) { flex: 0 0 2.25rem; width: 2.25rem; padding: 0; }
+  .composer button.quiet[data-icon]:not(.extras-toggle) .btn-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; }
+  .composer button.quiet[data-icon]:not(.extras-toggle)::before { width: 1.2rem; height: 1.2rem; margin: 0; }
 }
 
 /* A short viewport (the on-screen keyboard is up on a small phone, or the phone is on its side):
-   smoothly compacts the composer into a 1-row dock so the conversation keeps maximum reading height. */
+   compact vertical padding so the conversation keeps maximum reading height. */
 @media (max-width: 40rem) and (max-height: 32rem) {
   .chat-app { gap: 0; }
-  .chat-app > .bar { min-height: 2.75rem; padding-block: 0; }
-  .side { padding-block: 0; }
+  .chat-topbar { min-height: 2.75rem; padding-block: 0; }
   .pane { gap: 0; }
   .log { --log-pad: 0.45rem; }
   .vstatus { padding: 0; }
-  .composer-chips { margin: 0 auto; }
-  .composer { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 0.15rem; padding: 0.2rem 0.35rem; margin-bottom: 0.3rem; border-radius: 22px; box-shadow: var(--hard-sm); }
-  .composer-bar, .composer-bar-left, .composer-bar-right { display: contents; }
+  .composer { padding: 0.2rem 0.45rem; margin-bottom: 0.25rem; border-radius: 18px; box-shadow: var(--hard-sm); }
+  .composer-meta { display: none; }
   .composer button.viz-pill { display: none; }
-  .composer textarea { order: 3; flex: 1 1 6rem; width: auto; max-height: max(2.75rem, 12dvh); min-height: 2.75rem; padding: 0.25rem 0.35rem; }
-  .composer button.quiet[data-icon] { order: 1; }
-  .composer button[type="submit"] { order: 4; padding: 0 0.75rem; }
-  .composer .templates { order: 5; }
-  .composer:has([data-intent]) textarea { order: 0; flex: 1 0 100%; padding-inline: 0.5rem; }
-  .composer [data-intent] { order: 4; }
-  .composer :not([data-intent]) + [data-intent] { margin-left: auto; }
-  .composer [data-steer], .composer [data-queue] { order: 6; }
-  .side:has(.search.open) { max-height: 35dvh; }
-  /* An attached image keeps its name, type, size and Remove, on one compact row that scrolls sideways. */
+  .composer textarea { min-height: 2.75rem; max-height: max(2.75rem, 12dvh); padding: 0.35rem 0.35rem; }
   .composer [data-media="strip"] { flex-wrap: nowrap; overflow-x: auto; margin: 0; flex: 1 0 100%; gap: 0.25rem; }
   .composer [data-media="item"] { flex: none; padding: 0.125rem 0.375rem; }
   .composer [data-media="thumb"] { width: 2.5rem; height: 2.5rem; }
@@ -903,13 +875,17 @@ textarea:where(:not(.openui-root *)) { font-family: var(--font-ui); color: var(-
 }
 /* On its side (short and wide enough): the message and its buttons share one row. */
 @media (max-width: 40rem) and (min-width: 30rem) and (max-height: 32rem) {
-  .composer textarea { flex: 1 1 8rem; }
-  .composer button[type="submit"] { flex: 0 0 auto; }
-}
-/* Search open with the keyboard up: the keyboard belongs to the search box, so the message area steps aside until Close search
-   (the Options toggle stays; the conversation strip is the search panel and Close search is its dismiss control). */
-@media (max-width: 40rem) and (max-height: 36rem) {
-  .chat-app:has(.search.open) .composer { display: none; }
+  .composer { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 0.15rem; padding: 0.2rem 0.35rem; border-radius: 22px; }
+  .composer-bar, .composer-bar-left, .composer-bar-right { display: contents; }
+  .composer textarea { order: 3; flex: 1 1 8rem; width: auto; min-height: 2.75rem; max-height: max(2.75rem, 12dvh); padding: 0.25rem 0.35rem; }
+  .composer button.quiet[data-icon] { order: 1; }
+  .composer-bar .extras-toggle { order: 2; }
+  .composer button[type="submit"] { order: 4; flex: 0 0 auto; padding: 0 0.75rem; }
+  .composer .templates { order: 5; }
+  .composer:has([data-intent]) textarea { order: 0; flex: 1 0 100%; padding-inline: 0.5rem; }
+  .composer [data-intent] { order: 4; }
+  .composer :not([data-intent]) + [data-intent] { margin-left: auto; }
+  .composer [data-steer], .composer [data-queue] { order: 6; }
 }
 
 /* Touch targets: 44 CSS px on a phone or any coarse pointer. */
@@ -1092,8 +1068,7 @@ details[open] > summary:where(:not(.openui-root *))::after { transform: none; }
 .ou-swatch[data-slice="5"] { background: var(--ink); }
 .ou-metric { align-self: flex-start; }
 
-/* ---- model picker: refined popover above the chip row ----------------------------- */
-.composer-chips { position: relative; }
+/* ---- model picker: refined popover above the composer ----------------------------- */
 .model-menu { position: absolute; bottom: calc(100% + 0.5rem); left: 0; right: 0; z-index: 30; box-sizing: border-box;
   max-height: min(60vh, 30rem); overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch;
   padding: 0.85rem 1rem 1rem; background: var(--card); color: var(--ink); border: 1px solid var(--hair); border-radius: var(--r-lg);
@@ -1110,10 +1085,9 @@ details[open] > summary:where(:not(.openui-root *))::after { transform: none; }
 .model-row label { min-height: 2rem; overflow-wrap: anywhere; }
 .model-row small { grid-column: 1 / -1; padding-left: 1.6rem; color: var(--ink-2); font-size: 0.75rem; line-height: 1.4; }
 @media (pointer: fine) and (min-width: 641px) { .model-row button, .model-menu > button { min-height: 1.9rem; padding: 0 0.7rem; font-size: 0.75rem; } }
-.composer-chips .model-picker > summary { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (max-width: 640px) {
-  .composer-chips details.model-picker[open] { flex: 0 1 auto; }
-  .model-menu { position: fixed; left: 1rem; right: 1rem; top: 6.5rem; bottom: auto; max-height: max(12rem, calc(100dvh - 19rem)); }
+  .composer-bar details.model-picker[open] { flex: 0 1 auto; }
+  .model-menu { position: fixed; left: 1rem; right: 1rem; top: 4.5rem; bottom: auto; max-height: max(12rem, calc(100dvh - 15rem)); }
 }
 
 /* OpenUI's token sheet (defaults.css), bent toward Antares: its type, ink and cobalt accent. Dark mode follows the
