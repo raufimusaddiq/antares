@@ -240,4 +240,30 @@ describe("Memory & Skills", () => {
     fireEvent.click(screen.getByRole("button", { name: "Disable research" }));
     await waitFor(() => expect(calls).toContain("POST /api/me/skills/research"));
   });
+
+  it("marks skills with missing tools or binaries unavailable and disables enabling them", async () => {
+    vi.stubGlobal(
+      "fetch",
+      withMemory(async (path: string) => {
+        if (path === "/api/capabilities") {
+          return json(200, {
+            capabilities: [{ id: "skills", label: "Skills", status: "available" }],
+            toolsets: [],
+            providers: [],
+            skills: [
+              { name: "diagrams", description: "Draw diagrams", category: "builtin", enabled: false, toggleable: true, missing: ["dot"], missingTools: ["exec"] },
+              { name: "legacy", description: "Already on", category: "builtin", enabled: true, toggleable: true, missingTools: ["exec"] },
+            ],
+          });
+        }
+        return json(200, { text: "", max: 2000 });
+      }),
+    );
+    const { container } = render(<MemorySkillsPanel />);
+    open(container);
+    await screen.findByText("diagrams");
+    expect(screen.getByText(/Unavailable · needs tools: exec · needs binaries: dot/)).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Enable diagrams" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "Disable legacy" }) as HTMLButtonElement).disabled).toBe(false);
+  });
 });

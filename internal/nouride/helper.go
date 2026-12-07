@@ -63,14 +63,14 @@ var (
 	DeniedToolsets         = []string{"exec"}
 	KnownToolsets          = []string{"web", "memory", "skills", "image_gen", "video_gen", "notes", "files", "cron", "exec"}
 	OfferedToolsets        = []string{"web", "memory", "skills", "image_gen", "video_gen", "notes", "files", "cron"}
-	DefaultAllowedToolsets = []string{"web", "memory", "skills", "image_gen", "video_gen", "notes"}
+	DefaultAllowedToolsets = []string{"web", "memory", "skills", "image_gen", "video_gen", "notes", "files"}
 )
 
 var toolsetTools = map[string][]string{
 	"web":       {"web_search", "web_fetch"},
 	"memory":    {"memory_read", "memory_write", "memory_search", "person_record", "person_notes"},
 	"notes":     {"notes"},
-	"files":     {"read", "write", "edit"},
+	"files":     {"read", "write", "edit", "grep"},
 	"cron":      {"schedule"},
 	"image_gen": {"media__image_generate"},
 	"video_gen": {"media__video_generate"},

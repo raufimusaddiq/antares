@@ -301,3 +301,40 @@ func TestCapabilitiesSecondaryRefusalIsTenantNotReady(t *testing.T) {
 		}
 	}
 }
+
+func TestCapabilitiesIncludesSkillReadinessAndRuntime(t *testing.T) {
+	a := newApp(t)
+	alice := a.user("alice")
+	serveDiscovery(a, readFixture(t, "../../docs/nouride/fixtures/status.body.json"))
+
+	w1 := alice.get("/api/capabilities")
+	if w1.Code != 200 {
+		t.Fatalf("%d %s", w1.Code, w1.Body.String())
+	}
+	inv1 := decodeInv(t, w1.Body.String())
+	if inv1.Runtime == nil || inv1.Runtime.Missions != 1 || inv1.Runtime.Jobs != 1 {
+		t.Fatalf("expected runtime telemetry, got %+v", inv1.Runtime)
+	}
+	var foundDiag bool
+	for _, sk := range inv1.Skills {
+		if sk.Name == "diagrams" {
+			foundDiag = true
+			if len(sk.Missing) != 1 || sk.Missing[0] != "dot" {
+				t.Fatalf("diagrams missing = %v, want [dot]", sk.Missing)
+			}
+		}
+	}
+	if !foundDiag {
+		t.Fatal("expected diagrams skill in inventory")
+	}
+
+	// Second call hits cache and must return an independent clone.
+	w2 := alice.get("/api/capabilities")
+	if w2.Code != 200 {
+		t.Fatalf("%d %s", w2.Code, w2.Body.String())
+	}
+	inv2 := decodeInv(t, w2.Body.String())
+	if inv2.Runtime == nil || inv2.Runtime.Missions != 1 {
+		t.Fatalf("cached runtime mismatch: %+v", inv2.Runtime)
+	}
+}

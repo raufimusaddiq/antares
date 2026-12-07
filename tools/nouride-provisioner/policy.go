@@ -26,6 +26,7 @@ var defaultAllowedToolsets = []string{
 	"image_gen",
 	"video_gen",
 	"notes",
+	"files",
 }
 
 var floorDeniedTools = []string{"exec"}
@@ -73,7 +74,7 @@ func ResolvePolicy(allowed []string) (ResolvedPolicy, error) {
 		case "notes":
 			add("notes")
 		case "files":
-			add("read", "write", "edit")
+			add("read", "write", "edit", "grep")
 		case "cron":
 			add("schedule")
 			cronOn = true

@@ -56,29 +56,59 @@ type Provider struct {
 }
 
 type Skill struct {
-	Name        string `json:"name"`
-	Description string `json:"description"`
-	Category    string `json:"category"`
-	Enabled     *bool  `json:"enabled,omitempty"`
-	Toggleable  bool   `json:"toggleable,omitempty"`
+	Name         string   `json:"name"`
+	Description  string   `json:"description"`
+	Category     string   `json:"category"`
+	Enabled      *bool    `json:"enabled,omitempty"`
+	Toggleable   bool     `json:"toggleable,omitempty"`
+	Missing      []string `json:"missing,omitempty"`
+	MissingTools []string `json:"missingTools,omitempty"`
+}
+
+type AgentRuntime struct {
+	ContextWindow   int    `json:"contextWindow,omitempty"`
+	Effort          string `json:"effort,omitempty"`
+	Missions        int    `json:"missions,omitempty"`
+	MissionsWaiting int    `json:"missionsWaiting,omitempty"`
+	Jobs            int    `json:"jobs,omitempty"`
+	Waiting         int    `json:"waiting,omitempty"`
+	InFlight        int    `json:"inFlight,omitempty"`
+	Helpers         int    `json:"helpers,omitempty"`
 }
 
 type Inventory struct {
-	Capabilities []Capability `json:"capabilities"`
-	Toolsets     []Toolset    `json:"toolsets"`
-	Providers    []Provider   `json:"providers"`
-	Skills       []Skill      `json:"skills"`
+	Capabilities []Capability  `json:"capabilities"`
+	Toolsets     []Toolset     `json:"toolsets"`
+	Providers    []Provider    `json:"providers"`
+	Skills       []Skill       `json:"skills"`
+	Runtime      *AgentRuntime `json:"runtime,omitempty"`
 }
 
 type statusDoc struct {
-	Status string `json:"status"`
-	Agents []struct {
+	Status  string `json:"status"`
+	Durable struct {
+		InFlight int `json:"inFlight"`
+		Waiting  int `json:"waiting"`
+	} `json:"durable"`
+	Helpers []any `json:"helpers"`
+	Agents  []struct {
 		ID        string   `json:"id"`
 		Enabled   bool     `json:"enabled"`
 		EveryTool bool     `json:"everyTool"`
 		Provider  string   `json:"provider"`
 		Model     string   `json:"model"`
 		Tools     []string `json:"tools"`
+		Effort    *string  `json:"effort"`
+		EffortDef *string  `json:"effortDefault"`
+		Activity  struct {
+			Jobs            int `json:"jobs"`
+			Missions        int `json:"missions"`
+			MissionsWaiting int `json:"missionsWaiting"`
+			Waiting         int `json:"waiting"`
+		} `json:"activity"`
+		ContextWindow struct {
+			Tokens int `json:"tokens"`
+		} `json:"contextWindow"`
 	} `json:"agents"`
 }
 
@@ -173,15 +203,38 @@ func (c *Client) Discover(ctx context.Context, b Binding) (Inventory, error) {
 	// Build toolsets from agent tools + MCP connections.
 	var agentTools []string
 	agentReady := false
+	var runtime *AgentRuntime
 	if stOK {
 		for _, a := range st.Agents {
 			if a.ID == defaultAgentID || len(st.Agents) == 1 {
 				agentReady = a.Enabled
 				agentTools = a.Tools
+				if agentReady {
+					var effort string
+					if a.Effort != nil && printable(*a.Effort) {
+						effort = *a.Effort
+					} else if a.EffortDef != nil && printable(*a.EffortDef) {
+						effort = *a.EffortDef
+					}
+					rt := AgentRuntime{
+						ContextWindow:   a.ContextWindow.Tokens,
+						Effort:          effort,
+						Missions:        a.Activity.Missions,
+						MissionsWaiting: a.Activity.MissionsWaiting,
+						Jobs:            a.Activity.Jobs,
+						Waiting:         a.Activity.Waiting + st.Durable.Waiting,
+						InFlight:        st.Durable.InFlight,
+						Helpers:         len(st.Helpers),
+					}
+					if rt != (AgentRuntime{}) {
+						runtime = &rt
+					}
+				}
 				break
 			}
 		}
 	}
+	inv.Runtime = runtime
 	if len(agentTools) > 0 {
 		inv.Toolsets = append(inv.Toolsets, Toolset{
 			Name:   "assistant",
