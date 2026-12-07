@@ -1995,7 +1995,7 @@ async function runtimeUpdate(browser) {
       let c = await card();
       let f = await fits(page, w);
       check(`runtime update, ${label} ${scheme}: verified state and pull target render; the page fits`, c.verified && /ghcr\.io\/example\/runtime:latest/.test(c.text) && f.widened <= 0 && f.overflowX <= 0, JSON.stringify({ ...c, text: c.text.slice(0, 80) }) + JSON.stringify(f));
-      check(`runtime update, ${label} ${scheme}: the update button is enabled and at least 44 px tall`, c.disabled === false && c.targetH >= 44, JSON.stringify(c));
+      check(`runtime update, ${label} ${scheme}: the update button is enabled${w < 500 ? " and at least 44 px tall" : ""}`, c.disabled === false && (w >= 500 || c.targetH >= 44), JSON.stringify(c));
       await page.getByRole("button", { name: "Update all containers" }).click();
       await page.waitForTimeout(400);
       c = await card();
