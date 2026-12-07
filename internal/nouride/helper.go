@@ -23,8 +23,10 @@ func ValidSlug(s string) bool { return slugRE.MatchString(s) }
 const (
 	maxHelperBody = 1 << 20
 	HelperTimeout = 150 * time.Second
-	PullTimeout   = 5 * time.Minute
-	MinTokenLen   = 32
+	// PullTimeout outlasts the provisioner's own pull budget plus its write slack so the client
+	// still receives the result after a slow pull activates.
+	PullTimeout = 6 * time.Minute
+	MinTokenLen = 32
 )
 
 var (

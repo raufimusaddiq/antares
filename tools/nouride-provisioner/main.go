@@ -25,6 +25,8 @@ type server struct {
 	token         string
 	defaultPolicy ResolvedPolicy
 	mu            sync.Mutex
+	// pullMu serialises image updates without blocking provision/rotate/stop, which share mu.
+	pullMu sync.Mutex
 }
 
 func newServer(mgr *Manager, token string, defaultPolicy ResolvedPolicy) *server {
@@ -234,12 +236,12 @@ func (s *server) imageUpdate(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	s.mu.Lock()
+	s.pullMu.Lock()
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), pullBudget)
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(pullBudget + writeSlack))
 	defer func() {
 		cancel()
-		s.mu.Unlock()
+		s.pullMu.Unlock()
 	}()
 
 	res, err := s.mgr.PullImage(ctx)

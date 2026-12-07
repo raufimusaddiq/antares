@@ -82,4 +82,22 @@ describe("RuntimeUpdateCard", () => {
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain("Could not pull the latest assistant runtime image");
   });
+
+  it("does not claim the runtime is up to date when the active image was not verified", () => {
+    render(
+      <RuntimeUpdateCard
+        status={okStatus({ imageId: "", createdAt: "", digest: "", containers: { total: 4, running: 4, upToDate: 0, outdated: 0 } })}
+        onRefresh={() => {}}
+      />
+    );
+    expect(screen.queryByText("Up to date")).toBeNull();
+    expect(screen.getByText("Not verified")).toBeTruthy();
+    expect(screen.getByText("—/4")).toBeTruthy();
+  });
+
+  it("explains a missing provisioner configuration", () => {
+    render(<RuntimeUpdateCard status={okStatus({ state: "NOT_CONFIGURED", containers: null })} onRefresh={() => {}} />);
+    expect(screen.getByText("Not configured")).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toContain("not configured");
+  });
 });

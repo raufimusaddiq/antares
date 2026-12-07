@@ -182,9 +182,19 @@ func requireAdmin(ctx context.Context, tx *sql.Tx, actor string) error {
 }
 
 func audit(ctx context.Context, tx *sql.Tx, actor, action, target, outcome, reqID string, now time.Time) error {
+	return insertAudit(ctx, tx, actor, action, "user", target, outcome, reqID, now)
+}
+
+// auditGlobal records a system-wide action; ListAudit only joins a user name for
+// target_kind = 'user', so global rows name no user.
+func auditGlobal(ctx context.Context, tx *sql.Tx, actor, action, outcome, reqID string, now time.Time) error {
+	return insertAudit(ctx, tx, actor, action, "global", "global", outcome, reqID, now)
+}
+
+func insertAudit(ctx context.Context, tx *sql.Tx, actor, action, targetKind, targetID, outcome, reqID string, now time.Time) error {
 	_, err := tx.ExecContext(ctx, `INSERT INTO audit_log
 		(id, actor_user_id, action, target_kind, target_id, outcome, request_id, created_at) VALUES (?,?,?,?,?,?,?,?)`,
-		NewID(), nullIfEmpty(actor), action, "user", target, outcome, nullIfEmpty(reqID), ts(now))
+		NewID(), nullIfEmpty(actor), action, targetKind, targetID, outcome, nullIfEmpty(reqID), ts(now))
 	return err
 }
 
@@ -815,7 +825,7 @@ func RequeueAllTenantsForUpdate(ctx context.Context, db *sql.DB, actor, reqID st
 	if err := requireAdmin(ctx, tx, actor); err != nil {
 		return nil, err
 	}
-	if err := audit(ctx, tx, actor, "nouride.update", "global", "ok", reqID, now); err != nil {
+	if err := auditGlobal(ctx, tx, actor, "nouride.update", "ok", reqID, now); err != nil {
 		return nil, err
 	}
 	ids, err := requeueTenants(ctx, tx, actor, reqID, now)

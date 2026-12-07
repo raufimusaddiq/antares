@@ -160,6 +160,7 @@ function api(req, res, url) {
   if (state.admin && state.writing && url.pathname === "/api/admin/tool-policy" && req.method === "GET") return send(200, { tools: [{ name: "web", label: "Web search", description: "Search the web.", state: "on", reason: "" }], custom: false, reverifying: 0 });
   if (state.admin && state.writing && url.pathname === "/api/admin/media-models" && req.method === "GET") return send(200, { image: { current: "", default: "img", options: [{ id: "img", name: "img", free: true }] }, video: { current: "", default: "vid", options: [{ id: "vid", name: "vid", free: false }] }, catalogue: "ok", reverifying: 0 });
   if (state.admin && state.writing && url.pathname === "/api/admin/runtime-update" && req.method === "GET") return send(200, { state: "OK", pullTarget: "ghcr.io/example/runtime:latest", activeImage: "ghcr.io/example/runtime@sha256:0123456789abcdef", imageId: "sha256:0123456789abcdef", digest: "ghcr.io/example/runtime@sha256:0123456789abcdef", createdAt: "2026-12-07T00:00:00Z", containers: { total: 2, running: 2, upToDate: 2, outdated: 0 }, tenants: { ready: 2, configuring: 0, failed: 0, unprovisioned: 0 } });
+  if (state.admin && state.writing && url.pathname === "/api/admin/runtime-update" && req.method === "POST") return send(200, { pullTarget: "ghcr.io/example/runtime:latest", activeImage: "ghcr.io/example/runtime@sha256:0123456789abcdef", imageId: "sha256:0123456789abcdef", digest: "ghcr.io/example/runtime@sha256:0123456789abcdef", createdAt: "2026-12-07T00:00:00Z", updated: false, reverifying: 2 });
   if (state.admin && state.writing && url.pathname === "/api/admin/writing-rules") {
     const view = () => ({ enabled: state.writing.enabled, version: "v1", source: "anti-slop (github.com/miqdadbadjuber/anti-slop)", license: "MIT, Copyright (c) 2026 Miqdad Badjuber (antislop)",
       last24h: state.writing.enabled ? { with: 148, without: 0, notApplied: state.writing.lost } : { with: 63, without: 85, notApplied: 0 }, ...(state.writing.enabled && state.writing.lost ? { warning: "not_applied" } : {}) });
@@ -1978,7 +1979,35 @@ async function blogDiscoveryShort(browser) {
   }
 }
 
-const browser = await chromium.launch({ executablePath: process.env.CHROME || undefined });
+// ONLY=runtime-update: the Assistant runtime card on Capabilities at 320, 390, 820 and 1280 px, light and dark: the verified state, the one-click
+// update, and the rollout notice. The page fits and nothing unexpected reaches the console or another origin.
+async function runtimeUpdate(browser) {
+  const fits = (page, w) => page.evaluate((devW) => ({ widened: innerWidth - devW, overflowX: document.documentElement.scrollWidth - document.documentElement.clientWidth }), w);
+  for (const [label, w, h, scheme] of [["narrow", 320, 640, "light"], ["phone", 390, 844, "dark"], ["tablet", 820, 1180, "light"], ["desktop", 1280, 800, "dark"]]) {
+    const ctxOpts = { viewport: { width: w, height: h }, colorScheme: scheme, ...(w < 500 ? { deviceScaleFactor: 2, isMobile: true, hasTouch: true } : {}) };
+    state.admin = true; state.writing = { enabled: true, lost: 0, fail: false };
+    try {
+      const { ctx, page, consoleErrors, external } = await openPage(browser, ctxOpts);
+      await page.goto(base + "/admin/capabilities");
+      await page.waitForSelector(".runtime-card", { timeout: 8000 }).catch(() => {});
+      const card = () => page.evaluate(() => { const c = document.querySelector(".runtime-card"); const b = c?.querySelector("button"); const r = b?.getBoundingClientRect();
+        return { text: c?.textContent ?? "", verified: /Up to date/.test(c?.textContent ?? "") && !/Not verified/.test(c?.textContent ?? ""), targetH: r ? Math.round(r.height) : 0, disabled: b?.disabled }; });
+      let c = await card();
+      let f = await fits(page, w);
+      check(`runtime update, ${label} ${scheme}: verified state and pull target render; the page fits`, c.verified && /ghcr\.io\/example\/runtime:latest/.test(c.text) && f.widened <= 0 && f.overflowX <= 0, JSON.stringify({ ...c, text: c.text.slice(0, 80) }) + JSON.stringify(f));
+      check(`runtime update, ${label} ${scheme}: the update button is enabled and at least 44 px tall`, c.disabled === false && c.targetH >= 44, JSON.stringify(c));
+      await page.getByRole("button", { name: "Update all containers" }).click();
+      await page.waitForTimeout(400);
+      c = await card();
+      check(`runtime update, ${label} ${scheme}: the click reports the rollout instead of claiming completion`, /already up to date/.test(c.text) && /2 accounts are recreating/.test(c.text), JSON.stringify({ ...c, text: c.text.slice(0, 80) }));
+      await page.screenshot({ path: path.join(outDir, `runtime-update-${label}-${scheme}.png`), fullPage: true });
+      f = await fits(page, w);
+      check(`runtime update, ${label} ${scheme}: still fits, no unexpected console error or off-origin request`, f.widened <= 0 && f.overflowX <= 0 && consoleErrors.length === 0 && external.length === 0, JSON.stringify(f) + consoleErrors.join("|"));
+      await ctx.close();
+    } finally { state.admin = false; state.writing = null; }
+  }
+}
+
 console.log(`# ${await browser.version()} (Chromium), bundle ${fs.readdirSync(path.join(dist, "assets")).filter((f) => /^(index|Block)-.*\.js$/.test(f)).join(", ")}`);
 const only = process.env.ONLY;
 try {
@@ -2004,6 +2033,7 @@ try {
   if (!only || only === "admin-models") await adminModels(browser);
   if (!only || only === "admin-a11y") await adminA11y(browser);
   if (!only || only === "writing-rules") await writingRules(browser);
+  if (!only || only === "runtime-update") await runtimeUpdate(browser);
   if (!only || only === "editor-toolbar") await editorToolbar(browser);
   if (!only || only === "ai-editor") await aiEditor(browser);
   if (!only || only === "blog-editor" || only === "share-preview") await shareSettings(browser);

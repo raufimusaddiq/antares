@@ -51,11 +51,14 @@ export function RuntimeUpdateCard({
 
   const c = status.containers;
   const t = status.tenants;
+  const verified = status.imageId !== "";
   const badgeLabel =
     status.state === "OK"
-      ? c && c.outdated > 0
-        ? `${c.outdated} outdated`
-        : "Up to date"
+      ? !verified
+        ? "Not verified"
+        : c && c.outdated > 0
+          ? `${c.outdated} outdated`
+          : "Up to date"
       : status.state === "NOT_CONFIGURED"
         ? "Not configured"
         : status.state === "UNSUPPORTED"
@@ -67,7 +70,7 @@ export function RuntimeUpdateCard({
       <h2 id="runtime-h">Assistant runtime</h2>
       <p>
         {status.state === "OK" ? (
-          <span className={c && c.outdated > 0 ? "badge hold" : "badge ok"}>{badgeLabel}</span>
+          <span className={!verified || (c && c.outdated > 0) ? "badge" : "badge ok"}>{badgeLabel}</span>
         ) : (
           <span className={status.state === "NOT_CONFIGURED" ? "badge" : "badge bad"}>{badgeLabel}</span>
         )}
@@ -75,6 +78,11 @@ export function RuntimeUpdateCard({
       <p className="label">
         Pulls the latest assistant runtime image on the host provisioner and rolls every active tenant container onto it in the background.
       </p>
+      {status.state === "NOT_CONFIGURED" && (
+        <p className="notice" role="status">
+          The host provisioner is not configured, so image updates are unavailable.
+        </p>
+      )}
       {status.state === "UNSUPPORTED" && (
         <p className="notice" role="status">
           The host provisioner does not expose image update endpoints yet. Update the host provisioner binary to enable one-click updates.
@@ -97,7 +105,7 @@ export function RuntimeUpdateCard({
           <dl className="writing-counts">
             <div>
               <dt className="label">containers current</dt>
-              <dd>{c ? `${c.upToDate}/${c.total}` : "—"}</dd>
+              <dd>{c ? `${verified ? c.upToDate : "—"}/${c.total}` : "—"}</dd>
             </div>
             <div>
               <dt className="label">accounts ready</dt>

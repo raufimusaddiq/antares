@@ -796,7 +796,7 @@ func TestTenantStatusCountsAndRequeueAllTenantsForUpdate(t *testing.T) {
 	}
 
 	var auditCount int
-	if err := db.QueryRow(`SELECT COUNT(*) FROM audit_log WHERE action = 'nouride.update' AND target_id = 'global' AND outcome = 'ok'`).Scan(&auditCount); err != nil || auditCount != 1 {
+	if err := db.QueryRow(`SELECT COUNT(*) FROM audit_log WHERE action = 'nouride.update' AND target_kind = 'global' AND target_id = 'global' AND outcome = 'ok'`).Scan(&auditCount); err != nil || auditCount != 1 {
 		t.Fatalf("auditCount = %d, err = %v", auditCount, err)
 	}
 }

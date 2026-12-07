@@ -35,6 +35,10 @@ const (
 	imageStateFile        = ".nouride-image"
 )
 
+// pullCommandBudget keeps writeSlack of the pull budget for the inspect, persist and activate
+// steps that follow it, so a pull that uses its whole slice can still activate.
+const pullCommandBudget = pullBudget - writeSlack
+
 var (
 	ErrKeyExists = errors.New("profile already exists")
 	ErrNoProfile = errors.New("profile not found")
@@ -211,12 +215,12 @@ type ContainerSummary struct {
 
 // ImageStatus describes the active Nouride image and managed container rollouts.
 type ImageStatus struct {
-	PullTarget   string           `json:"pullTarget"`
-	ActiveImage  string           `json:"activeImage"`
-	ImageID      string           `json:"imageId"`
-	Digest       string           `json:"digest"`
-	CreatedAt    string           `json:"createdAt"`
-	Containers   ContainerSummary `json:"containers"`
+	PullTarget  string           `json:"pullTarget"`
+	ActiveImage string           `json:"activeImage"`
+	ImageID     string           `json:"imageId"`
+	Digest      string           `json:"digest"`
+	CreatedAt   string           `json:"createdAt"`
+	Containers  ContainerSummary `json:"containers"`
 }
 
 // ImageUpdateResult is returned by POST /image/update.
@@ -384,7 +388,7 @@ func (m *Manager) PullImage(ctx context.Context) (ImageUpdateResult, error) {
 	prevID, _, _, _ := m.inspectImage(ctx, prevActive)
 
 	target := pullTarget(m.cfg.Image)
-	pctx, cancel := context.WithTimeout(ctx, pullBudget)
+	pctx, cancel := context.WithTimeout(ctx, pullCommandBudget)
 	defer cancel()
 	if _, _, err := m.runner.Run(pctx, "pull", target); err != nil {
 		return ImageUpdateResult{}, errors.New("failed to pull nouride image")
