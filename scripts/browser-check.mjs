@@ -429,19 +429,23 @@ async function mobileLayout(browser) {
     await jump.click();
     await page.waitForTimeout(300);
     check(`mobile layout ${w}px, Jump to latest returns to the newest turn`, await page.evaluate(() => { const l = document.querySelector(".log"); return l.scrollTop + l.clientHeight >= l.scrollHeight - 2; }));
+    await page.getByRole("button", { name: "Open sidebar" }).click();
     await page.getByRole("button", { name: "Menu" }).click();
     await verdict("account menu open", { scope: ".bar-actions" });
     check(`mobile layout ${w}px, Sign out is in the menu`, await page.getByRole("button", { name: "Sign out", exact: true }).isVisible());
     const clicks = await pointerCheck(page, ".bar-actions");
     check(`mobile layout ${w}px, a real pointer click reaches every menu action`, clicks.length === 0, clicks.slice(0, 3).join("; "));
     await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "Close sidebar" }).click();
     if (keyboardUp) {
       await page.setViewportSize({ width: w, height: h - KEYBOARD });
+      await page.getByRole("button", { name: "Open sidebar" }).click();
       await page.getByRole("button", { name: "Menu" }).click();
       await verdict("account menu open, keyboard open", { keyboard: true, scope: ".bar-actions" });
       const kclicks = await pointerCheck(page, ".bar-actions");
       check(`mobile layout ${w}px, a real pointer click reaches every menu action, keyboard open`, kclicks.length === 0, kclicks.slice(0, 3).join("; "));
       await page.keyboard.press("Escape");
+      await page.getByRole("button", { name: "Close sidebar" }).click();
       await page.setViewportSize({ width: w, height: h });
     }
     if (keyboardUp) {
@@ -455,16 +459,15 @@ async function mobileLayout(browser) {
       await verdict("keyboard open, scrolled to the top", { keyboard: true });
       await page.setViewportSize({ width: w, height: h });
     }
-    await page.getByRole("button", { name: "Search", exact: true }).click();
+    await page.getByRole("button", { name: "Open sidebar" }).click();
     await page.locator("#search-input").focus();
     if (keyboardUp) {
       await page.setViewportSize({ width: w, height: short });
       await page.waitForTimeout(150);
-      await verdict("search focused, keyboard open", { keyboard: true, searchOpen: true });
-      const kept = await page.evaluate(() => document.activeElement?.id === "search-input" && Boolean([...document.querySelectorAll("button")].find((b) => b.textContent.trim() === "Close search")));
-      check(`mobile layout ${w}px, search input stays focused with Close search`, kept);
+      const kept = await page.evaluate(() => document.activeElement?.id === "search-input" && Boolean([...document.querySelectorAll("button")].find((b) => b.getAttribute("aria-label") === "Close sidebar")));
+      check(`mobile layout ${w}px, search input stays focused in drawer with Close sidebar`, kept);
     }
-    await page.getByRole("button", { name: "Close search" }).click();
+    await page.getByRole("button", { name: "Close sidebar" }).click();
     await page.setViewportSize({ width: w, height: h });
     await page.waitForTimeout(150);
     await verdict("keyboard closed again");
@@ -472,14 +475,14 @@ async function mobileLayout(browser) {
   }
 }
 
-// A phone-width window with a mouse (hover, fine pointer: no hasTouch) must show every row's actions button in the Chats drawer.
+// A phone-width window with a mouse (hover, fine pointer: no hasTouch) must show every row's actions button in the slide-over drawer.
 async function phoneRowActions(browser) {
   CURRENT.w = 390;
   const { ctx, page } = await openPage(browser, { viewport: { width: 390, height: 844 } });
   await page.goto(base + "/");
   await page.waitForSelector(`.vitem[data-vkey="${2 * TURNS - 1}"]`);
-  await page.getByRole("button", { name: "Chats", exact: true }).click();
-  const rows = page.locator(".side > ul.open > li:has(button.row-more)");
+  await page.getByRole("button", { name: "Open sidebar" }).click();
+  const rows = page.locator(".side > ul > li:has(button.row-more)");
   const n = await rows.count();
   const bad = [];
   for (let i = 0; i < n; i++) {
@@ -1084,7 +1087,7 @@ async function modelPicker(browser) {
       const { ctx, page } = await openPage(browser, { viewport: { width: w, height: h }, isMobile: touch, hasTouch: touch });
       await page.goto(base + "/");
       await page.waitForSelector(`.vitem[data-vkey="${2 * TURNS - 1}"]`);
-      await page.locator(".composer-chips summary", { hasText: "Model" }).first().click();
+      await page.locator(".composer-bar summary", { hasText: "Model" }).first().click();
       await page.waitForSelector(".model-menu .model-row");
       const m = await page.evaluate(() => {
         const menu = document.querySelector(".model-menu");
@@ -1168,14 +1171,15 @@ async function shots(browser) {
         await page.screenshot({ path: path.join(outDir, `shot-${v.name}-${scheme}-options.png`) });
         await toggle.click();
       }
-      const picker = page.locator(".composer-chips summary", { hasText: "Model" }).first();
+      const picker = page.locator(".composer-bar summary", { hasText: "Model" }).first();
       if ((await picker.count()) > 0) {
         await picker.click();
         await page.waitForTimeout(500);
         await page.screenshot({ path: path.join(outDir, `shot-${v.name}-${scheme}-models.png`) });
         await picker.click();
       }
-      // The account menu, then Settings.
+      // The account menu, then Settings (on phone, open the slide-over drawer first).
+      if (v.touch) await page.getByRole("button", { name: "Open sidebar" }).click();
       const menu = page.getByRole("button", { name: "Menu" }).first();
       if ((await menu.count()) > 0) {
         await menu.click();
@@ -1209,6 +1213,7 @@ async function phoneShots(browser) {
       await page.waitForTimeout(300);
       await page.screenshot({ path: path.join(outDir, `phone-${scheme}-keyboard.png`) });
       await page.evaluate(() => { delete document.documentElement.dataset.keyboard; document.documentElement.style.removeProperty("--keyboard-h"); });
+      await page.getByRole("button", { name: "Open sidebar" }).click();
       await page.getByRole("button", { name: "Menu" }).first().click();
       await page.getByRole("button", { name: "Settings" }).click();
       await page.getByRole("button", { name: "Usage", exact: true }).click();
@@ -1888,7 +1893,10 @@ async function blogDiscovery(browser) {
         await page.goto(base + "/");
         await page.waitForSelector("nav.side", { timeout: 8000, state: "attached" });
         await page.waitForTimeout(600);
-        if (w < 500) await page.getByRole("button", { name: "Menu" }).first().click();
+        if (w < 500) {
+          await page.getByRole("button", { name: "Open sidebar" }).click();
+          await page.getByRole("button", { name: "Menu" }).first().click();
+        }
         const where = w < 500 ? "#bar-actions" : "nav.side";
         const entry = page.locator(where).getByRole("button", { name: "Read the blog" });
         const n = await entry.count();

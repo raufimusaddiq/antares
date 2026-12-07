@@ -14,11 +14,25 @@ type ListRead = { kind: "idle" } | { kind: "failed" } | { kind: "loading"; faile
  * the assistant accepts, a service tier is never offered (the reason is shown), and anything the
  * catalogue did not publish reads "unknown". Hiding a model changes only this account's own list.
  */
-export function ModelPicker({ chatId, disabled, onChanged }: { chatId: string; disabled: boolean; onChanged?: () => void }) {
+export function ModelPicker({
+  chatId,
+  disabled,
+  onChanged,
+  draftChoice = null,
+  onDraftChange,
+  reloadTick = 0,
+}: {
+  chatId: string | null;
+  disabled: boolean;
+  onChanged?: () => void;
+  draftChoice?: ModelChoice | null;
+  onDraftChange?: (next: ModelChoice | null) => void;
+  reloadTick?: number;
+}) {
   const [catalog, setCatalog] = useState<ModelCatalog | null>(null);
-  const [saved, setSaved] = useState<SavedChoice>({ kind: "unread" });
-  const choice = saved.kind === "known" ? saved.choice : undefined; // undefined = not read yet, or unreadable
-  const readFailed = saved.kind === "unreadable";
+  const [saved, setSaved] = useState<SavedChoice>(() => (chatId === null ? { kind: "known", choice: draftChoice } : { kind: "unread" }));
+  const choice = chatId === null ? draftChoice : saved.kind === "known" ? saved.choice : undefined; // undefined = not read yet, or unreadable
+  const readFailed = chatId !== null && saved.kind === "unreadable";
   const [query, setQuery] = useState("");
   const [msg, setMsg] = useState("");
   const [showHidden, setShowHidden] = useState(false);
@@ -51,11 +65,11 @@ export function ModelPicker({ chatId, disabled, onChanged }: { chatId: string; d
   // that resolves after the chat changed, or after a newer save or read, is dropped: it must never show
   // as another chat's model, nor be sent back as that chat's provider/model.
   const gen = useRef(0);
-  const chat = useRef(chatId);
+  const chat = useRef<string | null>(chatId);
   chat.current = chatId;
   // The choice the next change builds on. It moves when a change is requested (not when its response
   // arrives), so two quick changes compose instead of the second overwriting the first from stale state.
-  const want = useRef<ModelChoice | null | undefined>(undefined);
+  const want = useRef<ModelChoice | null | undefined>(chatId === null ? draftChoice : undefined);
   // Writes for a chat go out one at a time, in the order made, through a queue that belongs to the CHAT
   // and outlives chat switches (A -> B -> A reuses A's queue), so a write still queued for A can never be
   // overtaken by a later write for A. Each write carries the whole choice, so a write that a newer one for
@@ -69,6 +83,12 @@ export function ModelPicker({ chatId, disabled, onChanged }: { chatId: string; d
 
   useEffect(() => {
     gen.current += 1;
+    if (chatId === null) {
+      want.current = draftChoice;
+      setSaved({ kind: "known", choice: draftChoice });
+      setMsg("");
+      return;
+    }
     const mine = gen.current;
     want.current = undefined;
     setSaved({ kind: "unread" });
@@ -83,7 +103,14 @@ export function ModelPicker({ chatId, disabled, onChanged }: { chatId: string; d
     return () => {
       gen.current += 1; // a read still in flight for the old chat is now stale
     };
-  }, [chatId, readTick]);
+  }, [chatId, readTick, reloadTick]);
+
+  useEffect(() => {
+    if (chatId === null) {
+      want.current = draftChoice;
+      setSaved({ kind: "known", choice: draftChoice });
+    }
+  }, [chatId, draftChoice]);
 
   const load = (refresh: boolean) => {
     const mine = ++loadSeq.current;
@@ -104,6 +131,13 @@ export function ModelPicker({ chatId, disabled, onChanged }: { chatId: string; d
 
   /** next = the choice after this change, or null to reset. */
   const change = (next: ModelChoice | null) => {
+    if (chatId === null) {
+      want.current = next;
+      setSaved({ kind: "known", choice: next });
+      setMsg("");
+      onDraftChange?.(next);
+      return;
+    }
     const forChat = chatId;
     want.current = next;
     gen.current += 1;
@@ -130,7 +164,10 @@ export function ModelPicker({ chatId, disabled, onChanged }: { chatId: string; d
       }
     });
   };
-  const patch = (p: Partial<ModelChoice>) => want.current && change({ ...want.current, ...p });
+  const patch = (p: Partial<ModelChoice>) => {
+    const base = chatId === null ? (want.current ?? draftChoice) : want.current;
+    if (base) change({ ...base, ...p });
+  };
 
   // The account's hidden set. Every change updates the intended set at once and the PUTs go out one at
   // a time, each carrying the intended set as it is when it is sent, so two quick changes compose

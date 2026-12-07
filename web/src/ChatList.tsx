@@ -25,10 +25,37 @@ function restoreFocus(target: HTMLElement | null) {
   else document.querySelector<HTMLElement>(".side > button")?.focus();
 }
 
+function groupLabel(c: ChatSummary, now: Date): "Pinned" | "Today" | "Previous 7 days" | "Earlier" {
+  if (c.pinned) return "Pinned";
+  const t = Date.parse(c.updatedAt);
+  if (!Number.isFinite(t)) return "Earlier";
+  const startToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  if (t >= startToday) return "Today";
+  if (t >= startToday - 6 * 86400_000) return "Previous 7 days";
+  return "Earlier";
+}
+
+function groupChats(chats: ChatSummary[]): Array<{ title: string; items: ChatSummary[] }> {
+  const order = ["Pinned", "Today", "Previous 7 days", "Earlier"] as const;
+  const buckets = new Map<string, ChatSummary[]>();
+  const now = new Date();
+  for (const c of chats) {
+    const g = groupLabel(c, now);
+    const list = buckets.get(g);
+    if (list) list.push(c);
+    else buckets.set(g, [c]);
+  }
+  return order.flatMap((title) => {
+    const items = buckets.get(title);
+    return items && items.length > 0 ? [{ title, items }] : [];
+  });
+}
+
 export function ChatList(props: {
   chats: ChatSummary[];
   current: string | null;
   onOpen: (c: ChatSummary) => void;
+  onAfterOpen?: () => void;
   actions: ChatActions;
   /** Why deleting is not offered; "" when it is. Comes from the assistant's own capability answer. */
   deleteBlocked: string;
@@ -40,7 +67,7 @@ export function ChatList(props: {
   /** Where the open conversation's own actions button goes on a phone (the Options panel); the strip has no room for it. */
   slot?: HTMLElement | null;
 }) {
-  const { chats, current, onOpen, actions, deleteBlocked, listArchive, archiveTick = 0, more, slot = null } = props;
+  const { chats, current, onOpen, onAfterOpen, actions, deleteBlocked, listArchive, archiveTick = 0, more, slot = null } = props;
   const [menu, setMenu] = useState<{ chat: ChatSummary; x: number; y: number } | null>(null);
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [status, setStatus] = useState("");
@@ -114,6 +141,7 @@ export function ChatList(props: {
           if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
           e.preventDefault();
           setListOpen(false);
+          onAfterOpen?.();
           onOpen(c);
         }}
       >
@@ -164,7 +192,12 @@ export function ChatList(props: {
         Chats
       </button>
       <ul id={listId} className={listOpen ? "open" : undefined}>
-        {chats.map(row)}
+        {groupChats(chats).flatMap((g) => [
+          <li key={`group-${g.title}`} className="side-group" aria-hidden="true">
+            {g.title}
+          </li>,
+          ...g.items.map(row),
+        ])}
         {!showArchive && <li className="archive-toggle">{toggle}</li>}
       </ul>
       {more}
