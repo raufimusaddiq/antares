@@ -1689,6 +1689,10 @@ input.switch:focus-visible { outline: 2px solid var(--focus-halo); outline-offse
 .writing-card { display: grid; gap: 0.8rem; max-width: 40rem; }
 .writing-card h2, .writing-card p { margin: 0; }
 .writing-card .switch-cell { min-height: 2.75rem; }
+.runtime-card { display: grid; gap: 0.8rem; max-width: 40rem; min-width: 0; }
+.runtime-card h2, .runtime-card p { margin: 0; min-width: 0; }
+.runtime-card code { overflow-wrap: anywhere; }
+.runtime-card button { max-width: 100%; white-space: normal; }
 .writing-counts { display: flex; flex-wrap: wrap; gap: 0.5rem 2rem; margin: 0; }
 .writing-counts div { display: flex; flex-direction: column-reverse; min-width: 0; }
 .writing-counts dd { margin: 0; font-size: 1.9rem; line-height: 1.15; }

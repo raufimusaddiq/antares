@@ -750,3 +750,53 @@ func TestIsSyntheticProfile(t *testing.T) {
 		}
 	}
 }
+
+func TestTenantStatusCountsAndRequeueAllTenantsForUpdate(t *testing.T) {
+	db, _ := migrated(t)
+	ctx := context.Background()
+	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+
+	adm := mkUser(t, db, "adm", "ADMIN", "APPROVED", "READY")
+	mkBinding(t, db, adm, "u_adm0000001", "READY")
+	uReady := mkUser(t, db, "uready", "USER", "APPROVED", "READY")
+	mkBinding(t, db, uReady, "u_ready00001", "READY")
+	uFailed := mkUser(t, db, "ufailed", "USER", "APPROVED", "FAILED")
+	mkBinding(t, db, uFailed, "u_failed0001", "FAILED")
+	_ = mkUser(t, db, "uconf", "USER", "APPROVED", "CONFIGURING")
+	_ = mkUser(t, db, "uunprov", "USER", "APPROVED", "UNPROVISIONED")
+	uSusp := mkUser(t, db, "ususp", "USER", "SUSPENDED", "READY")
+	mkBinding(t, db, uSusp, "u_susp000001", "READY")
+
+	counts, err := TenantStatusCounts(ctx, db)
+	if err != nil {
+		t.Fatalf("TenantStatusCounts: %v", err)
+	}
+	if counts.Ready != 2 || counts.Failed != 1 || counts.Configuring != 1 || counts.Unprovisioned != 1 {
+		t.Fatalf("unexpected counts: %+v", counts)
+	}
+
+	if _, err := RequeueAllTenantsForUpdate(ctx, db, uReady, "req-bad", now); !errors.Is(err, ErrNotAdmin) {
+		t.Fatalf("non-admin RequeueAllTenantsForUpdate = %v, want ErrNotAdmin", err)
+	}
+
+	ids, err := RequeueAllTenantsForUpdate(ctx, db, adm, "req-ok", now)
+	if err != nil {
+		t.Fatalf("RequeueAllTenantsForUpdate: %v", err)
+	}
+	if len(ids) != 3 {
+		t.Fatalf("requeued %d tenants (%v), want 3", len(ids), ids)
+	}
+
+	countsAfter, err := TenantStatusCounts(ctx, db)
+	if err != nil {
+		t.Fatalf("TenantStatusCounts after: %v", err)
+	}
+	if countsAfter.Ready != 0 || countsAfter.Failed != 0 || countsAfter.Configuring != 4 || countsAfter.Unprovisioned != 1 {
+		t.Fatalf("unexpected counts after update: %+v", countsAfter)
+	}
+
+	var auditCount int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM audit_log WHERE action = 'nouride.update' AND target_kind = 'global' AND target_id = 'global' AND outcome = 'ok'`).Scan(&auditCount); err != nil || auditCount != 1 {
+		t.Fatalf("auditCount = %d, err = %v", auditCount, err)
+	}
+}

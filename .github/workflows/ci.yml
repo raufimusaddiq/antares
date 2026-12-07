@@ -235,6 +235,9 @@ jobs:
       # Built-in writing rules (specs/005-antislop-writing): the Capabilities card, its switch, the warning, a refused save.
       - name: Writing rules card (state, switch, warning, 44 px, keyboard, no overlap)
         run: ONLY=writing-rules node scripts/browser-check.mjs --out "$RUNNER_TEMP/shots"
+      # One-click Nouride runtime update: the Capabilities card, the click, the rollout notice, no overlap.
+      - name: Runtime update card (state, one click, rollout notice, 44 px)
+        run: ONLY=runtime-update node scripts/browser-check.mjs --out "$RUNNER_TEMP/shots"
       # Formatting buttons show the truth (specs/006-ai-editor-blog): 50 cursor moves against the DOM, mixed state, 44 px, no overlap.
       - name: Editor toolbar (state follows the cursor, mixed, 44 px, no overlap)
         run: ONLY=editor-toolbar node scripts/browser-check.mjs --out "$RUNNER_TEMP/shots"

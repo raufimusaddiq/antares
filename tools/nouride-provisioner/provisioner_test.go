@@ -470,3 +470,196 @@ func TestDaemonConfigTiersAndFallbacks(t *testing.T) {
 		t.Fatal("expected invalid SmallModel to fail validation")
 	}
 }
+
+func TestPullTargetAndImageLifecycle(t *testing.T) {
+	cases := map[string]string{
+		"ghcr.io/nouverse/nouride@sha256:abc":    "ghcr.io/nouverse/nouride:latest",
+		"ghcr.io/nouverse/nouride:v2@sha256:abc": "ghcr.io/nouverse/nouride:v2",
+		"ghcr.io/nouverse/nouride:edge":          "ghcr.io/nouverse/nouride:edge",
+		"ghcr.io/nouverse/nouride":               "ghcr.io/nouverse/nouride:latest",
+		"localhost:5000/nouride":                 "localhost:5000/nouride:latest",
+		"localhost:5000/nouride@sha256:deadbeef": "localhost:5000/nouride:latest",
+	}
+	for in, want := range cases {
+		if got := pullTarget(in); got != want {
+			t.Errorf("pullTarget(%q) = %q, want %q", in, got, want)
+		}
+	}
+
+	fr := newFakeRunner()
+	activeID := "sha256:old111"
+	pulledID := "sha256:old111"
+	pulledDigest := "ghcr.io/nouverse/nouride@sha256:olddigest"
+	var pullShouldFail bool
+	var runImages []string
+
+	fr.handlers["image"] = func(args []string) (string, string, error) {
+		ref := args[len(args)-1]
+		if strings.HasSuffix(ref, ":latest") {
+			return pulledID + "|2026-12-07T10:00:00Z|" + pulledDigest + " \n", "", nil
+		}
+		if ref == DefaultNourideImage {
+			return "sha256:old111|2026-12-01T00:00:00Z|" + DefaultNourideImage + "\n", "", nil
+		}
+		if ref == pulledDigest {
+			return pulledID + "|2026-12-07T10:00:00Z|" + pulledDigest + "\n", "", nil
+		}
+		return "", "no such image", errors.New("not found")
+	}
+	fr.handlers["ps"] = func(args []string) (string, string, error) {
+		return "c1\nc2\n", "", nil
+	}
+	fr.handlers["inspect"] = func(args []string) (string, string, error) {
+		if slices.Contains(args, "{{.Image}}|{{.State.Running}}") {
+			return activeID + "|true\nsha256:older000|false\n", "", nil
+		}
+		if slices.Contains(args, "{{.State.Status}}") {
+			return "running\n", "", nil
+		}
+		return "true|u_alice001\n", "", nil
+	}
+	fr.handlers["pull"] = func(args []string) (string, string, error) {
+		if pullShouldFail {
+			return "", "registry error", errors.New("pull failed")
+		}
+		return "Pulled\n", "", nil
+	}
+	fr.handlers["run"] = func(args []string) (string, string, error) {
+		runImages = append(runImages, args[len(args)-1])
+		return "cid\n", "", nil
+	}
+
+	srv, tenantsDir := newTestServer(t, fr, "")
+	h := srv.routes()
+
+	// Auth and body validation.
+	if rec := doReq(t, h, http.MethodGet, "/image", "", ""); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("GET /image unauth = %d", rec.Code)
+	}
+	if rec := doReq(t, h, http.MethodPost, "/image/update", "", `{}`); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("POST /image/update unauth = %d", rec.Code)
+	}
+	if rec := doReq(t, h, http.MethodPost, "/image/update", testProvToken, `{"image":"evil/img"}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("POST /image/update unknown field = %d", rec.Code)
+	}
+
+	// Initial GET /image.
+	rec := doReq(t, h, http.MethodGet, "/image", testProvToken, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /image = %d %s", rec.Code, rec.Body.String())
+	}
+	var st ImageStatus
+	if err := json.Unmarshal(rec.Body.Bytes(), &st); err != nil {
+		t.Fatalf("decode ImageStatus: %v", err)
+	}
+	if st.PullTarget != "ghcr.io/nouverse/nouride:latest" || st.ActiveImage != DefaultNourideImage ||
+		st.Containers.Total != 2 || st.Containers.Running != 1 || st.Containers.UpToDate != 1 || st.Containers.Outdated != 1 {
+		t.Fatalf("unexpected initial ImageStatus: %+v", st)
+	}
+
+	// Failed pull leaves activeImage untouched.
+	pullShouldFail = true
+	if rec := doReq(t, h, http.MethodPost, "/image/update", testProvToken, `{}`); rec.Code != http.StatusBadGateway {
+		t.Fatalf("failed pull = %d, want 502", rec.Code)
+	}
+	if srv.mgr.ActiveImage() != DefaultNourideImage {
+		t.Fatalf("failed pull changed ActiveImage to %q", srv.mgr.ActiveImage())
+	}
+
+	// Successful pull with new image ID.
+	pullShouldFail = false
+	pulledID = "sha256:new222"
+	pulledDigest = "ghcr.io/nouverse/nouride@sha256:newdigest"
+	recUpd := doReq(t, h, http.MethodPost, "/image/update", testProvToken, `{}`)
+	if recUpd.Code != http.StatusOK {
+		t.Fatalf("POST /image/update = %d %s", recUpd.Code, recUpd.Body.String())
+	}
+	var res ImageUpdateResult
+	if err := json.Unmarshal(recUpd.Body.Bytes(), &res); err != nil {
+		t.Fatalf("decode ImageUpdateResult: %v", err)
+	}
+	if !res.Updated || res.ActiveImage != pulledDigest || res.ImageID != pulledID {
+		t.Fatalf("unexpected ImageUpdateResult: %+v", res)
+	}
+
+	// Second pull with same ID reports updated=false.
+	recSame := doReq(t, h, http.MethodPost, "/image/update", testProvToken, "")
+	if recSame.Code != http.StatusOK {
+		t.Fatalf("second POST /image/update = %d %s", recSame.Code, recSame.Body.String())
+	}
+	var res2 ImageUpdateResult
+	_ = json.Unmarshal(recSame.Body.Bytes(), &res2)
+	if res2.Updated {
+		t.Fatalf("expected updated=false on unchanged image, got %+v", res2)
+	}
+
+	// A previous image that is no longer inspectable still reports a real change.
+	srv.mgr.mu.Lock()
+	srv.mgr.activeImage = "ghcr.io/nouverse/nouride@sha256:gone"
+	srv.mgr.mu.Unlock()
+	pulledID = "sha256:new333"
+	pulledDigest = "ghcr.io/nouverse/nouride@sha256:newdigest3"
+	recGone := doReq(t, h, http.MethodPost, "/image/update", testProvToken, `{}`)
+	if recGone.Code != http.StatusOK {
+		t.Fatalf("POST /image/update with missing previous = %d %s", recGone.Code, recGone.Body.String())
+	}
+	var resGone ImageUpdateResult
+	_ = json.Unmarshal(recGone.Body.Bytes(), &resGone)
+	if !resGone.Updated {
+		t.Fatalf("expected updated=true when the previous image is gone, got %+v", resGone)
+	}
+
+	// Provision uses the new active image.
+	fr.handlers["inspect"] = func(args []string) (string, string, error) {
+		return "", "not found", errors.New("not found")
+	}
+	if rec := doReq(t, h, http.MethodPost, "/provision", testProvToken, `{"slug":"u_bob00001"}`); rec.Code != http.StatusOK {
+		t.Fatalf("provision after update = %d %s", rec.Code, rec.Body.String())
+	}
+	if len(runImages) == 0 || runImages[len(runImages)-1] != pulledDigest {
+		t.Fatalf("provision used image %v, want %q", runImages, pulledDigest)
+	}
+
+	// Persistence across NewManager with same cfg.Image vs changed cfg.Image.
+	pol, _ := PolicyFromEnv("")
+	cfgSame := Config{
+		Image:            DefaultNourideImage,
+		Network:          "antares_edge",
+		TenantsDir:       tenantsDir,
+		InferenceBaseURL: "https://kenari.id/v1",
+		InferenceAPIKey:  testInferenceKey,
+		Policy:           pol,
+	}
+	mgrSame, err := NewManager(cfgSame, fr, nil)
+	if err != nil {
+		t.Fatalf("NewManager same: %v", err)
+	}
+	if mgrSame.ActiveImage() != pulledDigest {
+		t.Fatalf("restored ActiveImage = %q, want %q", mgrSame.ActiveImage(), pulledDigest)
+	}
+
+	cfgChanged := cfgSame
+	cfgChanged.Image = "ghcr.io/nouverse/nouride:pinned-override"
+	mgrChanged, err := NewManager(cfgChanged, fr, nil)
+	if err != nil {
+		t.Fatalf("NewManager changed: %v", err)
+	}
+	if mgrChanged.ActiveImage() != cfgChanged.Image {
+		t.Fatalf("changed config ActiveImage = %q, want %q", mgrChanged.ActiveImage(), cfgChanged.Image)
+	}
+
+	// When active image is absent locally, ImageStatus tallies Total/Running without mislabeling containers as Outdated.
+	fr.handlers["inspect"] = func(args []string) (string, string, error) {
+		if slices.Contains(args, "{{.Image}}|{{.State.Running}}") {
+			return "sha256:something|true\n", "", nil
+		}
+		return "", "", nil
+	}
+	stMissing, err := mgrChanged.ImageStatus(t.Context())
+	if err != nil {
+		t.Fatalf("ImageStatus missing image: %v", err)
+	}
+	if stMissing.ImageID != "" || stMissing.Containers.Total != 1 || stMissing.Containers.Running != 1 || stMissing.Containers.UpToDate != 0 || stMissing.Containers.Outdated != 0 {
+		t.Fatalf("unexpected ImageStatus for missing image: %+v", stMissing)
+	}
+}

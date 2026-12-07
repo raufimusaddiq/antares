@@ -23,7 +23,10 @@ func ValidSlug(s string) bool { return slugRE.MatchString(s) }
 const (
 	maxHelperBody = 1 << 20
 	HelperTimeout = 150 * time.Second
-	MinTokenLen   = 32
+	// PullTimeout outlasts the provisioner's own pull budget plus its write slack so the client
+	// still receives the result after a slow pull activates.
+	PullTimeout = 6 * time.Minute
+	MinTokenLen = 32
 )
 
 var (
@@ -31,6 +34,7 @@ var (
 	ErrPermanent      = errors.New("nouride: permanent failure")
 	ErrKeyExists      = errors.New("nouride: profile already exists")
 	ErrNotProvisioned = errors.New("nouride: profile or key missing")
+	ErrUnsupported    = errors.New("nouride: operation unsupported by provisioner")
 )
 
 // Failure is a classified provisioner failure with a fixed vocabulary detail.
@@ -186,6 +190,106 @@ func (h *Helper) Stop(ctx context.Context, slug string) error {
 
 func (h *Helper) Deprovision(ctx context.Context, slug string) error {
 	return h.action(ctx, "/deprovision", slug)
+}
+
+// ContainerSummary reports aggregate managed Nouride container counts from the provisioner.
+type ContainerSummary struct {
+	Total    int `json:"total"`
+	Running  int `json:"running"`
+	UpToDate int `json:"upToDate"`
+	Outdated int `json:"outdated"`
+}
+
+// ImageStatus describes the active Nouride image and managed container rollout state.
+type ImageStatus struct {
+	PullTarget  string           `json:"pullTarget"`
+	ActiveImage string           `json:"activeImage"`
+	ImageID     string           `json:"imageId"`
+	Digest      string           `json:"digest"`
+	CreatedAt   string           `json:"createdAt"`
+	Containers  ContainerSummary `json:"containers"`
+}
+
+// ImageUpdateResult is returned by the provisioner's POST /image/update.
+type ImageUpdateResult struct {
+	PullTarget  string `json:"pullTarget"`
+	ActiveImage string `json:"activeImage"`
+	ImageID     string `json:"imageId"`
+	Digest      string `json:"digest"`
+	CreatedAt   string `json:"createdAt"`
+	Updated     bool   `json:"updated"`
+}
+
+// ImageStatus queries GET /image on nouride-provisioner.
+func (h *Helper) ImageStatus(ctx context.Context) (ImageStatus, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, h.base.String()+"/image", nil)
+	if err != nil {
+		return ImageStatus{}, permanent("could not build helper request")
+	}
+	req.Header.Set("Authorization", "Bearer "+h.token)
+	resp, err := h.client.Do(req)
+	if err != nil {
+		return ImageStatus{}, transient("provisioning helper unreachable")
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxHelperBody+1))
+	if err != nil || len(raw) > maxHelperBody {
+		return ImageStatus{}, transient("provisioning helper sent an unreadable response")
+	}
+	switch {
+	case resp.StatusCode == http.StatusOK:
+	case resp.StatusCode == http.StatusNotFound:
+		return ImageStatus{}, &Failure{errors.Join(ErrPermanent, ErrUnsupported), "provisioning helper does not support image updates"}
+	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
+		return ImageStatus{}, permanent("provisioning helper refused our token")
+	default:
+		return ImageStatus{}, transient("provisioning helper failed")
+	}
+	var out ImageStatus
+	if json.Unmarshal(raw, &out) != nil {
+		return ImageStatus{}, transient("provisioning helper sent an unreadable response")
+	}
+	return out, nil
+}
+
+// PullImage calls POST /image/update on nouride-provisioner with the pull timeout.
+func (h *Helper) PullImage(ctx context.Context) (ImageUpdateResult, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, h.base.String()+"/image/update", bytes.NewReader([]byte("{}")))
+	if err != nil {
+		return ImageUpdateResult{}, permanent("could not build helper request")
+	}
+	req.Header.Set("Authorization", "Bearer "+h.token)
+	req.Header.Set("Content-Type", "application/json")
+
+	c := *h.client
+	if c.Timeout < PullTimeout {
+		c.Timeout = PullTimeout
+	}
+	resp, err := c.Do(req)
+	if err != nil {
+		return ImageUpdateResult{}, transient("provisioning helper unreachable")
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxHelperBody+1))
+	if err != nil || len(raw) > maxHelperBody {
+		return ImageUpdateResult{}, transient("provisioning helper sent an unreadable response")
+	}
+	switch {
+	case resp.StatusCode == http.StatusOK:
+	case resp.StatusCode == http.StatusNotFound:
+		return ImageUpdateResult{}, &Failure{errors.Join(ErrPermanent, ErrUnsupported), "provisioning helper does not support image updates"}
+	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
+		return ImageUpdateResult{}, permanent("provisioning helper refused our token")
+	case resp.StatusCode == http.StatusBadRequest:
+		return ImageUpdateResult{}, permanent("provisioning helper rejected the request")
+	default:
+		return ImageUpdateResult{}, transient("provisioning helper failed")
+	}
+	var out ImageUpdateResult
+	if json.Unmarshal(raw, &out) != nil {
+		return ImageUpdateResult{}, transient("provisioning helper sent an unreadable response")
+	}
+	return out, nil
 }
 
 func (h *Helper) action(ctx context.Context, path, slug string) error {

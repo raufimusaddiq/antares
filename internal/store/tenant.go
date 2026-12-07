@@ -182,9 +182,19 @@ func requireAdmin(ctx context.Context, tx *sql.Tx, actor string) error {
 }
 
 func audit(ctx context.Context, tx *sql.Tx, actor, action, target, outcome, reqID string, now time.Time) error {
+	return insertAudit(ctx, tx, actor, action, "user", target, outcome, reqID, now)
+}
+
+// auditGlobal records a system-wide action; ListAudit only joins a user name for
+// target_kind = 'user', so global rows name no user.
+func auditGlobal(ctx context.Context, tx *sql.Tx, actor, action, outcome, reqID string, now time.Time) error {
+	return insertAudit(ctx, tx, actor, action, "global", "global", outcome, reqID, now)
+}
+
+func insertAudit(ctx context.Context, tx *sql.Tx, actor, action, targetKind, targetID, outcome, reqID string, now time.Time) error {
 	_, err := tx.ExecContext(ctx, `INSERT INTO audit_log
 		(id, actor_user_id, action, target_kind, target_id, outcome, request_id, created_at) VALUES (?,?,?,?,?,?,?,?)`,
-		NewID(), nullIfEmpty(actor), action, "user", target, outcome, nullIfEmpty(reqID), ts(now))
+		NewID(), nullIfEmpty(actor), action, targetKind, targetID, outcome, nullIfEmpty(reqID), ts(now))
 	return err
 }
 
@@ -766,4 +776,69 @@ func IsSyntheticProfile(ctx context.Context, db *sql.DB, profile string) (bool, 
 	var n int
 	err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM users WHERE tenant_profile = ? AND google_issuer = ?`, profile, SyntheticIssuer).Scan(&n)
 	return n > 0, err
+}
+
+// TenantCounts holds aggregate counts of approved accounts by tenant_status.
+type TenantCounts struct {
+	Ready         int `json:"ready"`
+	Configuring   int `json:"configuring"`
+	Failed        int `json:"failed"`
+	Unprovisioned int `json:"unprovisioned"`
+}
+
+// TenantStatusCounts returns aggregate tenant_status counts for APPROVED accounts whose READY or FAILED
+// status is backed by a tenant binding, the same predicate requeueTenants uses.
+func TenantStatusCounts(ctx context.Context, db *sql.DB) (TenantCounts, error) {
+	rows, err := db.QueryContext(ctx, `SELECT u.tenant_status, COUNT(*) FROM users u
+		LEFT JOIN tenant_bindings b ON b.user_id = u.id
+		WHERE u.approval_status = 'APPROVED'
+		  AND (u.tenant_status IN ('CONFIGURING','UNPROVISIONED') OR b.user_id IS NOT NULL)
+		GROUP BY u.tenant_status`)
+	if err != nil {
+		return TenantCounts{}, err
+	}
+	defer rows.Close()
+	var c TenantCounts
+	for rows.Next() {
+		var st string
+		var n int
+		if err := rows.Scan(&st, &n); err != nil {
+			return TenantCounts{}, err
+		}
+		switch st {
+		case "READY":
+			c.Ready = n
+		case "CONFIGURING":
+			c.Configuring = n
+		case "FAILED":
+			c.Failed = n
+		case "UNPROVISIONED":
+			c.Unprovisioned = n
+		}
+	}
+	return c, rows.Err()
+}
+
+// RequeueAllTenantsForUpdate records a global nouride.update audit entry and requeues every approved
+// READY or FAILED tenant so the provisioning pipeline recreates and re-verifies its container.
+func RequeueAllTenantsForUpdate(ctx context.Context, db *sql.DB, actor, reqID string, now time.Time) ([]string, error) {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	if err := requireAdmin(ctx, tx, actor); err != nil {
+		return nil, err
+	}
+	if err := auditGlobal(ctx, tx, actor, "nouride.update", "ok", reqID, now); err != nil {
+		return nil, err
+	}
+	ids, err := requeueTenants(ctx, tx, actor, reqID, now)
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return ids, nil
 }

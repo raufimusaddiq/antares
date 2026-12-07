@@ -119,6 +119,8 @@ func (a *Auth) registerAdmin(mux *http.ServeMux) {
 	mux.Handle("PUT /api/admin/tool-policy", a.adminRoute(true, a.adminSetToolPolicy))
 	mux.Handle("GET /api/admin/media-models", a.adminRoute(false, a.adminMediaModels))
 	mux.Handle("PUT /api/admin/media-models", a.adminRoute(true, a.adminSetMediaModels))
+	mux.Handle("GET /api/admin/runtime-update", a.adminRoute(false, a.adminNourideStatus))
+	mux.Handle("POST /api/admin/runtime-update", a.adminRoute(true, a.adminNourideUpdate))
 	mux.Handle("GET /api/admin/kenari-usage", a.adminRoute(false, a.adminKenariUsage))
 	mux.Handle("GET /api/admin/metrics", a.adminRoute(false, a.adminMetrics))
 	mux.Handle("GET /api/admin/blog-posts", a.adminRoute(false, a.adminBlog("GET /api/admin/blog-posts")))
