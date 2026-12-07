@@ -119,6 +119,10 @@ export function RuntimeUpdateCard({
               <dt className="label">failed</dt>
               <dd>{t.failed}</dd>
             </div>
+            <div>
+              <dt className="label">unprovisioned</dt>
+              <dd>{t.unprovisioned}</dd>
+            </div>
           </dl>
         </>
       )}

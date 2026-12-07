@@ -473,12 +473,12 @@ func TestDaemonConfigTiersAndFallbacks(t *testing.T) {
 
 func TestPullTargetAndImageLifecycle(t *testing.T) {
 	cases := map[string]string{
-		"ghcr.io/nouverse/nouride@sha256:abc":      "ghcr.io/nouverse/nouride:latest",
-		"ghcr.io/nouverse/nouride:v2@sha256:abc":   "ghcr.io/nouverse/nouride:v2",
-		"ghcr.io/nouverse/nouride:edge":            "ghcr.io/nouverse/nouride:edge",
-		"ghcr.io/nouverse/nouride":                 "ghcr.io/nouverse/nouride:latest",
-		"localhost:5000/nouride":                   "localhost:5000/nouride:latest",
-		"localhost:5000/nouride@sha256:deadbeef":   "localhost:5000/nouride:latest",
+		"ghcr.io/nouverse/nouride@sha256:abc":    "ghcr.io/nouverse/nouride:latest",
+		"ghcr.io/nouverse/nouride:v2@sha256:abc": "ghcr.io/nouverse/nouride:v2",
+		"ghcr.io/nouverse/nouride:edge":          "ghcr.io/nouverse/nouride:edge",
+		"ghcr.io/nouverse/nouride":               "ghcr.io/nouverse/nouride:latest",
+		"localhost:5000/nouride":                 "localhost:5000/nouride:latest",
+		"localhost:5000/nouride@sha256:deadbeef": "localhost:5000/nouride:latest",
 	}
 	for in, want := range cases {
 		if got := pullTarget(in); got != want {

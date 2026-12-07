@@ -57,7 +57,7 @@ func SetTenantMediaModels(ctx context.Context, db *sql.DB, actor, image, video, 
 		updated_by = excluded.updated_by, updated_at = excluded.updated_at`, actor, ts(now), image, video); err != nil {
 		return nil, err
 	}
-	if err := audit(ctx, tx, actor, "media_models.set", "global", "ok", reqID, now); err != nil {
+	if err := auditGlobal(ctx, tx, actor, "media_models.set", "ok", reqID, now); err != nil {
 		return nil, err
 	}
 	ids, err := requeueTenants(ctx, tx, actor, reqID, now)
@@ -89,7 +89,7 @@ func SetTenantToolPolicy(ctx context.Context, db *sql.DB, actor string, names []
 		string(raw), actor, ts(now)); err != nil {
 		return nil, err
 	}
-	if err := audit(ctx, tx, actor, "tool_policy.set", "global", "ok", reqID, now); err != nil {
+	if err := auditGlobal(ctx, tx, actor, "tool_policy.set", "ok", reqID, now); err != nil {
 		return nil, err
 	}
 	ids, err := requeueTenants(ctx, tx, actor, reqID, now)
