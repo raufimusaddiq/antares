@@ -45,7 +45,7 @@ class FakeSource {
 const mount = async (chats: ChatSummary[]) => {
   api.listChats.mockResolvedValue(ok({ chats, nextCursor: "" }));
   render(<Chat email="a@example.test" onSignOut={() => {}} />);
-  await waitFor(() => expect(screen.queryByText("Loadingâ€¦")).toBeNull());
+  await waitFor(() => expect(screen.queryByText("Loading…")).toBeNull());
 };
 const newChatButton = () => screen.getAllByRole("button", { name: "New chat" })[0];
 const sidebarItems = () => Array.from(document.querySelectorAll("nav.side li a.item")).map((b) => b.getAttribute("aria-current") ?? "-");

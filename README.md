@@ -6,6 +6,6 @@ Go monolith + embedded React/Vite SPA (`web/`, built to `internal/webui/dist`) +
 ```sh
 make test
 make threat
-npm --prefix web run typecheck && npm --prefix web test
-npm --prefix web run build
+bun run --cwd web --bun typecheck && bun run --cwd web --bun test
+bun run --cwd web --bun build
 ```

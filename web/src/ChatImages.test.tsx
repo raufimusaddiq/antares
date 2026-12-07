@@ -99,6 +99,7 @@ describe("image paste, chip and send (#108 image acceptance, MEDIA-EXT-001/002)"
     media.getImageInput.mockResolvedValue(verdict(false, "MODEL_TEXT_ONLY"));
     await mount();
     await waitFor(() => expect(media.getImageInput).toHaveBeenCalled());
+    await act(async () => {});
     expect(screen.queryByText("Attach image")).toBeNull();
     paste([png()]);
     expect((await screen.findByRole("alert")).textContent).toMatch(/does not accept images/);
@@ -114,6 +115,7 @@ describe("image paste, chip and send (#108 image acceptance, MEDIA-EXT-001/002)"
     media.getImageInput.mockResolvedValue({ ok: false, code: "NETWORK", status: 0 });
     await mount();
     await waitFor(() => expect(media.getImageInput).toHaveBeenCalled());
+    await act(async () => {});
     expect(screen.queryByText("Attach image")).toBeNull();
     paste([png()]);
     expect((await screen.findByRole("alert")).textContent).toMatch(/cannot be confirmed/);
