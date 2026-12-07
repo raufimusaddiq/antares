@@ -94,4 +94,24 @@ describe("server-to-client: empty catalogs", () => {
   it("a null list is still an unreadable answer, so the server must never send one", () => {
     expect(parseInventory({ ...golden, providers: null })).toBeNull();
   });
+
+  it("parses skill readiness and runtime telemetry when present", () => {
+    const rich = {
+      ...body,
+      skills: [
+        { name: "web", description: "Search", category: "builtin" },
+        { name: "diagrams", description: "Draw", category: "builtin", missing: ["dot"], missingTools: ["exec"] },
+      ],
+      runtime: { contextWindow: 128000, effort: "medium", missions: 2, missionsWaiting: 1, jobs: 3, waiting: 1, helpers: 1 },
+    };
+    const inv = parseInventory(rich)!;
+    expect(inv.skills[1].missing).toEqual(["dot"]);
+    expect(inv.skills[1].missingTools).toEqual(["exec"]);
+    expect(inv.runtime).toEqual({ contextWindow: 128000, effort: "medium", missions: 2, missionsWaiting: 1, jobs: 3, waiting: 1, helpers: 1 });
+    const html = renderToStaticMarkup(<CapabilitiesTable inv={inv} />);
+    expect(html).toContain("1 of 2 ready");
+    expect(html).toContain("Assistant runtime");
+    expect(html).toContain("medium");
+    expect(html).toContain("2 (1 waiting)");
+  });
 });

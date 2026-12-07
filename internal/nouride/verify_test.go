@@ -295,7 +295,7 @@ func TestVerifierIsolationAndPolicyCases(t *testing.T) {
 		},
 		{
 			name:            "file read without files policy",
-			target:          Target{Profile: "u_alice001", Key: key},
+			target:          Target{Profile: "u_alice001", Key: key, Allowed: []string{"web", "memory", "skills", "image_gen", "video_gen", "notes"}},
 			mutate:          func(s *verifierFakeState) { s.tools = append(s.tools, "read") },
 			wantCheck:       CheckToolsets,
 			wantRemediation: ReapplyToolsetPolicy,

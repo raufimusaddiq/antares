@@ -731,13 +731,60 @@ export function CapabilitiesTable({ inv }: { inv: Inventory }) {
           </table>
         </div>
       )}
+      {inv.runtime && (
+        <>
+          <h3>Assistant runtime</h3>
+          <dl className="facts">
+            {inv.runtime.contextWindow !== undefined && (
+              <>
+                <dt>Context window</dt>
+                <dd>{inv.runtime.contextWindow.toLocaleString()} tokens</dd>
+              </>
+            )}
+            {inv.runtime.effort && (
+              <>
+                <dt>Reasoning effort</dt>
+                <dd>{inv.runtime.effort}</dd>
+              </>
+            )}
+            {inv.runtime.missions !== undefined && (
+              <>
+                <dt>Missions</dt>
+                <dd>
+                  {inv.runtime.missions}
+                  {inv.runtime.missionsWaiting ? ` (${inv.runtime.missionsWaiting} waiting)` : ""}
+                </dd>
+              </>
+            )}
+            {inv.runtime.jobs !== undefined && (
+              <>
+                <dt>Scheduled jobs</dt>
+                <dd>
+                  {inv.runtime.jobs}
+                  {inv.runtime.waiting ? ` (${inv.runtime.waiting} waiting)` : ""}
+                </dd>
+              </>
+            )}
+            {inv.runtime.helpers !== undefined && (
+              <>
+                <dt>Background helpers</dt>
+                <dd>{inv.runtime.helpers}</dd>
+              </>
+            )}
+          </dl>
+        </>
+      )}
     </section>
   );
 }
 
 function detailOf(id: string, inv: Inventory): string {
   if (id === "models") return `${inv.providers.length} provider(s), ${inv.providers.reduce((n, p) => n + p.totalModels, 0)} model(s)`;
-  if (id === "skills") return `${inv.skills.length} skill(s)`;
+  if (id === "skills") {
+    const ready = inv.skills.filter((s) => !(s.missing && s.missing.length > 0) && !(s.missingTools && s.missingTools.length > 0)).length;
+    if (ready < inv.skills.length) return `${ready} of ${inv.skills.length} ready`;
+    return `${inv.skills.length} skill(s)`;
+  }
   if (id === "toolsets") return `${inv.toolsets.filter((t) => t.available).length} of ${inv.toolsets.length} available`;
   return "";
 }

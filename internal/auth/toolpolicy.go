@@ -24,7 +24,7 @@ var toolText = map[string]toolCopy{
 	"skills":    {"Skills", "Save and reuse step-by-step skills in the person's own workspace."},
 	"memory":    {"Memory", "Remember facts across chats, separately for each person."},
 	"notes":     {"Notes", "Keep workspace notes inside the person's own container."},
-	"files":     {"Workspace files", "Read and organize files inside the person's own container."},
+	"files":     {"Workspace files", "Read, search, and organize files inside the person's own container."},
 	"cron":      {"Scheduled tasks", "Schedule recurring assistant runs inside the person's own container."},
 }
 

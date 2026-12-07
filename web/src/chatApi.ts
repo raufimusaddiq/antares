@@ -846,11 +846,23 @@ export interface ToolsetRow {
   tools: string[];
 }
 
+export interface AgentRuntime {
+  contextWindow?: number;
+  effort?: string;
+  missions?: number;
+  missionsWaiting?: number;
+  jobs?: number;
+  waiting?: number;
+  inFlight?: number;
+  helpers?: number;
+}
+
 export interface Inventory {
   capabilities: CapabilityRow[];
   toolsets: ToolsetRow[];
   providers: { slug: string; name: string; models: string[]; totalModels: number }[];
-  skills: { name: string; description: string; category: string; enabled?: boolean; toggleable?: boolean }[];
+  skills: { name: string; description: string; category: string; enabled?: boolean; toggleable?: boolean; missing?: string[]; missingTools?: string[] }[];
+  runtime?: AgentRuntime;
 }
 
 function rows<T>(v: unknown, one: (o: Record<string, unknown>) => T | null): T[] | null {
@@ -866,6 +878,23 @@ function rows<T>(v: unknown, one: (o: Record<string, unknown>) => T | null): T[]
 }
 
 const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
+const optNum = (v: unknown): number | undefined => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
+
+function parseRuntime(v: unknown): AgentRuntime | undefined {
+  const o = obj(v);
+  if (!o) return undefined;
+  const rt: AgentRuntime = {
+    ...(optNum(o.contextWindow) !== undefined ? { contextWindow: optNum(o.contextWindow) } : {}),
+    ...(str(o.effort) ? { effort: str(o.effort) } : {}),
+    ...(optNum(o.missions) !== undefined ? { missions: optNum(o.missions) } : {}),
+    ...(optNum(o.missionsWaiting) !== undefined ? { missionsWaiting: optNum(o.missionsWaiting) } : {}),
+    ...(optNum(o.jobs) !== undefined ? { jobs: optNum(o.jobs) } : {}),
+    ...(optNum(o.waiting) !== undefined ? { waiting: optNum(o.waiting) } : {}),
+    ...(optNum(o.inFlight) !== undefined ? { inFlight: optNum(o.inFlight) } : {}),
+    ...(optNum(o.helpers) !== undefined ? { helpers: optNum(o.helpers) } : {}),
+  };
+  return Object.keys(rt).length > 0 ? rt : undefined;
+}
 
 export function parseInventory(v: unknown): Inventory | null {
   const o = obj(v);
@@ -873,18 +902,22 @@ export function parseInventory(v: unknown): Inventory | null {
   const capabilities = rows(o.capabilities, (r) => (str(r.id) ? { id: str(r.id), label: str(r.label) || str(r.id), available: r.status === "available", reason: str(r.reason) } : null));
   const toolsets = rows(o.toolsets, (r) => (str(r.name) ? { name: str(r.name), available: r.status === "available", reason: str(r.reason), tools: strings(r.tools) } : null));
   const providers = rows(o.providers, (r) => (str(r.slug) ? { slug: str(r.slug), name: str(r.name) || str(r.slug), models: strings(r.models), totalModels: typeof r.totalModels === "number" ? r.totalModels : 0 } : null));
-  const skills = rows(o.skills, (r) =>
-    str(r.name)
-      ? {
-          name: str(r.name),
-          description: str(r.description),
-          category: str(r.category),
-          ...(typeof r.enabled === "boolean" ? { enabled: r.enabled } : {}),
-          ...(r.toggleable === true ? { toggleable: true } : {}),
-        }
-      : null,
-  );
-  return capabilities && toolsets && providers && skills ? { capabilities, toolsets, providers, skills } : null;
+  const skills = rows(o.skills, (r) => {
+    if (!str(r.name)) return null;
+    const missing = strings(r.missing);
+    const missingTools = strings(r.missingTools);
+    return {
+      name: str(r.name),
+      description: str(r.description),
+      category: str(r.category),
+      ...(typeof r.enabled === "boolean" ? { enabled: r.enabled } : {}),
+      ...(r.toggleable === true ? { toggleable: true } : {}),
+      ...(missing.length > 0 ? { missing } : {}),
+      ...(missingTools.length > 0 ? { missingTools } : {}),
+    };
+  });
+  const runtime = parseRuntime(o.runtime);
+  return capabilities && toolsets && providers && skills ? { capabilities, toolsets, providers, skills, ...(runtime ? { runtime } : {}) } : null;
 }
 
 export const getCapabilities = (signal?: AbortSignal) => call("GET", "/api/capabilities", parseInventory, undefined, undefined, signal);

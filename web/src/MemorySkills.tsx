@@ -205,28 +205,37 @@ export function MemorySkillsPanel({ page = false }: { page?: boolean } = {}) {
                 <p className="label">No skill matches.</p>
               ) : (
                 <ul className="skills">
-                  {skills.map((s) => (
-                    <li key={s.name} className="skill-row">
-                      <div className="skill-head">
-                        <div>
-                          <strong>{s.name}</strong>
-                          {s.category && <span className="label"> · {s.category}</span>}
+                  {skills.map((s) => {
+                    const missingTools = s.missingTools ?? [];
+                    const missingBins = s.missing ?? [];
+                    const unavailable = missingTools.length > 0 || missingBins.length > 0;
+                    const reqParts: string[] = [];
+                    if (missingTools.length > 0) reqParts.push(`needs tools: ${missingTools.join(", ")}`);
+                    if (missingBins.length > 0) reqParts.push(`needs binaries: ${missingBins.join(", ")}`);
+                    return (
+                      <li key={s.name} className="skill-row" data-unavailable={unavailable ? "true" : undefined}>
+                        <div className="skill-head">
+                          <div>
+                            <strong>{s.name}</strong>
+                            {s.category && <span className="label"> · {s.category}</span>}
+                          </div>
+                          {s.toggleable && typeof s.enabled === "boolean" && (
+                            <button
+                              type="button"
+                              className="quiet"
+                              aria-pressed={s.enabled}
+                              disabled={skillBusy === s.name || (unavailable && !s.enabled)}
+                              onClick={() => void onToggleSkill(s.name, !s.enabled)}
+                            >
+                              {s.enabled ? `Disable ${s.name}` : `Enable ${s.name}`}
+                            </button>
+                          )}
                         </div>
-                        {s.toggleable && typeof s.enabled === "boolean" && (
-                          <button
-                            type="button"
-                            className="quiet"
-                            aria-pressed={s.enabled}
-                            disabled={skillBusy === s.name}
-                            onClick={() => void onToggleSkill(s.name, !s.enabled)}
-                          >
-                            {s.enabled ? `Disable ${s.name}` : `Enable ${s.name}`}
-                          </button>
-                        )}
-                      </div>
-                      {s.description && <p>{s.description}</p>}
-                    </li>
-                  ))}
+                        {s.description && <p>{s.description}</p>}
+                        {unavailable && <p className="label skill-req">Unavailable · {reqParts.join(" · ")}</p>}
+                      </li>
+                    );
+                  })}
                 </ul>
               )}
               {!skills.some((s) => s.toggleable) && <p className="label">Read-only: skills are installed and removed by the operator.</p>}
