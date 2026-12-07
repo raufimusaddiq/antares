@@ -81,5 +81,17 @@ func cloneInv(inv nouride.Inventory) nouride.Inventory {
 	for i := range out.Providers {
 		out.Providers[i].Models = append([]string{}, inv.Providers[i].Models...)
 	}
+	for i := range out.Skills {
+		if len(inv.Skills[i].Missing) > 0 {
+			out.Skills[i].Missing = append([]string{}, inv.Skills[i].Missing...)
+		}
+		if len(inv.Skills[i].MissingTools) > 0 {
+			out.Skills[i].MissingTools = append([]string{}, inv.Skills[i].MissingTools...)
+		}
+	}
+	if inv.Runtime != nil {
+		rt := *inv.Runtime
+		out.Runtime = &rt
+	}
 	return out
 }

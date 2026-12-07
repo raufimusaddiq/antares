@@ -1,13 +1,13 @@
 # syntax=docker/dockerfile:1
 
 # Stage 1: build the React bundle into internal/webui/dist (see web/vite.config.ts).
-FROM node:22-alpine AS web
+FROM oven/bun:1.4.4-alpine AS web
 WORKDIR /src/web
-COPY web/package.json web/package-lock.json web/.npmrc ./
-RUN npm ci
+COPY web/package.json web/bun.lock web/bunfig.toml ./
+RUN bun install --frozen-lockfile
 COPY web/ ./
 # vite writes to ../internal/webui/dist and stamps the source hash next to it.
-RUN mkdir -p /src/internal/webui && npm run build
+RUN mkdir -p /src/internal/webui && bun run --bun build
 
 # Stage 2: the Go binary with that fresh bundle embedded. Pure Go (modernc SQLite), no cgo.
 # Pinned by digest: a floating tag is what left the base frozen at EOL 1.24 (#36). Bump per deploy/README.md;

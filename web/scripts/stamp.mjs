@@ -1,6 +1,6 @@
 // Writes the fingerprint of the web sources next to the built bundle. A Go test
 // (internal/webui) recomputes it, so a source change without a rebuild fails
-// `go test` on a machine with no Node. Keep the algorithm identical there.
+// `go test` on a machine with no Bun. Keep the algorithm identical there.
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, writeFileSync, statSync } from "node:fs";
 import { join, relative, sep } from "node:path";
@@ -19,7 +19,7 @@ const walk = (dir) => {
 };
 walk(join(web, "src"));
 walk(join(web, "public")); // fonts, icons and the OG card ship in the bundle too
-files.push("index.html", "package.json", "package-lock.json", "vite.config.ts", "tsconfig.json", "scripts/stamp.mjs");
+files.push("index.html", "package.json", "bun.lock", "vite.config.ts", "tsconfig.json", "scripts/stamp.mjs");
 files.sort();
 
 const h = createHash("sha256");

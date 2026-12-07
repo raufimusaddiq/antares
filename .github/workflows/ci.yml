@@ -126,36 +126,34 @@ jobs:
         id: detect
         run: |
           if [ -f web/package.json ]; then echo "present=true" >> "$GITHUB_OUTPUT"; else echo "present=false" >> "$GITHUB_OUTPUT"; echo "no web/package.json yet — skipping"; fi
-      - uses: actions/setup-node@v4
+      - uses: oven-sh/setup-bun@v2
         if: steps.detect.outputs.present == 'true'
         with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: web/package-lock.json
+          bun-version: 1.4.4
       - name: Install
         if: steps.detect.outputs.present == 'true'
-        run: npm ci
+        run: bun install --frozen-lockfile
         working-directory: web
       - name: Typecheck
         if: steps.detect.outputs.present == 'true'
-        run: npm run typecheck --if-present
+        run: bun run --bun typecheck
         working-directory: web
       - name: Test
         if: steps.detect.outputs.present == 'true'
-        run: npm test
+        run: bun run --bun test
         working-directory: web
       - name: Build
         if: steps.detect.outputs.present == 'true'
-        run: npm run build
+        run: bun run --bun build
         working-directory: web
-      # The bundle is committed so `go build` needs no Node. A bundle that no
+      # The bundle is committed so `go build` needs no Bun. A bundle that no
       # longer matches web/ is how stale artifacts come back: fail on any difference.
       - name: Committed bundle is up to date
         if: steps.detect.outputs.present == 'true'
         run: |
           if [ -n "$(git status --porcelain -- internal/webui)" ]; then
             git status --short -- internal/webui
-            echo "::error::internal/webui/dist is stale. Run 'npm ci && npm run build' in web/ and commit the result."
+            echo "::error::internal/webui/dist is stale. Run 'bun install --frozen-lockfile && bun run --bun build' in web/ and commit the result."
             exit 1
           fi
           echo "committed bundle matches a fresh build"
@@ -266,10 +264,9 @@ jobs:
           echo "no credential-shaped files tracked"
       - name: Lockfile resolves from the public registry
         run: |
-          # A lockfile generated behind a private mirror pins URLs a CI runner cannot reach;
-          # npm ci then hangs and dies with "Exit handler never called".
-          if [ -f web/package-lock.json ] && grep -E '"resolved": "' web/package-lock.json | grep -v '"resolved": "https://registry.npmjs.org/'; then
-            echo "::error::web/package-lock.json has a non-public resolved URL. Regenerate it with --registry=https://registry.npmjs.org/."
+          # A lockfile generated behind a private mirror pins URLs a CI runner cannot reach.
+          if [ -f web/bun.lock ] && grep -E 'https?://' web/bun.lock | grep -v 'https://registry.npmjs.org/'; then
+            echo "::error::web/bun.lock has a non-public resolved URL. Regenerate it with --registry=https://registry.npmjs.org/."
             exit 1
           fi
           echo "lockfile resolves from registry.npmjs.org"

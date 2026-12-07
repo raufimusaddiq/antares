@@ -201,27 +201,51 @@ func (c *Client) Skills(ctx context.Context, b Binding) ([]Skill, error) {
 	if resp, err := c.do(cctx, b, http.MethodGet, "/api/control/agents/"+defaultAgentID+"/skills", nil, nil); err == nil {
 		var agentDoc struct {
 			Skills []struct {
-				Name        string `json:"name"`
-				Description string `json:"description"`
-				Scope       string `json:"scope"`
-				Enabled     *bool  `json:"enabled"`
-				Toggleable  bool   `json:"toggleable"`
+				Name         string   `json:"name"`
+				Description  string   `json:"description"`
+				Scope        string   `json:"scope"`
+				Enabled      *bool    `json:"enabled"`
+				Toggleable   bool     `json:"toggleable"`
+				Missing      []string `json:"missing"`
+				MissingTools []string `json:"missingTools"`
 			} `json:"skills"`
 		}
 		if readJSON(resp, &agentDoc, maxAPIResponse) == nil {
 			out := make([]Skill, 0, len(agentDoc.Skills))
+			hasReadiness := false
 			for _, s := range agentDoc.Skills {
 				if len(out) >= maxListed {
 					break
 				}
 				if printable(s.Name) {
+					missing := nilIfEmpty(boundedNames(s.Missing, 20))
+					missingTools := nilIfEmpty(boundedNames(s.MissingTools, 20))
+					if len(missing) > 0 || len(missingTools) > 0 {
+						hasReadiness = true
+					}
 					out = append(out, Skill{
-						Name:        s.Name,
-						Description: clip(s.Description, 300),
-						Category:    clip(s.Scope, 60),
-						Enabled:     s.Enabled,
-						Toggleable:  s.Toggleable,
+						Name:         s.Name,
+						Description:  clip(s.Description, 300),
+						Category:     clip(s.Scope, 60),
+						Enabled:      s.Enabled,
+						Toggleable:   s.Toggleable,
+						Missing:      missing,
+						MissingTools: missingTools,
 					})
+				}
+			}
+			if !hasReadiness && len(out) > 0 {
+				if pooled, perr := c.pooledSkills(ctx, b); perr == nil && len(pooled) > 0 {
+					byName := make(map[string]Skill, len(pooled))
+					for _, ps := range pooled {
+						byName[ps.Name] = ps
+					}
+					for i := range out {
+						if ps, ok := byName[out[i].Name]; ok {
+							out[i].Missing = ps.Missing
+							out[i].MissingTools = ps.MissingTools
+						}
+					}
 				}
 			}
 			return out, nil
@@ -230,6 +254,10 @@ func (c *Client) Skills(ctx context.Context, b Binding) ([]Skill, error) {
 		return nil, err
 	}
 
+	return c.pooledSkills(ctx, b)
+}
+
+func (c *Client) pooledSkills(ctx context.Context, b Binding) ([]Skill, error) {
 	cctx2, cancel2 := c.withTimeout(ctx)
 	defer cancel2()
 	resp, err := c.do(cctx2, b, http.MethodGet, "/api/control/skills", nil, nil)
@@ -240,9 +268,11 @@ func (c *Client) Skills(ctx context.Context, b Binding) ([]Skill, error) {
 		Agents []struct {
 			AgentID string `json:"agentId"`
 			Skills  []struct {
-				Name        string `json:"name"`
-				Description string `json:"description"`
-				Scope       string `json:"scope"`
+				Name         string   `json:"name"`
+				Description  string   `json:"description"`
+				Scope        string   `json:"scope"`
+				Missing      []string `json:"missing"`
+				MissingTools []string `json:"missingTools"`
 			} `json:"skills"`
 		} `json:"agents"`
 	}
@@ -260,13 +290,22 @@ func (c *Client) Skills(ctx context.Context, b Binding) ([]Skill, error) {
 			}
 			if printable(s.Name) {
 				out = append(out, Skill{
-					Name:        s.Name,
-					Description: clip(s.Description, 300),
-					Category:    clip(s.Scope, 60),
+					Name:         s.Name,
+					Description:  clip(s.Description, 300),
+					Category:     clip(s.Scope, 60),
+					Missing:      nilIfEmpty(boundedNames(s.Missing, 20)),
+					MissingTools: nilIfEmpty(boundedNames(s.MissingTools, 20)),
 				})
 			}
 		}
 		break
 	}
 	return out, nil
+}
+
+func nilIfEmpty(in []string) []string {
+	if len(in) == 0 {
+		return nil
+	}
+	return in
 }

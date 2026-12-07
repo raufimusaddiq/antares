@@ -55,7 +55,7 @@ describe("the address follows the open chat", () => {
     const depth = window.history.length;
     await mount();
     expect(window.location.pathname).toBe(`/chat/${B}`);
-    expect(document.title).toBe("Two · Antares");
+    await waitFor(() => expect(document.title).toBe("Two · Antares"));
     expect(window.history.length).toBe(depth);
   });
 

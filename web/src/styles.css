@@ -921,7 +921,9 @@ textarea:where(:not(.openui-root *)) { font-family: var(--font-ui); color: var(-
 .memory-episodes { list-style: none; margin: 0.25rem 0 0.5rem; padding: 0; display: grid; gap: 0.4rem; }
 .memory-episodes li { display: flex; align-items: flex-start; justify-content: space-between; gap: 0.5rem; padding: 0.4rem 0.6rem; border: 1px solid var(--hair); border-radius: var(--r-sm); background: var(--canvas); }
 .skill-row { display: grid; gap: 0.2rem; }
+.skill-row[data-unavailable="true"] { opacity: 0.78; }
 .skill-head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
+.skill-req { font-size: 0.85em; }
 
 /* Knowledge base in Settings. */
 .knowledge-panel summary { cursor: pointer; }

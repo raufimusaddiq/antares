@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -113,6 +114,22 @@ func TestPhase0RESTFixturesDecode(t *testing.T) {
 	}
 	if len(inv.Skills) == 0 {
 		t.Fatal("expected skills from fixture")
+	}
+	bySkill := map[string]Skill{}
+	for _, sk := range inv.Skills {
+		bySkill[sk.Name] = sk
+	}
+	if !slices.Equal(bySkill["diagrams"].Missing, []string{"dot"}) {
+		t.Fatalf("diagrams missing = %v, want [dot]", bySkill["diagrams"].Missing)
+	}
+	if !slices.Equal(bySkill["document-authoring"].Missing, []string{"tectonic", "pandoc"}) {
+		t.Fatalf("document-authoring missing = %v, want [tectonic pandoc]", bySkill["document-authoring"].Missing)
+	}
+	if len(bySkill["document-reading"].MissingTools) == 0 {
+		t.Fatalf("expected document-reading missingTools from fixture")
+	}
+	if inv.Runtime == nil || inv.Runtime.Missions != 1 || inv.Runtime.Jobs != 1 || inv.Runtime.ContextWindow != 1 {
+		t.Fatalf("unexpected runtime: %+v", inv.Runtime)
 	}
 	if len(inv.Toolsets) < 2 {
 		t.Fatalf("expected assistant + mcp toolsets, got %+v", inv.Toolsets)

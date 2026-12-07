@@ -200,6 +200,15 @@ export default defineConfig({
     outDir: "../internal/webui/dist",
     emptyOutDir: true,
     sourcemap: false,
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            { name: "lucide-shared", test: /node_modules\/lucide-react\//, minShareCount: 2 },
+          ],
+        },
+      },
+    },
   },
   server: { proxy: { "/api": "http://localhost:8080" } },
   // Every test file starts clean: rendered trees unmounted (src/testSetup.ts) and stubbed globals restored.

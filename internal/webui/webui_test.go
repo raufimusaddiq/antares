@@ -16,7 +16,7 @@ import (
 func TestBundleIsEmbeddedAndSelfConsistent(t *testing.T) {
 	html, err := fs.ReadFile(FS(), "index.html")
 	if err != nil || len(html) == 0 {
-		t.Fatalf("no built index.html in the embedded bundle (run `npm run build` in web/): %v", err)
+		t.Fatalf("no built index.html in the embedded bundle (run `bun run --bun build` in web/): %v", err)
 	}
 	s := string(html)
 	if !strings.Contains(s, `<div id="root">`) || strings.Contains(s, "{{") {
@@ -89,7 +89,7 @@ func TestBundleIsNotStale(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	files = append(files, "index.html", "package.json", "package-lock.json", "vite.config.ts", "tsconfig.json", "scripts/stamp.mjs")
+	files = append(files, "index.html", "package.json", "bun.lock", "vite.config.ts", "tsconfig.json", "scripts/stamp.mjs")
 	sort.Strings(files)
 	h := sha256.New()
 	for _, f := range files {
@@ -105,10 +105,10 @@ func TestBundleIsNotStale(t *testing.T) {
 	got := hex.EncodeToString(h.Sum(nil))
 	want, err := fs.ReadFile(FS(), "source-hash.txt")
 	if err != nil {
-		t.Fatalf("bundle has no source-hash.txt; run `npm run build` in web/: %v", err)
+		t.Fatalf("bundle has no source-hash.txt; run `bun run --bun build` in web/: %v", err)
 	}
 	if strings.TrimSpace(string(want)) != got {
-		t.Fatalf("web/ sources changed since the committed bundle was built.\n  sources: %s\n  bundle:  %s\nRun `npm ci && npm run build` in web/ and commit internal/webui/dist.", got, strings.TrimSpace(string(want)))
+		t.Fatalf("web/ sources changed since the committed bundle was built.\n  sources: %s\n  bundle:  %s\nRun `bun install --frozen-lockfile && bun run --bun build` in web/ and commit internal/webui/dist.", got, strings.TrimSpace(string(want)))
 	}
 }
 
