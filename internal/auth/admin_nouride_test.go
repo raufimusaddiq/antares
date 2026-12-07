@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"sync"
 	"testing"
 
@@ -16,6 +17,7 @@ type fakeNourideUpdater struct {
 	statusErr error
 	pull      nouride.ImageUpdateResult
 	pullErr   error
+	onPull    func()
 }
 
 func (f *fakeNourideUpdater) ImageStatus(context.Context) (nouride.ImageStatus, error) {
@@ -23,6 +25,9 @@ func (f *fakeNourideUpdater) ImageStatus(context.Context) (nouride.ImageStatus, 
 }
 
 func (f *fakeNourideUpdater) PullImage(context.Context) (nouride.ImageUpdateResult, error) {
+	if f.onPull != nil {
+		f.onPull()
+	}
 	return f.pull, f.pullErr
 }
 
@@ -159,6 +164,49 @@ func TestAdminNourideUpdateSuccessRequeuesAndKicks(t *testing.T) {
 	}
 	if len(ft.kicked) != 2 {
 		t.Fatalf("kicked = %v, want 2 user IDs", ft.kicked)
+	}
+	if n := h.count(`SELECT COUNT(*) FROM audit_log WHERE action = 'nouride.update' AND outcome = 'ok'`); n != 1 {
+		t.Fatalf("ok audit rows = %d, want 1", n)
+	}
+}
+
+func TestAdminNourideUpdateRequeuesWhenRequestContextCancelledMidPull(t *testing.T) {
+	h := newHarness(t)
+	admin := h.userIn("adm", "APPROVED", "READY", "ADMIN", true)
+	_ = h.userIn("usr", "APPROVED", "READY", "USER", true)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	ft := &fakeTenants{}
+	h.a.tenants = ft
+	h.a.nourideUpdater = &fakeNourideUpdater{
+		onPull: cancel,
+		pull: nouride.ImageUpdateResult{
+			PullTarget:  "ghcr.io/nouverse/nouride:latest",
+			ActiveImage: "ghcr.io/nouverse/nouride@sha256:new",
+			ImageID:     "sha256:new",
+			Digest:      "ghcr.io/nouverse/nouride@sha256:new",
+			CreatedAt:   "2026-12-07T12:00:00Z",
+			Updated:     true,
+		},
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/api/admin/nouride-update", nil).WithContext(ctx)
+	req.Header.Set("Origin", testOrigin)
+	for name, val := range admin.cookies {
+		req.AddCookie(&http.Cookie{Name: name, Value: val})
+	}
+	rec := httptest.NewRecorder()
+	h.h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST with cancelled ctx after pull = %d %s", rec.Code, rec.Body.String())
+	}
+	if n := h.count(`SELECT COUNT(*) FROM users WHERE tenant_status = 'CONFIGURING'`); n != 2 {
+		t.Fatalf("CONFIGURING count = %d, want 2", n)
+	}
+	if len(ft.kicked) != 2 {
+		t.Fatalf("kicked = %v, want 2", ft.kicked)
 	}
 	if n := h.count(`SELECT COUNT(*) FROM audit_log WHERE action = 'nouride.update' AND outcome = 'ok'`); n != 1 {
 		t.Fatalf("ok audit rows = %d, want 1", n)

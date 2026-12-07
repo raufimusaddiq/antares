@@ -367,10 +367,12 @@ func (m *Manager) ImageStatus(ctx context.Context) (ImageStatus, error) {
 		if parts[1] == "true" {
 			st.Containers.Running++
 		}
-		if st.ImageID != "" && parts[0] == st.ImageID {
-			st.Containers.UpToDate++
-		} else {
-			st.Containers.Outdated++
+		if st.ImageID != "" {
+			if parts[0] == st.ImageID {
+				st.Containers.UpToDate++
+			} else {
+				st.Containers.Outdated++
+			}
 		}
 	}
 	return st, nil

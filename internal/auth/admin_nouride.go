@@ -95,7 +95,9 @@ func (a *Auth) adminNourideUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ids, err := store.RequeueAllTenantsForUpdate(r.Context(), a.db, actor.ID, reqID, a.now())
+	wctx, wcancel := context.WithTimeout(context.WithoutCancel(r.Context()), 15*time.Second)
+	defer wcancel()
+	ids, err := store.RequeueAllTenantsForUpdate(wctx, a.db, actor.ID, reqID, a.now())
 	if err != nil {
 		a.adminError(w, r, err)
 		return

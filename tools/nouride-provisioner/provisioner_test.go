@@ -631,4 +631,19 @@ func TestPullTargetAndImageLifecycle(t *testing.T) {
 	if mgrChanged.ActiveImage() != cfgChanged.Image {
 		t.Fatalf("changed config ActiveImage = %q, want %q", mgrChanged.ActiveImage(), cfgChanged.Image)
 	}
+
+	// When active image is absent locally, ImageStatus tallies Total/Running without mislabeling containers as Outdated.
+	fr.handlers["inspect"] = func(args []string) (string, string, error) {
+		if slices.Contains(args, "{{.Image}}|{{.State.Running}}") {
+			return "sha256:something|true\n", "", nil
+		}
+		return "", "", nil
+	}
+	stMissing, err := mgrChanged.ImageStatus(t.Context())
+	if err != nil {
+		t.Fatalf("ImageStatus missing image: %v", err)
+	}
+	if stMissing.ImageID != "" || stMissing.Containers.Total != 1 || stMissing.Containers.Running != 1 || stMissing.Containers.UpToDate != 0 || stMissing.Containers.Outdated != 0 {
+		t.Fatalf("unexpected ImageStatus for missing image: %+v", stMissing)
+	}
 }
