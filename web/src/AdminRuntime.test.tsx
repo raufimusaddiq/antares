@@ -61,7 +61,7 @@ describe("RuntimeUpdateCard", () => {
     expect(screen.getByText("Up to date")).toBeTruthy();
     expect(screen.getByText("4/4")).toBeTruthy();
 
-    const btn = screen.getByRole("button", { name: "Pull latest & update all containers" }) as HTMLButtonElement;
+    const btn = screen.getByRole("button", { name: "Update all containers" }) as HTMLButtonElement;
     expect(btn.disabled).toBe(false);
     fireEvent.click(btn);
 
@@ -72,12 +72,12 @@ describe("RuntimeUpdateCard", () => {
 
   it("disables update button when provisioner is unsupported or unavailable and shows error on failure", async () => {
     const { rerender } = render(<RuntimeUpdateCard status={okStatus({ state: "UNSUPPORTED", containers: null })} onRefresh={() => {}} />);
-    expect((screen.getByRole("button", { name: "Pull latest & update all containers" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "Update all containers" }) as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByText("Provisioner outdated")).toBeTruthy();
 
     const triggerFail = vi.fn().mockResolvedValue({ ok: false, code: "PROVISIONER_FAILED", status: 502 });
     rerender(<RuntimeUpdateCard status={okStatus()} onRefresh={() => {}} trigger={triggerFail} />);
-    fireEvent.click(screen.getByRole("button", { name: "Pull latest & update all containers" }));
+    fireEvent.click(screen.getByRole("button", { name: "Update all containers" }));
 
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain("Could not pull the latest assistant runtime image");

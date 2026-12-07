@@ -126,7 +126,7 @@ export function RuntimeUpdateCard({
       )}
       <p className="tool-actions">
         <button type="button" disabled={busy || status.state !== "OK"} onClick={() => void runUpdate()}>
-          {busy ? "Pulling image…" : "Pull latest & update all containers"}
+          {busy ? "Pulling image…" : "Update all containers"}
         </button>
         <button type="button" className="quiet" disabled={busy} onClick={onRefresh}>
           Refresh
