@@ -104,6 +104,13 @@ export const measure = async (scope) => {
     lg.scrollTop = st;
   }
   const q = (s) => document.querySelector(s);
+  const drawerEl = q('.chat-app[data-drawer="open"] > .side');
+  const drawer = drawerEl ? rect(drawerEl) : null;
+  // Anything in the open drawer that spills past its edge is clipped: the drawer is narrower than the window.
+  const drawerClipped = drawerEl ? [...drawerEl.querySelectorAll(":scope > button, .rail-blogs > button, .search, .search form, .search input")]
+    .filter(visible)
+    .filter((el) => { const r = el.getBoundingClientRect(); return r.right > drawer.r + 0.5 || r.left < drawer.x - 0.5; })
+    .map(label) : [];
   const ta = q(".composer textarea");
   const log = q(".log");
   const bar = q(".chat-app > .bar");
@@ -125,6 +132,7 @@ export const measure = async (scope) => {
     chromeShare: +(chromeHeight / vh).toFixed(2),
     textareaClipped: ta ? ta.scrollHeight > ta.clientHeight + 1 : null,
     vstatusOverFirstTurn: vstatus && firstTurn ? (() => { const a = vstatus.getBoundingClientRect(); const b = firstTurn.getBoundingClientRect(); return Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 2 && Math.min(a.right, b.right) - Math.max(a.left, b.left) > 2; })() : false,
+    drawer, drawerClipped,
     small, outside, overlaps, occluded, reach, cut, newestInView, scrolledUp, atTop, noteText, noteShown,
   };
 };
@@ -156,6 +164,7 @@ export const verdicts = (m, keyboard, scoped, relax = 1, searchOpen = false) => 
   if (!searchOpen && m.atTop && m.noteText && !m.noteShown) v.push(`the note above the history ("${m.noteText.slice(0, 40)}") is not visible at the top`);
   if (!searchOpen && m.newestInView === false) v.push("scrolled to its end, the newest message is clipped by the log");
   for (const name of m.cut) v.push(`cut off at the edge of its row: "${name}"`);
+  for (const name of m.drawerClipped) v.push(`cut off at the drawer's edge: "${name}"`);
   // With a search open the strip is the working area (input, filters, results), so the chrome-share rule does not apply to that step.
   // With a search open on a short viewport the keyboard belongs to the search box, so the composer steps aside (and must be back after Close).
   const composerAside = searchOpen && m.vh <= 576;

@@ -129,6 +129,9 @@ body.chat .chat-app { flex: 1; min-height: 0; height: auto; }
 @media (max-width: 40rem) {
   :root[data-keyboard="open"] .chat-app:not(:has(.search.open)) > .bar,
   :root[data-keyboard="open"] .chat-app:not(:has(.search.open)) > .side { display: none; }
+  /* The visual viewport already ends at the keyboard: a home-indicator inset would leave a blank strip under the composer. */
+  :root[data-keyboard="open"] .chat-app { padding-bottom: 0; }
+  :root[data-keyboard="open"] .composer { margin-bottom: 0.35rem; }
 }
 
 .pwa-notice { position: relative; z-index: 10; display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; padding: .75rem 1.25rem; background: var(--peri); color: var(--ink); border-bottom: 1px solid var(--hair); }
@@ -791,6 +794,9 @@ textarea:where(:not(.openui-root *)) { font-family: var(--font-ui); color: var(-
   /* Inside the slide-over drawer, Search and Chats are directly visible just like desktop (no extra toggle taps). */
   .side > button.chats-toggle, .side button.search-toggle { display: none; }
   .search-body { display: block; }
+  /* The drawer is narrower than the window: the wide-window search width would spill past its edge. */
+  .chat-app .side .search { width: 100%; max-width: 100%; }
+  .chat-app .side .rail-blogs { width: 100%; min-width: 0; }
   .side > ul { display: block; margin: 0.5rem 0 0; }
   .side, .log { scrollbar-width: none; }
   .side::-webkit-scrollbar, .log::-webkit-scrollbar { display: none; }
@@ -822,16 +828,16 @@ textarea:where(:not(.openui-root *)) { font-family: var(--font-ui); color: var(-
   .composer-meta { width: calc(100% - 1.3rem); margin: 0 auto 0.35rem; justify-content: flex-start; }
   .composer-meta > [data-chip="usage"] { display: none; }
   .composer textarea { width: 100%; min-width: 0; padding: 0.4rem 0.35rem 0.15rem; font-size: 1rem; line-height: 1.45; resize: none; min-height: 2.75rem; max-height: min(7rem, 16dvh); }
-  .composer-bar { display: flex; flex-wrap: nowrap; align-items: flex-end; justify-content: space-between; gap: 0.25rem; padding-top: 0; }
-  .composer-bar-left { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem; flex: 1 1 auto; min-width: 0; }
-  .composer-bar-right { display: flex; flex-wrap: nowrap; align-items: center; gap: 0.2rem; flex: none; }
+  .composer-bar { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 0.25rem; padding-top: 0; }
+  .composer-bar-left { display: flex; flex-wrap: nowrap; align-items: center; gap: 0.25rem; flex: 1 1 auto; min-width: 0; }
+  .composer-bar-right { display: flex; flex-wrap: nowrap; align-items: center; gap: 0.2rem; flex: none; margin-left: auto; }
   .composer button.quiet[data-icon]:not(.extras-toggle) { flex: 0 0 2.75rem; width: 2.75rem; min-width: 2.75rem; min-height: 2.75rem; padding: 0; background: transparent; border: 0; border-radius: var(--r-pill); }
   .composer button.quiet[data-icon]:not(.extras-toggle):hover:not(:disabled) { background: var(--rail); }
   .composer button.quiet[data-icon]:not(.extras-toggle) .btn-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; }
   .composer button.quiet[data-icon]:not(.extras-toggle)::before { width: 1.3rem; height: 1.3rem; margin: 0; color: var(--ink-2); }
-  .composer-bar .extras-toggle { flex: 0 0 auto; min-height: 2.75rem; padding: 0 0.5rem; border: 5px solid transparent; background-clip: padding-box; background-color: var(--canvas); box-shadow: inset 0 0 0 1px var(--hair); border-radius: var(--r-pill); font-size: 0.78rem; }
+  .composer-bar .extras-toggle { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-height: 2.75rem; padding: 0 0.5rem; border: 5px solid transparent; background-clip: padding-box; background-color: var(--canvas); box-shadow: inset 0 0 0 1px var(--hair); border-radius: var(--r-pill); font-size: 0.78rem; }
   .composer-bar .model-picker { flex: 0 1 auto; max-width: 100%; min-width: 0; }
-  .composer-bar .model-picker > summary { display: block; max-width: 7rem; min-height: 2.75rem; line-height: calc(2.75rem - 10px); padding: 0 0.5rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border: 5px solid transparent; background-clip: padding-box; background-color: var(--canvas); box-shadow: inset 0 0 0 1px var(--hair); border-radius: var(--r-pill); font-size: 0.75rem; }
+  .composer-bar .model-picker > summary { display: block; max-width: 5.5rem; min-height: 2.75rem; line-height: calc(2.75rem - 10px); padding: 0 0.5rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border: 5px solid transparent; background-clip: padding-box; background-color: var(--canvas); box-shadow: inset 0 0 0 1px var(--hair); border-radius: var(--r-pill); font-size: 0.75rem; }
   .composer button.viz-pill { display: none; }
   .composer button.viz-pill.on { background-color: var(--mark); color: var(--mark-ink); border-color: transparent; box-shadow: inset 0 0 0 1px var(--mark); font-weight: 600; }
   .composer button.viz-pill.on:hover:not(:disabled) { background-color: var(--mark); color: var(--mark-ink); border-color: transparent; box-shadow: inset 0 0 0 1px var(--mark); }

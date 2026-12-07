@@ -46,6 +46,8 @@ type Toolset struct {
 	Status string   `json:"status"`
 	Reason string   `json:"reason,omitempty"`
 	Tools  []string `json:"tools"`
+	// ToolCount is what an MCP server reports; its tools/list names are not exposed by the backend.
+	ToolCount int `json:"toolCount,omitempty"`
 }
 
 type Provider struct {
@@ -244,11 +246,13 @@ func (c *Client) Discover(ctx context.Context, b Binding) (Inventory, error) {
 	}
 	if mcOK {
 		for _, srv := range mc.Servers {
-			ts := Toolset{Name: "mcp:" + srv.Server, Status: StatusUnsupported, Tools: []string{}}
+			ts := Toolset{Name: "mcp:" + srv.Server, Status: StatusUnsupported, Tools: []string{}, ToolCount: srv.Tools}
 			if srv.Connected && srv.Tools > 0 {
 				ts.Status = StatusAvailable
-			} else {
+			} else if !srv.Connected {
 				ts.Reason = "MCP server is not connected"
+			} else {
+				ts.Reason = "MCP server reported no tools"
 			}
 			inv.Toolsets = append(inv.Toolsets, ts)
 		}
