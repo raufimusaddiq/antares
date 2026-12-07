@@ -1,31 +1,31 @@
 import { call } from "./adminApi";
 
-export interface NourideContainerSummary {
+export interface RuntimeContainerSummary {
   total: number;
   running: number;
   upToDate: number;
   outdated: number;
 }
 
-export interface NourideTenantCounts {
+export interface RuntimeTenantCounts {
   ready: number;
   configuring: number;
   failed: number;
   unprovisioned: number;
 }
 
-export interface NourideStatus {
+export interface RuntimeStatus {
   state: "OK" | "NOT_CONFIGURED" | "UNSUPPORTED" | "UNAVAILABLE";
   pullTarget: string;
   activeImage: string;
   imageId: string;
   digest: string;
   createdAt: string;
-  containers: NourideContainerSummary | null;
-  tenants: NourideTenantCounts;
+  containers: RuntimeContainerSummary | null;
+  tenants: RuntimeTenantCounts;
 }
 
-export interface NourideUpdateResult {
+export interface RuntimeUpdateResult {
   pullTarget: string;
   activeImage: string;
   imageId: string;
@@ -39,7 +39,7 @@ const str = (v: unknown): string => (typeof v === "string" ? v : "");
 const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
 const obj = (v: unknown): Record<string, unknown> | null => (typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : null);
 
-function parseTenants(v: unknown): NourideTenantCounts | null {
+function parseTenants(v: unknown): RuntimeTenantCounts | null {
   const o = obj(v);
   if (!o) return null;
   const ready = num(o.ready);
@@ -50,7 +50,7 @@ function parseTenants(v: unknown): NourideTenantCounts | null {
   return { ready, configuring, failed, unprovisioned };
 }
 
-function parseContainers(v: unknown): NourideContainerSummary | null {
+function parseContainers(v: unknown): RuntimeContainerSummary | null {
   const o = obj(v);
   if (!o) return null;
   const total = num(o.total);
@@ -61,7 +61,7 @@ function parseContainers(v: unknown): NourideContainerSummary | null {
   return { total, running, upToDate, outdated };
 }
 
-export function parseNourideStatus(v: unknown): NourideStatus | null {
+export function parseRuntimeStatus(v: unknown): RuntimeStatus | null {
   const o = obj(v);
   const tenants = parseTenants(o?.tenants);
   if (!o || !tenants) return null;
@@ -81,7 +81,7 @@ export function parseNourideStatus(v: unknown): NourideStatus | null {
   };
 }
 
-export function parseNourideUpdateResult(v: unknown): NourideUpdateResult | null {
+export function parseRuntimeUpdateResult(v: unknown): RuntimeUpdateResult | null {
   const o = obj(v);
   const reverifying = num(o?.reverifying);
   if (!o || reverifying === null || typeof o.updated !== "boolean") return null;
@@ -96,5 +96,5 @@ export function parseNourideUpdateResult(v: unknown): NourideUpdateResult | null
   };
 }
 
-export const getNourideStatus = (signal?: AbortSignal) => call("GET", "/api/admin/nouride-update", parseNourideStatus, undefined, signal);
-export const triggerNourideUpdate = () => call("POST", "/api/admin/nouride-update", parseNourideUpdateResult, {});
+export const getRuntimeStatus = (signal?: AbortSignal) => call("GET", "/api/admin/runtime-update", parseRuntimeStatus, undefined, signal);
+export const triggerRuntimeUpdate = () => call("POST", "/api/admin/runtime-update", parseRuntimeUpdateResult, {});

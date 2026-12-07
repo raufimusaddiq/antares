@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { describeAdminCode, type AdminResult } from "./adminApi";
-import { triggerNourideUpdate, type NourideStatus, type NourideUpdateResult } from "./adminNourideApi";
+import { triggerRuntimeUpdate, type RuntimeStatus, type RuntimeUpdateResult } from "./adminRuntimeApi";
 
 function shortRef(s: string): string {
   if (!s) return "—";
@@ -16,14 +16,14 @@ function shortDate(iso: string): string {
   return Number.isNaN(d.getTime()) ? iso : d.toISOString().replace("T", " ").slice(0, 16) + " UTC";
 }
 
-export function NourideUpdateCard({
+export function RuntimeUpdateCard({
   status,
   onRefresh,
-  trigger = triggerNourideUpdate,
+  trigger = triggerRuntimeUpdate,
 }: {
-  status: NourideStatus;
+  status: RuntimeStatus;
   onRefresh: () => void;
-  trigger?: () => Promise<AdminResult<NourideUpdateResult>>;
+  trigger?: () => Promise<AdminResult<RuntimeUpdateResult>>;
 }) {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
@@ -44,7 +44,7 @@ export function NourideUpdateCard({
     const who = n === 1 ? "1 account is" : `${n} accounts are`;
     setNotice(
       r.value.updated
-        ? `Pulled new Nouride image (${shortRef(r.value.imageId)}). ${who} recreating containers; each one's chat pauses for about a minute.`
+        ? `Pulled new assistant runtime image (${shortRef(r.value.imageId)}). ${who} recreating containers; each one's chat pauses for about a minute.`
         : `Image is already up to date (${shortRef(r.value.imageId)}). ${who} recreating and re-checking containers.`
     );
   };
@@ -63,8 +63,8 @@ export function NourideUpdateCard({
           : "Provisioner unavailable";
 
   return (
-    <section className="notice-card writing-card" aria-labelledby="nouride-h">
-      <h2 id="nouride-h">Nouride runtime</h2>
+    <section className="notice-card writing-card" aria-labelledby="runtime-h">
+      <h2 id="runtime-h">Assistant runtime</h2>
       <p>
         {status.state === "OK" ? (
           <span className={c && c.outdated > 0 ? "badge hold" : "badge ok"}>{badgeLabel}</span>
@@ -73,7 +73,7 @@ export function NourideUpdateCard({
         )}
       </p>
       <p className="label">
-        Pulls the latest vanilla Nouride image on the host provisioner and rolls every active tenant container onto it in the background.
+        Pulls the latest assistant runtime image on the host provisioner and rolls every active tenant container onto it in the background.
       </p>
       {status.state === "UNSUPPORTED" && (
         <p className="notice" role="status">

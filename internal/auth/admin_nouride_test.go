@@ -49,26 +49,26 @@ func TestAdminNourideUpdateGuardsAndStates(t *testing.T) {
 	anon := h.browser()
 
 	for name, b := range map[string]*browser{"ordinary user": user, "anonymous": anon} {
-		if w := b.get("/api/admin/nouride-update"); w.Code != http.StatusForbidden && w.Code != http.StatusUnauthorized {
+		if w := b.get("/api/admin/runtime-update"); w.Code != http.StatusForbidden && w.Code != http.StatusUnauthorized {
 			t.Errorf("%s GET = %d", name, w.Code)
 		}
-		if w := b.send("POST", "/api/admin/nouride-update", `{}`, sameOriginHdr); w.Code != http.StatusForbidden && w.Code != http.StatusUnauthorized {
+		if w := b.send("POST", "/api/admin/runtime-update", `{}`, sameOriginHdr); w.Code != http.StatusForbidden && w.Code != http.StatusUnauthorized {
 			t.Errorf("%s POST = %d", name, w.Code)
 		}
 	}
 
-	if w := admin.send("POST", "/api/admin/nouride-update", `{}`, map[string]string{
+	if w := admin.send("POST", "/api/admin/runtime-update", `{}`, map[string]string{
 		"Content-Type": "application/json",
 		"Origin":       "https://evil.example",
 	}); w.Code != http.StatusForbidden {
 		t.Errorf("cross-origin POST = %d, want 403", w.Code)
 	}
-	if w := admin.send("POST", "/api/admin/nouride-update", `{"image":"evil/img"}`, sameOriginHdr); w.Code != http.StatusBadRequest {
+	if w := admin.send("POST", "/api/admin/runtime-update", `{"image":"evil/img"}`, sameOriginHdr); w.Code != http.StatusBadRequest {
 		t.Errorf("unknown field POST = %d, want 400", w.Code)
 	}
 
 	// nil updater -> NOT_CONFIGURED on GET, 503 PROVISIONER_UNAVAILABLE on POST.
-	w := admin.get("/api/admin/nouride-update")
+	w := admin.get("/api/admin/runtime-update")
 	if w.Code != http.StatusOK {
 		t.Fatalf("GET NOT_CONFIGURED = %d %s", w.Code, w.Body.String())
 	}
@@ -76,30 +76,30 @@ func TestAdminNourideUpdateGuardsAndStates(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &st); err != nil || st.State != "NOT_CONFIGURED" || st.Tenants.Ready != 2 {
 		t.Fatalf("unexpected NOT_CONFIGURED view: %+v err=%v", st, err)
 	}
-	if w := admin.send("POST", "/api/admin/nouride-update", `{}`, sameOriginHdr); w.Code != http.StatusServiceUnavailable || errCode(t, w.Body.Bytes()) != "PROVISIONER_UNAVAILABLE" {
+	if w := admin.send("POST", "/api/admin/runtime-update", `{}`, sameOriginHdr); w.Code != http.StatusServiceUnavailable || errCode(t, w.Body.Bytes()) != "PROVISIONER_UNAVAILABLE" {
 		t.Fatalf("POST NOT_CONFIGURED = %d %s", w.Code, w.Body.String())
 	}
 
 	// UNSUPPORTED and UNAVAILABLE states.
 	upd := &fakeNourideUpdater{statusErr: nouride.ErrUnsupported, pullErr: nouride.ErrUnsupported}
 	h.a.nourideUpdater = upd
-	w = admin.get("/api/admin/nouride-update")
+	w = admin.get("/api/admin/runtime-update")
 	_ = json.Unmarshal(w.Body.Bytes(), &st)
 	if st.State != "UNSUPPORTED" {
 		t.Fatalf("state = %q, want UNSUPPORTED", st.State)
 	}
-	if w := admin.send("POST", "/api/admin/nouride-update", `{}`, sameOriginHdr); w.Code != http.StatusNotImplemented || errCode(t, w.Body.Bytes()) != "UPDATE_UNSUPPORTED" {
+	if w := admin.send("POST", "/api/admin/runtime-update", `{}`, sameOriginHdr); w.Code != http.StatusNotImplemented || errCode(t, w.Body.Bytes()) != "UPDATE_UNSUPPORTED" {
 		t.Fatalf("POST UNSUPPORTED = %d %s", w.Code, w.Body.String())
 	}
 
 	upd.statusErr = errors.New("boom")
 	upd.pullErr = errors.New("pull boom")
-	w = admin.get("/api/admin/nouride-update")
+	w = admin.get("/api/admin/runtime-update")
 	_ = json.Unmarshal(w.Body.Bytes(), &st)
 	if st.State != "UNAVAILABLE" {
 		t.Fatalf("state = %q, want UNAVAILABLE", st.State)
 	}
-	if w := admin.send("POST", "/api/admin/nouride-update", `{}`, sameOriginHdr); w.Code != http.StatusBadGateway || errCode(t, w.Body.Bytes()) != "PROVISIONER_FAILED" {
+	if w := admin.send("POST", "/api/admin/runtime-update", `{}`, sameOriginHdr); w.Code != http.StatusBadGateway || errCode(t, w.Body.Bytes()) != "PROVISIONER_FAILED" {
 		t.Fatalf("POST failed = %d %s", w.Code, w.Body.String())
 	}
 	// Failed pull must not requeue tenants and must write a failed audit row.
@@ -138,7 +138,7 @@ func TestAdminNourideUpdateSuccessRequeuesAndKicks(t *testing.T) {
 		},
 	}
 
-	w := admin.get("/api/admin/nouride-update")
+	w := admin.get("/api/admin/runtime-update")
 	if w.Code != http.StatusOK {
 		t.Fatalf("GET OK = %d %s", w.Code, w.Body.String())
 	}
@@ -148,7 +148,7 @@ func TestAdminNourideUpdateSuccessRequeuesAndKicks(t *testing.T) {
 		t.Fatalf("unexpected OK status: %+v", st)
 	}
 
-	w = admin.send("POST", "/api/admin/nouride-update", `{}`, sameOriginHdr)
+	w = admin.send("POST", "/api/admin/runtime-update", `{}`, sameOriginHdr)
 	if w.Code != http.StatusOK {
 		t.Fatalf("POST OK = %d %s", w.Code, w.Body.String())
 	}
@@ -192,7 +192,7 @@ func TestAdminNourideUpdateRequeuesWhenRequestContextCancelledMidPull(t *testing
 		},
 	}
 
-	req := httptest.NewRequest(http.MethodPost, "/api/admin/nouride-update", nil).WithContext(ctx)
+	req := httptest.NewRequest(http.MethodPost, "/api/admin/runtime-update", nil).WithContext(ctx)
 	req.Header.Set("Origin", testOrigin)
 	for name, val := range admin.cookies {
 		req.AddCookie(&http.Cookie{Name: name, Value: val})

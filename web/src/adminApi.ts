@@ -205,7 +205,7 @@ export function describeAdminCode(code: string, status: number): string {
     case "UPDATE_UNSUPPORTED":
       return "The host provisioner does not support image updates yet. Update the provisioner binary first.";
     case "PROVISIONER_FAILED":
-      return "Could not pull the latest Nouride image from the host provisioner.";
+      return "Could not pull the latest assistant runtime image from the host provisioner.";
     default:
       return "Something went wrong. Nothing was changed that you can rely on: reload to see the current state.";
   }
