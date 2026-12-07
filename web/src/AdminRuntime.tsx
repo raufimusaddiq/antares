@@ -63,7 +63,7 @@ export function RuntimeUpdateCard({
           : "Provisioner unavailable";
 
   return (
-    <section className="notice-card writing-card" aria-labelledby="runtime-h">
+    <section className="notice-card runtime-card" aria-labelledby="runtime-h">
       <h2 id="runtime-h">Assistant runtime</h2>
       <p>
         {status.state === "OK" ? (
