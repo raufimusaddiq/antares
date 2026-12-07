@@ -83,8 +83,12 @@ func (a *Auth) adminNourideUpdate(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	res, err := a.nourideUpdater.PullImage(pctx)
 	if err != nil {
+		outcome := "failed"
+		if errors.Is(err, nouride.ErrUnsupported) {
+			outcome = "unsupported"
+		}
 		rctx, rcancel := context.WithTimeout(context.WithoutCancel(r.Context()), 10*time.Second)
-		_ = store.Audit(rctx, a.db, actor.ID, "nouride.update", "global", "global", "failed", reqID, a.now())
+		_ = store.Audit(rctx, a.db, actor.ID, "nouride.update", "global", "global", outcome, reqID, a.now())
 		rcancel()
 		if errors.Is(err, nouride.ErrUnsupported) {
 			a.apiError(w, r, http.StatusNotImplemented, "UPDATE_UNSUPPORTED", "The host provisioner does not support image updates yet")
@@ -103,7 +107,8 @@ func (a *Auth) adminNourideUpdate(w http.ResponseWriter, r *http.Request) {
 		rctx, rcancel := context.WithTimeout(context.WithoutCancel(r.Context()), 10*time.Second)
 		_ = store.Audit(rctx, a.db, actor.ID, "nouride.update", "global", "global", "failed", reqID, a.now())
 		rcancel()
-		a.adminError(w, r, err)
+		log.Printf("auth: nouride update activated %s but requeue failed: %v", res.ActiveImage, err)
+		a.apiError(w, r, http.StatusBadGateway, "ROLLOUT_FAILED", "The new runtime image is active, but tenants could not be requeued. Retry to finish the rollout.")
 		return
 	}
 	if a.tenants != nil {

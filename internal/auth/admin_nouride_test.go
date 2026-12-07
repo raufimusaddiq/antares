@@ -109,8 +109,11 @@ func TestAdminNourideUpdateGuardsAndStates(t *testing.T) {
 	if n := h.count(`SELECT COUNT(*) FROM users WHERE tenant_status = 'CONFIGURING'`); n != 0 {
 		t.Fatalf("failed pull requeued %d tenants", n)
 	}
-	if n := h.count(`SELECT COUNT(*) FROM audit_log WHERE action = 'nouride.update' AND outcome = 'failed'`); n != 2 {
-		t.Fatalf("failed audit rows = %d, want 2", n)
+	if n := h.count(`SELECT COUNT(*) FROM audit_log WHERE action = 'nouride.update' AND outcome = 'failed'`); n != 1 {
+		t.Fatalf("failed audit rows = %d, want 1", n)
+	}
+	if n := h.count(`SELECT COUNT(*) FROM audit_log WHERE action = 'nouride.update' AND outcome = 'unsupported'`); n != 1 {
+		t.Fatalf("unsupported audit rows = %d, want 1", n)
 	}
 }
 
@@ -170,6 +173,29 @@ func TestAdminNourideUpdateSuccessRequeuesAndKicks(t *testing.T) {
 	}
 	if n := h.count(`SELECT COUNT(*) FROM audit_log WHERE action = 'nouride.update' AND outcome = 'ok'`); n != 1 {
 		t.Fatalf("ok audit rows = %d, want 1", n)
+	}
+}
+
+func TestAdminNourideUpdateReportsActivatedImageWhenRequeueFails(t *testing.T) {
+	h := newHarness(t)
+	admin := h.userIn("adm", "APPROVED", "READY", "ADMIN", true)
+	_ = h.userIn("usr", "APPROVED", "READY", "USER", true)
+	h.a.nourideUpdater = &fakeNourideUpdater{pull: nouride.ImageUpdateResult{
+		PullTarget:  "ghcr.io/nouverse/nouride:latest",
+		ActiveImage: "ghcr.io/nouverse/nouride@sha256:new",
+		ImageID:     "sha256:new",
+		Updated:     true,
+	}}
+	if _, err := h.db.Exec(`DROP TABLE audit_log`); err != nil {
+		t.Fatalf("drop audit_log: %v", err)
+	}
+
+	w := admin.send("POST", "/api/admin/runtime-update", `{}`, sameOriginHdr)
+	if w.Code != http.StatusBadGateway || errCode(t, w.Body.Bytes()) != "ROLLOUT_FAILED" {
+		t.Fatalf("POST with failing requeue = %d %s", w.Code, w.Body.String())
+	}
+	if n := h.count(`SELECT COUNT(*) FROM users WHERE tenant_status = 'READY'`); n != 2 {
+		t.Fatalf("READY count = %d, want 2 (nothing requeued)", n)
 	}
 }
 
