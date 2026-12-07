@@ -57,6 +57,15 @@ describe("capability discovery on the client", () => {
     expect(browser).not.toContain("Available");
   });
 
+  it("an MCP toolset shows the count the server reported, not 0 tools", () => {
+    const inv = parseInventory({
+      ...body,
+      toolsets: [{ name: "mcp:media", status: "available", tools: [], toolCount: 2 }],
+    })!;
+    const row = renderToStaticMarkup(<CapabilitiesTable inv={inv} />).split("<tr>").find((r) => r.includes("mcp:media"))!;
+    expect(row).toContain("2 tools");
+  });
+
   it("is routed and starts in a labelled loading state", () => {
     expect(parseAdminPath("/admin/capabilities")).toEqual({ kind: "capabilities" });
     expect(renderToStaticMarkup(<AdminScreens route={{ kind: "capabilities" }} onNavigate={() => {}} />)).toContain("Loading");

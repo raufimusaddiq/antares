@@ -726,7 +726,7 @@ export function CapabilitiesTable({ inv }: { inv: Inventory }) {
                   <td>
                     <span className={t.available ? "badge" : "badge bad"}>{t.available ? "Available" : "Unsupported"}</span>
                   </td>
-                  <td>{t.available ? `${t.tools.length} tools` : t.reason}</td>
+                  <td>{t.available ? `${t.tools.length || t.toolCount} tools` : t.reason}</td>
                 </tr>
               ))}
             </tbody>

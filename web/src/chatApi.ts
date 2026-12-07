@@ -844,6 +844,8 @@ export interface ToolsetRow {
   available: boolean;
   reason: string;
   tools: string[];
+  /** MCP servers report how many tools they expose, not their names. */
+  toolCount: number;
 }
 
 export interface AgentRuntime {
@@ -900,7 +902,7 @@ export function parseInventory(v: unknown): Inventory | null {
   const o = obj(v);
   if (!o) return null;
   const capabilities = rows(o.capabilities, (r) => (str(r.id) ? { id: str(r.id), label: str(r.label) || str(r.id), available: r.status === "available", reason: str(r.reason) } : null));
-  const toolsets = rows(o.toolsets, (r) => (str(r.name) ? { name: str(r.name), available: r.status === "available", reason: str(r.reason), tools: strings(r.tools) } : null));
+  const toolsets = rows(o.toolsets, (r) => (str(r.name) ? { name: str(r.name), available: r.status === "available", reason: str(r.reason), tools: strings(r.tools), toolCount: typeof r.toolCount === "number" && r.toolCount > 0 ? Math.floor(r.toolCount) : 0 } : null));
   const providers = rows(o.providers, (r) => (str(r.slug) ? { slug: str(r.slug), name: str(r.name) || str(r.slug), models: strings(r.models), totalModels: typeof r.totalModels === "number" ? r.totalModels : 0 } : null));
   const skills = rows(o.skills, (r) => {
     if (!str(r.name)) return null;

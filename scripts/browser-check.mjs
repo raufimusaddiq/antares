@@ -469,6 +469,8 @@ async function mobileLayout(browser) {
       const kept = await page.evaluate(() => document.activeElement?.id === "search-input" && Boolean([...document.querySelectorAll("button")].find((b) => b.getAttribute("aria-label") === "Close sidebar")));
       check(`mobile layout ${w}px, search input stays focused in drawer with Close sidebar`, kept);
     }
+    const m = await page.evaluate(measure);
+    check(`mobile layout ${w}px, the open drawer keeps its search and blog row inside it`, m.drawerClipped.length === 0, m.drawerClipped.join(", "));
     await page.getByRole("button", { name: "Close sidebar" }).click();
     await page.setViewportSize({ width: w, height: h });
     await page.waitForTimeout(150);

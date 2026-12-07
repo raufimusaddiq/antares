@@ -47,12 +47,13 @@ describe("the phone layout keeps the composer and drawer inside the visible area
     expect(css).toMatch(/\.chat-app \.side \.search \{ width: 100%; max-width: 100%; \}/);
   });
   it("keeps the phone composer bar to one row when the controls fit, instead of wrapping mid-row", () => {
-    expect(css).toMatch(/\.composer-bar-left \{ display: flex; flex-wrap: nowrap; align-items: center; gap: 0\.125rem;/);
+    expect(css).toMatch(/\.composer-bar-left \{ display: flex; flex-wrap: nowrap; align-items: center; gap: 0\.25rem;/);
     expect(css).toMatch(/\.composer-bar-right \{[^}]*margin-left: auto;/);
   });
 });
 
-describe("assets obey img-src 'self'", () => {  it("references only same-origin files that exist, never a data: URI", () => {
+describe("assets obey img-src 'self'", () => {
+  it("references only same-origin files that exist, never a data: URI", () => {
     expect(css).not.toMatch(/url\(\s*["']?data:/);
     const urls = [...css.matchAll(/url\(\s*["']?([^"')]+)["']?\s*\)/g)].map((m) => m[1]);
     expect(urls.length).toBeGreaterThan(10);
