@@ -38,8 +38,21 @@ describe("flat surfaces, no glass", () => {
   });
 });
 
-describe("assets obey img-src 'self'", () => {
-  it("references only same-origin files that exist, never a data: URI", () => {
+describe("the phone layout keeps the composer and drawer inside the visible area", () => {
+  it("drops the home-indicator inset while the iOS keyboard is up (the visual viewport already ends there)", () => {
+    expect(css).toMatch(/:root\[data-keyboard="open"\] \.chat-app \{ padding-bottom: 0; \}/);
+    expect(css).toMatch(/:root\[data-keyboard="open"\] \.composer \{ margin-bottom: 0\.375rem; \}/);
+  });
+  it("does not let the wide-window search width spill out of the phone drawer", () => {
+    expect(css).toMatch(/\.chat-app \.side \.search \{ width: 100%; max-width: 100%; \}/);
+  });
+  it("keeps the phone composer bar to one row when the controls fit, instead of wrapping mid-row", () => {
+    expect(css).toMatch(/\.composer-bar-left \{ display: flex; flex-wrap: nowrap; align-items: center; gap: 0\.125rem;/);
+    expect(css).toMatch(/\.composer-bar-right \{[^}]*margin-left: auto;/);
+  });
+});
+
+describe("assets obey img-src 'self'", () => {  it("references only same-origin files that exist, never a data: URI", () => {
     expect(css).not.toMatch(/url\(\s*["']?data:/);
     const urls = [...css.matchAll(/url\(\s*["']?([^"')]+)["']?\s*\)/g)].map((m) => m[1]);
     expect(urls.length).toBeGreaterThan(10);
@@ -156,6 +169,87 @@ describe("the Settings dialog keeps one size across its tabs", () => {
   });
   it("hides the closed dialog, which the flex display would otherwise keep on screen", () => {
     expect(css.match(/\.settings-dialog:not\(\[open\]\) \{[^}]*\}/)?.[0]).toMatch(/display:\s*none/);
+  });
+});
+
+// One size scale (docs/design/antares.figcraft): 52 hand-picked font sizes and 13 control heights became these steps.
+// The checks below are deliberately narrow: a new literal is a decision to add a step, and it has to be made here.
+describe("one size scale", () => {
+  const rules = css.replace(/\/\*[\s\S]*?\*\//g, "").replace(/@media print \{[\s\S]*?\n\}\n/, "");
+  const declared = (prop: string) => [...rules.matchAll(new RegExp(`${prop}\\s*:\\s*([^;}]+)`, "g"))].map((m) => m[1].trim());
+
+  it("draws type from the scale, never from a one-off size", () => {
+    const allowed = /^var\(--fs-[a-z-]+\)$|^(inherit|0\.88em|0\.85em|112\.5%|125%)$/;
+    const off = declared("font-size").filter((v) => !allowed.test(v));
+    expect(off, `font-size literals outside the scale: ${off.join(", ")}`).toEqual([]);
+  });
+
+  it("gives every control one of the three heights", () => {
+    // Bars and multi-line boxes are not controls: the top bar, the page shells, and the notes/textarea bodies.
+    const allowed = /^var\(--ctl-(sm|md|lg)\)$|^(0|100dvh|100vh|50vh|1\.2em|3\.25rem|4rem|5rem)$/;
+    const off = declared("min-height").filter((v) => !allowed.test(v));
+    expect(off, `min-height literals outside the scale: ${off.join(", ")}`).toEqual([]);
+  });
+
+  it("draws corners from the design file's four radius steps", () => {
+    const step = "var\\(--r-(xs|sm|md|lg|pill)\\)|50%|0";
+    const allowed = new RegExp(`^(${step})( (${step}))*$`);
+    const off = declared("border-radius").filter((v) => !allowed.test(v));
+    expect(off, `border-radius literals outside the scale: ${off.join(", ")}`).toEqual([]);
+  });
+
+  it("keeps padding, margin and gap on the 2px grid", () => {
+    const off: string[] = [];
+    for (const prop of ["padding", "padding-inline", "padding-block", "margin", "margin-inline", "margin-block", "gap", "row-gap", "column-gap"]) {
+      for (const value of declared(prop)) {
+        for (const part of value.split(/\s+/)) {
+          const m = /^-?([\d.]+)rem$/.exec(part);
+          if (m && Math.abs((Number(m[1]) * 16) % 2) > 1e-9) off.push(`${prop}: ${value}`);
+        }
+      }
+    }
+    expect(off, `spacing off the 2px grid: ${off.join(", ")}`).toEqual([]);
+  });
+
+  it("never styles one top-level selector twice with the same property", () => {
+    const seen = new Map<string, Set<string>>();
+    const repeats: string[] = [];
+    const stack: string[] = [];
+    let sel = "";
+    for (let i = 0; i < rules.length; i++) {
+      const ch = rules[i];
+      if (ch === "{") {
+        const head = sel.trim();
+        sel = "";
+        if (head.startsWith("@")) {
+          stack.push(head);
+          continue;
+        }
+        let depth = 0;
+        let j = i;
+        for (; j < rules.length; j++) {
+          if (rules[j] === "{") depth++;
+          else if (rules[j] === "}" && --depth === 0) break;
+        }
+        // The vendored @tiptap/base rules are copied verbatim and split across blocks on purpose.
+        if (stack.length === 0 && !head.startsWith(".ProseMirror")) {
+          const earlier = seen.get(head) ?? new Set<string>();
+          const here = new Set<string>();
+          for (const decl of rules.slice(i + 1, j).split(";")) {
+            const name = decl.slice(0, decl.indexOf(":")).trim();
+            if (!name || name.startsWith("--")) continue;
+            if (earlier.has(name)) repeats.push(`${head} { ${name} }`);
+            here.add(name);
+          }
+          seen.set(head, new Set([...earlier, ...here]));
+        }
+        i = j;
+      } else if (ch === "}") {
+        stack.pop();
+        sel = "";
+      } else sel += ch;
+    }
+    expect([...new Set(repeats)], `a later rule repeats an earlier one's property: ${[...new Set(repeats)].join(", ")}`).toEqual([]);
   });
 });
 
