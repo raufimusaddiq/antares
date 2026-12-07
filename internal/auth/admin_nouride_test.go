@@ -1,0 +1,166 @@
+package auth
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"sync"
+	"testing"
+
+	"github.com/raufimusaddiq/antares/internal/nouride"
+)
+
+type fakeNourideUpdater struct {
+	status    nouride.ImageStatus
+	statusErr error
+	pull      nouride.ImageUpdateResult
+	pullErr   error
+}
+
+func (f *fakeNourideUpdater) ImageStatus(context.Context) (nouride.ImageStatus, error) {
+	return f.status, f.statusErr
+}
+
+func (f *fakeNourideUpdater) PullImage(context.Context) (nouride.ImageUpdateResult, error) {
+	return f.pull, f.pullErr
+}
+
+type fakeTenants struct {
+	mu     sync.Mutex
+	kicked []string
+}
+
+func (f *fakeTenants) Kick(userID string) {
+	f.mu.Lock()
+	f.kicked = append(f.kicked, userID)
+	f.mu.Unlock()
+}
+
+func TestAdminNourideUpdateGuardsAndStates(t *testing.T) {
+	h := newHarness(t)
+	admin := h.userIn("adm", "APPROVED", "READY", "ADMIN", true)
+	user := h.userIn("usr", "APPROVED", "READY", "USER", true)
+	anon := h.browser()
+
+	for name, b := range map[string]*browser{"ordinary user": user, "anonymous": anon} {
+		if w := b.get("/api/admin/nouride-update"); w.Code != http.StatusForbidden && w.Code != http.StatusUnauthorized {
+			t.Errorf("%s GET = %d", name, w.Code)
+		}
+		if w := b.send("POST", "/api/admin/nouride-update", `{}`, sameOriginHdr); w.Code != http.StatusForbidden && w.Code != http.StatusUnauthorized {
+			t.Errorf("%s POST = %d", name, w.Code)
+		}
+	}
+
+	if w := admin.send("POST", "/api/admin/nouride-update", `{}`, map[string]string{
+		"Content-Type": "application/json",
+		"Origin":       "https://evil.example",
+	}); w.Code != http.StatusForbidden {
+		t.Errorf("cross-origin POST = %d, want 403", w.Code)
+	}
+	if w := admin.send("POST", "/api/admin/nouride-update", `{"image":"evil/img"}`, sameOriginHdr); w.Code != http.StatusBadRequest {
+		t.Errorf("unknown field POST = %d, want 400", w.Code)
+	}
+
+	// nil updater -> NOT_CONFIGURED on GET, 503 PROVISIONER_UNAVAILABLE on POST.
+	w := admin.get("/api/admin/nouride-update")
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET NOT_CONFIGURED = %d %s", w.Code, w.Body.String())
+	}
+	var st adminNourideStatusView
+	if err := json.Unmarshal(w.Body.Bytes(), &st); err != nil || st.State != "NOT_CONFIGURED" || st.Tenants.Ready != 2 {
+		t.Fatalf("unexpected NOT_CONFIGURED view: %+v err=%v", st, err)
+	}
+	if w := admin.send("POST", "/api/admin/nouride-update", `{}`, sameOriginHdr); w.Code != http.StatusServiceUnavailable || errCode(t, w.Body.Bytes()) != "PROVISIONER_UNAVAILABLE" {
+		t.Fatalf("POST NOT_CONFIGURED = %d %s", w.Code, w.Body.String())
+	}
+
+	// UNSUPPORTED and UNAVAILABLE states.
+	upd := &fakeNourideUpdater{statusErr: nouride.ErrUnsupported, pullErr: nouride.ErrUnsupported}
+	h.a.nourideUpdater = upd
+	w = admin.get("/api/admin/nouride-update")
+	_ = json.Unmarshal(w.Body.Bytes(), &st)
+	if st.State != "UNSUPPORTED" {
+		t.Fatalf("state = %q, want UNSUPPORTED", st.State)
+	}
+	if w := admin.send("POST", "/api/admin/nouride-update", `{}`, sameOriginHdr); w.Code != http.StatusNotImplemented || errCode(t, w.Body.Bytes()) != "UPDATE_UNSUPPORTED" {
+		t.Fatalf("POST UNSUPPORTED = %d %s", w.Code, w.Body.String())
+	}
+
+	upd.statusErr = errors.New("boom")
+	upd.pullErr = errors.New("pull boom")
+	w = admin.get("/api/admin/nouride-update")
+	_ = json.Unmarshal(w.Body.Bytes(), &st)
+	if st.State != "UNAVAILABLE" {
+		t.Fatalf("state = %q, want UNAVAILABLE", st.State)
+	}
+	if w := admin.send("POST", "/api/admin/nouride-update", `{}`, sameOriginHdr); w.Code != http.StatusBadGateway || errCode(t, w.Body.Bytes()) != "PROVISIONER_FAILED" {
+		t.Fatalf("POST failed = %d %s", w.Code, w.Body.String())
+	}
+	// Failed pull must not requeue tenants and must write a failed audit row.
+	if n := h.count(`SELECT COUNT(*) FROM users WHERE tenant_status = 'CONFIGURING'`); n != 0 {
+		t.Fatalf("failed pull requeued %d tenants", n)
+	}
+	if n := h.count(`SELECT COUNT(*) FROM audit_log WHERE action = 'nouride.update' AND outcome = 'failed'`); n != 2 {
+		t.Fatalf("failed audit rows = %d, want 2", n)
+	}
+}
+
+func TestAdminNourideUpdateSuccessRequeuesAndKicks(t *testing.T) {
+	h := newHarness(t)
+	admin := h.userIn("adm", "APPROVED", "READY", "ADMIN", true)
+	_ = h.userIn("usr", "APPROVED", "READY", "USER", true)
+	_ = h.userIn("pend", "PENDING", "UNPROVISIONED", "USER", false)
+
+	ft := &fakeTenants{}
+	h.a.tenants = ft
+	h.a.nourideUpdater = &fakeNourideUpdater{
+		status: nouride.ImageStatus{
+			PullTarget:  "ghcr.io/nouverse/nouride:latest",
+			ActiveImage: "ghcr.io/nouverse/nouride@sha256:old",
+			ImageID:     "sha256:old",
+			Digest:      "ghcr.io/nouverse/nouride@sha256:old",
+			CreatedAt:   "2026-12-01T00:00:00Z",
+			Containers:  nouride.ContainerSummary{Total: 2, Running: 2, UpToDate: 2, Outdated: 0},
+		},
+		pull: nouride.ImageUpdateResult{
+			PullTarget:  "ghcr.io/nouverse/nouride:latest",
+			ActiveImage: "ghcr.io/nouverse/nouride@sha256:new",
+			ImageID:     "sha256:new",
+			Digest:      "ghcr.io/nouverse/nouride@sha256:new",
+			CreatedAt:   "2026-12-07T12:00:00Z",
+			Updated:     true,
+		},
+	}
+
+	w := admin.get("/api/admin/nouride-update")
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET OK = %d %s", w.Code, w.Body.String())
+	}
+	var st adminNourideStatusView
+	_ = json.Unmarshal(w.Body.Bytes(), &st)
+	if st.State != "OK" || st.Containers == nil || st.Containers.Total != 2 || st.Tenants.Ready != 2 {
+		t.Fatalf("unexpected OK status: %+v", st)
+	}
+
+	w = admin.send("POST", "/api/admin/nouride-update", `{}`, sameOriginHdr)
+	if w.Code != http.StatusOK {
+		t.Fatalf("POST OK = %d %s", w.Code, w.Body.String())
+	}
+	var res adminNourideUpdateView
+	if err := json.Unmarshal(w.Body.Bytes(), &res); err != nil {
+		t.Fatalf("decode update view: %v", err)
+	}
+	if !res.Updated || res.Reverifying != 2 || res.ActiveImage != "ghcr.io/nouverse/nouride@sha256:new" {
+		t.Fatalf("unexpected update view: %+v", res)
+	}
+	if n := h.count(`SELECT COUNT(*) FROM users WHERE tenant_status = 'CONFIGURING'`); n != 2 {
+		t.Fatalf("CONFIGURING count = %d, want 2", n)
+	}
+	if len(ft.kicked) != 2 {
+		t.Fatalf("kicked = %v, want 2 user IDs", ft.kicked)
+	}
+	if n := h.count(`SELECT COUNT(*) FROM audit_log WHERE action = 'nouride.update' AND outcome = 'ok'`); n != 1 {
+		t.Fatalf("ok audit rows = %d, want 1", n)
+	}
+}

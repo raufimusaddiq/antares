@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -16,6 +17,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -28,7 +30,9 @@ const (
 	DefaultModel          = "gpt-oss-20b"
 	DefaultApprovalsLevel = "careful"
 	opBudget              = 120 * time.Second
+	pullBudget            = 5 * time.Minute
 	writeSlack            = 30 * time.Second
+	imageStateFile        = ".nouride-image"
 )
 
 var (
@@ -185,9 +189,56 @@ func (Credential) GoString() string { return "[redacted credential]" }
 
 // Manager provisions, rotates, stops, and deprovisions per-user Nouride containers.
 type Manager struct {
-	cfg        Config
-	runner     Runner
-	httpClient *http.Client
+	cfg         Config
+	runner      Runner
+	httpClient  *http.Client
+	mu          sync.RWMutex
+	activeImage string
+}
+
+type imageState struct {
+	Configured string `json:"configured"`
+	Active     string `json:"active"`
+}
+
+// ContainerSummary reports aggregate managed Nouride container counts.
+type ContainerSummary struct {
+	Total    int `json:"total"`
+	Running  int `json:"running"`
+	UpToDate int `json:"upToDate"`
+	Outdated int `json:"outdated"`
+}
+
+// ImageStatus describes the active Nouride image and managed container rollouts.
+type ImageStatus struct {
+	PullTarget   string           `json:"pullTarget"`
+	ActiveImage  string           `json:"activeImage"`
+	ImageID      string           `json:"imageId"`
+	Digest       string           `json:"digest"`
+	CreatedAt    string           `json:"createdAt"`
+	Containers   ContainerSummary `json:"containers"`
+}
+
+// ImageUpdateResult is returned by POST /image/update.
+type ImageUpdateResult struct {
+	PullTarget  string `json:"pullTarget"`
+	ActiveImage string `json:"activeImage"`
+	ImageID     string `json:"imageId"`
+	Digest      string `json:"digest"`
+	CreatedAt   string `json:"createdAt"`
+	Updated     bool   `json:"updated"`
+}
+
+func pullTarget(configured string) string {
+	ref := configured
+	if i := strings.IndexByte(ref, '@'); i >= 0 {
+		ref = ref[:i]
+	}
+	lastSlash := strings.LastIndexByte(ref, '/')
+	if !strings.Contains(ref[lastSlash+1:], ":") {
+		return ref + ":latest"
+	}
+	return ref
 }
 
 // NewManager initializes a Manager after validating cfg and creating TenantsDir.
@@ -216,7 +267,24 @@ func NewManager(cfg Config, r Runner, hc *http.Client) (*Manager, error) {
 	probeName := probe.Name()
 	_ = probe.Close()
 	_ = os.Remove(probeName)
-	return &Manager{cfg: cfg, runner: r, httpClient: hc}, nil
+	active := cfg.Image
+	if root, err := os.OpenRoot(cfg.TenantsDir); err == nil {
+		if b, err := root.ReadFile(imageStateFile); err == nil {
+			var st imageState
+			if json.Unmarshal(b, &st) == nil && st.Configured == cfg.Image && st.Active != "" && !strings.ContainsAny(st.Active, " \r\n\t") {
+				active = st.Active
+			}
+		}
+		_ = root.Close()
+	}
+	return &Manager{cfg: cfg, runner: r, httpClient: hc, activeImage: active}, nil
+}
+
+// ActiveImage returns the image reference used for provisioning and recreating tenant containers.
+func (m *Manager) ActiveImage() string {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.activeImage
 }
 
 func (m *Manager) ContainerName(slug string) string {
@@ -232,6 +300,128 @@ func (m *Manager) Reachable(ctx context.Context) bool {
 	defer cancel()
 	_, _, err := m.runner.Run(cctx, "info", "--format", "{{.ServerVersion}}")
 	return err == nil
+}
+
+func (m *Manager) inspectImage(ctx context.Context, ref string) (id, created, digest string, err error) {
+	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	out, _, err := m.runner.Run(cctx, "image", "inspect", "--format", "{{.Id}}|{{.Created}}|{{range .RepoDigests}}{{.}} {{end}}", ref)
+	if err != nil {
+		return "", "", "", err
+	}
+	parts := strings.SplitN(strings.TrimSpace(out), "|", 3)
+	if len(parts) < 2 {
+		return "", "", "", errors.New("unexpected image inspect output")
+	}
+	id = strings.TrimSpace(parts[0])
+	created = strings.TrimSpace(parts[1])
+	if len(parts) == 3 {
+		if fields := strings.Fields(parts[2]); len(fields) > 0 {
+			digest = fields[0]
+		}
+	}
+	return id, created, digest, nil
+}
+
+// ImageStatus reports the active Nouride image and aggregate managed container rollout counts.
+func (m *Manager) ImageStatus(ctx context.Context) (ImageStatus, error) {
+	active := m.ActiveImage()
+	st := ImageStatus{
+		PullTarget:  pullTarget(m.cfg.Image),
+		ActiveImage: active,
+	}
+	if id, created, digest, err := m.inspectImage(ctx, active); err == nil {
+		st.ImageID = id
+		st.CreatedAt = created
+		st.Digest = digest
+	}
+
+	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	out, _, err := m.runner.Run(cctx, "ps", "-a", "--filter", "label=antares.managed=true", "--format", "{{.ID}}")
+	if err != nil {
+		return ImageStatus{}, errors.New("failed to list managed containers")
+	}
+	ids := strings.Fields(out)
+	if len(ids) == 0 {
+		return st, nil
+	}
+
+	ictx, icancel := context.WithTimeout(ctx, 10*time.Second)
+	defer icancel()
+	args := append([]string{"inspect", "--format", "{{.Image}}|{{.State.Running}}"}, ids...)
+	iout, _, err := m.runner.Run(ictx, args...)
+	if err != nil {
+		return ImageStatus{}, errors.New("failed to inspect managed containers")
+	}
+	for _, line := range strings.Split(strings.TrimSpace(iout), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		parts := strings.SplitN(line, "|", 2)
+		if len(parts) != 2 {
+			continue
+		}
+		st.Containers.Total++
+		if parts[1] == "true" {
+			st.Containers.Running++
+		}
+		if st.ImageID != "" && parts[0] == st.ImageID {
+			st.Containers.UpToDate++
+		} else {
+			st.Containers.Outdated++
+		}
+	}
+	return st, nil
+}
+
+// PullImage pulls the configured Nouride pull target, persists its resolved digest, and activates it.
+func (m *Manager) PullImage(ctx context.Context) (ImageUpdateResult, error) {
+	prevActive := m.ActiveImage()
+	prevID, _, _, _ := m.inspectImage(ctx, prevActive)
+
+	target := pullTarget(m.cfg.Image)
+	pctx, cancel := context.WithTimeout(ctx, pullBudget)
+	defer cancel()
+	if _, _, err := m.runner.Run(pctx, "pull", target); err != nil {
+		return ImageUpdateResult{}, errors.New("failed to pull nouride image")
+	}
+
+	imageID, created, digest, err := m.inspectImage(ctx, target)
+	if err != nil || imageID == "" {
+		return ImageUpdateResult{}, errors.New("failed to inspect pulled nouride image")
+	}
+	nextActive := digest
+	if nextActive == "" {
+		nextActive = target
+	}
+
+	root, err := os.OpenRoot(m.cfg.TenantsDir)
+	if err != nil {
+		return ImageUpdateResult{}, err
+	}
+	defer root.Close()
+	data, err := json.Marshal(imageState{Configured: m.cfg.Image, Active: nextActive})
+	if err != nil {
+		return ImageUpdateResult{}, err
+	}
+	if err := writeRootFileAtomic(root, imageStateFile, append(data, '\n'), 0o640); err != nil {
+		return ImageUpdateResult{}, fmt.Errorf("persist active image: %w", err)
+	}
+
+	m.mu.Lock()
+	m.activeImage = nextActive
+	m.mu.Unlock()
+
+	return ImageUpdateResult{
+		PullTarget:  target,
+		ActiveImage: nextActive,
+		ImageID:     imageID,
+		Digest:      digest,
+		CreatedAt:   created,
+		Updated:     imageID != "" && imageID != prevID,
+	}, nil
 }
 
 func (m *Manager) Exists(ctx context.Context, slug string) (bool, error) {
@@ -428,7 +618,7 @@ func (m *Manager) startContainer(ctx context.Context, slug string, pol ResolvedP
 		}
 		args = append(args, "-e", "MEDIA_MCP_TOKEN="+mcpTok)
 	}
-	args = append(args, m.cfg.Image)
+	args = append(args, m.ActiveImage())
 
 	cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
@@ -554,7 +744,7 @@ func (m *Manager) reclaimTenantDir(ctx context.Context, slug string) error {
 	defer cancel()
 	target := filepath.Join(m.cfg.TenantsDir, slug)
 	chownArg := fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid())
-	_, _, err := m.runner.Run(cctx, "run", "--rm", "--entrypoint", "chown", "-v", target+":/target", m.cfg.Image, "-R", chownArg, "/target")
+	_, _, err := m.runner.Run(cctx, "run", "--rm", "--entrypoint", "chown", "-v", target+":/target", m.ActiveImage(), "-R", chownArg, "/target")
 	return err
 }
 
@@ -574,7 +764,7 @@ func (m *Manager) removeTenantDir(ctx context.Context, slug string) error {
 		cctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 		defer cancel()
 		target := filepath.Join(m.cfg.TenantsDir, slug)
-		_, _, derr := m.runner.Run(cctx, "run", "--rm", "--entrypoint", "sh", "-v", target+":/cleanup", m.cfg.Image, "-c", "rm -rf /cleanup/* /cleanup/.[!.]* /cleanup/..?* 2>/dev/null || true")
+		_, _, derr := m.runner.Run(cctx, "run", "--rm", "--entrypoint", "sh", "-v", target+":/cleanup", m.ActiveImage(), "-c", "rm -rf /cleanup/* /cleanup/.[!.]* /cleanup/..?* 2>/dev/null || true")
 		if derr != nil {
 			return errors.New("failed to clean tenant directory")
 		}

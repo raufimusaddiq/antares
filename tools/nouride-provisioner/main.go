@@ -9,6 +9,7 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
+	"io"
 	"log"
 	"net/http"
 	"os"
@@ -38,6 +39,8 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("POST /stop", s.auth(s.stop))
 	mux.HandleFunc("POST /deprovision", s.auth(s.deprovision))
 	mux.HandleFunc("POST /exists", s.auth(s.exists))
+	mux.HandleFunc("GET /image", s.auth(s.imageStatus))
+	mux.HandleFunc("POST /image/update", s.auth(s.imageUpdate))
 	return mux
 }
 
@@ -203,6 +206,48 @@ func (s *server) exists(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"profile": slug, "exists": present})
+}
+
+func (s *server) imageStatus(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	st, err := s.mgr.ImageStatus(ctx)
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, st)
+}
+
+func (s *server) imageUpdate(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 2048)
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	var body struct{}
+	if err := dec.Decode(&body); err != nil && !errors.Is(err, io.EOF) {
+		writeErr(w, http.StatusBadRequest, "invalid request body")
+		return
+	} else if err == nil {
+		if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
+			writeErr(w, http.StatusBadRequest, "invalid request body")
+			return
+		}
+	}
+
+	s.mu.Lock()
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), pullBudget)
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(pullBudget + writeSlack))
+	defer func() {
+		cancel()
+		s.mu.Unlock()
+	}()
+
+	res, err := s.mgr.PullImage(ctx)
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {

@@ -215,6 +215,7 @@ func run() error {
 		Catalogue:       chatCat,
 		MediaCatalogue:  mediaCat,
 		MediaModelsSync: mediaSync,
+		NourideUpdater:  helper,
 	})
 	if err != nil {
 		return err

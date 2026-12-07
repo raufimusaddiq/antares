@@ -200,6 +200,12 @@ export function describeAdminCode(code: string, status: number): string {
       return "Too many requests. Wait a moment and try again.";
     case "INVALID_REQUEST":
       return "The server refused that request. The reason may be too long or contain control characters.";
+    case "PROVISIONER_UNAVAILABLE":
+      return "The host provisioner is not configured on this server.";
+    case "UPDATE_UNSUPPORTED":
+      return "The host provisioner does not support image updates yet. Update the provisioner binary first.";
+    case "PROVISIONER_FAILED":
+      return "Could not pull the latest Nouride image from the host provisioner.";
     default:
       return "Something went wrong. Nothing was changed that you can rely on: reload to see the current state.";
   }

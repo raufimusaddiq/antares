@@ -1,0 +1,85 @@
+// @vitest-environment jsdom
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { NourideUpdateCard } from "./AdminNouride";
+import { parseNourideStatus, parseNourideUpdateResult, type NourideStatus } from "./adminNourideApi";
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+const okStatus = (over: Partial<NourideStatus> = {}): NourideStatus => ({
+  state: "OK",
+  pullTarget: "ghcr.io/nouverse/nouride:latest",
+  activeImage: "ghcr.io/nouverse/nouride@sha256:0123456789abcdef0123456789abcdef",
+  imageId: "sha256:111122223333444455556666",
+  digest: "ghcr.io/nouverse/nouride@sha256:0123456789abcdef0123456789abcdef",
+  createdAt: "2026-12-07T10:00:00Z",
+  containers: { total: 4, running: 4, upToDate: 4, outdated: 0 },
+  tenants: { ready: 4, configuring: 0, failed: 0, unprovisioned: 1 },
+  ...over,
+});
+
+describe("Nouride runtime parsers", () => {
+  it("parses valid status and update responses and rejects malformed payloads", () => {
+    expect(parseNourideStatus(okStatus())).not.toBeNull();
+    expect(parseNourideStatus({ state: "OK", tenants: { ready: 1, configuring: 0, failed: 0, unprovisioned: 0 } })).toBeNull();
+    expect(parseNourideStatus({ state: "UNKNOWN", tenants: { ready: 0, configuring: 0, failed: 0, unprovisioned: 0 } })).toBeNull();
+    expect(
+      parseNourideUpdateResult({
+        pullTarget: "ghcr.io/nouverse/nouride:latest",
+        activeImage: "ghcr.io/nouverse/nouride@sha256:abc",
+        imageId: "sha256:999",
+        digest: "ghcr.io/nouverse/nouride@sha256:abc",
+        createdAt: "2026-12-07T12:00:00Z",
+        updated: true,
+        reverifying: 3,
+      })
+    )?.toMatchObject({ updated: true, reverifying: 3 });
+    expect(parseNourideUpdateResult({ updated: "yes", reverifying: 1 })).toBeNull();
+  });
+});
+
+describe("NourideUpdateCard", () => {
+  it("renders status, triggers update, and shows rollout notice", async () => {
+    const trigger = vi.fn().mockResolvedValue({
+      ok: true,
+      value: {
+        pullTarget: "ghcr.io/nouverse/nouride:latest",
+        activeImage: "ghcr.io/nouverse/nouride@sha256:newdigest",
+        imageId: "sha256:99998888777766665555",
+        digest: "ghcr.io/nouverse/nouride@sha256:newdigest",
+        createdAt: "2026-12-07T12:00:00Z",
+        updated: true,
+        reverifying: 4,
+      },
+    });
+    const onRefresh = vi.fn();
+    render(<NourideUpdateCard status={okStatus()} onRefresh={onRefresh} trigger={trigger} />);
+
+    expect(screen.getByText("Up to date")).toBeTruthy();
+    expect(screen.getByText("4/4")).toBeTruthy();
+
+    const btn = screen.getByRole("button", { name: "Pull latest & update all containers" }) as HTMLButtonElement;
+    expect(btn.disabled).toBe(false);
+    fireEvent.click(btn);
+
+    await waitFor(() => expect(trigger).toHaveBeenCalledTimes(1));
+    expect(await screen.findByRole("status")).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toContain("4 accounts are recreating containers");
+  });
+
+  it("disables update button when provisioner is unsupported or unavailable and shows error on failure", async () => {
+    const { rerender } = render(<NourideUpdateCard status={okStatus({ state: "UNSUPPORTED", containers: null })} onRefresh={() => {}} />);
+    expect((screen.getByRole("button", { name: "Pull latest & update all containers" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText("Provisioner outdated")).toBeTruthy();
+
+    const triggerFail = vi.fn().mockResolvedValue({ ok: false, code: "PROVISIONER_FAILED", status: 502 });
+    rerender(<NourideUpdateCard status={okStatus()} onRefresh={() => {}} trigger={triggerFail} />);
+    fireEvent.click(screen.getByRole("button", { name: "Pull latest & update all containers" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("Could not pull the latest Nouride image");
+  });
+});

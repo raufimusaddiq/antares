@@ -67,6 +67,14 @@ type Options struct {
 	MediaCatalogue ModelCatalogue
 	// MediaModelsSync, if set, pushes updated image/video model defaults to the isolated media-mcp service.
 	MediaModelsSync MediaModelsSync
+	// NourideUpdater queries and pulls the Nouride container image on the host provisioner.
+	NourideUpdater NourideUpdater
+}
+
+// NourideUpdater is the host-side provisioner subset used by Admin -> Nouride runtime.
+type NourideUpdater interface {
+	ImageStatus(ctx context.Context) (nouride.ImageStatus, error)
+	PullImage(ctx context.Context) (nouride.ImageUpdateResult, error)
 }
 
 // MediaModelsSync syncs global image and video model defaults to tools/media-mcp.
@@ -110,6 +118,7 @@ type Auth struct {
 	catalogue      ModelCatalogue
 	mediaCatalogue ModelCatalogue
 	mediaSync      MediaModelsSync
+	nourideUpdater NourideUpdater
 }
 
 func New(o Options) (*Auth, error) {
@@ -131,7 +140,7 @@ func New(o Options) (*Auth, error) {
 		return nil, errors.New("request limits must be positive integers")
 	}
 	a := &Auth{limits: newRequestLimits(limits), db: o.DB, ep: o.Endpoints, clientID: o.ClientID, secret: o.ClientSecret,
-		origin: strings.TrimRight(o.PublicOrigin, "/"), client: o.HTTPClient, now: o.Now, flows: newFlowStore(), tenants: o.Tenants, chat: o.Chat, push: o.Push, blog: o.Blog, usage: o.KenariUsage, tools: o.DefaultToolsets, catalogue: o.Catalogue, mediaCatalogue: o.MediaCatalogue, mediaSync: o.MediaModelsSync}
+		origin: strings.TrimRight(o.PublicOrigin, "/"), client: o.HTTPClient, now: o.Now, flows: newFlowStore(), tenants: o.Tenants, chat: o.Chat, push: o.Push, blog: o.Blog, usage: o.KenariUsage, tools: o.DefaultToolsets, catalogue: o.Catalogue, mediaCatalogue: o.MediaCatalogue, mediaSync: o.MediaModelsSync, nourideUpdater: o.NourideUpdater}
 	a.blogReads = a.publicBucket(blogReadsPerMinute, "Too many reads; retry later")
 	a.blogImages = a.publicBucket(blogImagesPerMinute, "Too many image reads; retry later")
 	a.ver = &verifier{ep: o.Endpoints, clientID: o.ClientID, client: o.HTTPClient, now: o.Now}

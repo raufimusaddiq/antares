@@ -28,6 +28,8 @@ import {
 import { getCapabilities, type Inventory } from "./chatApi";
 import { WritingRulesCard } from "./AdminWriting";
 import { getWritingRules } from "./adminWritingApi";
+import { NourideUpdateCard } from "./AdminNouride";
+import { getNourideStatus } from "./adminNourideApi";
 import { userPath, type AdminRoute } from "./route";
 import { AdminPostScreen, AdminPostsScreen } from "./AdminPosts";
 import { AdminModelsScreen } from "./AdminModels";
@@ -747,10 +749,18 @@ export function CapabilitiesScreen() {
   const [tools, reloadTools] = useLoad((s) => getToolPolicy(s), "tool-policy");
   const [media, reloadMedia] = useLoad((s) => getMediaModels(s), "media-models");
   const [writing, reloadWriting] = useLoad((s) => getWritingRules(s), "writing-rules");
+  const [nouride, reloadNouride] = useLoad((s) => getNourideStatus(s), "nouride-update");
   return (
     <section aria-labelledby="caps-page-h">
       <h1 id="caps-page-h">Capabilities</h1>
-      <p className="label">What the assistant backend reports, and the three choices every account's assistant follows.</p>
+      <p className="label">What the assistant backend reports, and the choices every account's assistant follows.</p>
+      {nouride.kind === "loading" ? (
+        <Loading what="Nouride runtime" />
+      ) : nouride.kind === "forbidden" ? null : nouride.kind === "error" ? (
+        <Problem message={nouride.message} onRetry={reloadNouride} />
+      ) : (
+        <NourideUpdateCard status={nouride.value} onRefresh={reloadNouride} />
+      )}
       {writing.kind === "loading" ? (
         <Loading what="Writing rules" />
       ) : writing.kind === "forbidden" ? null : writing.kind === "error" ? (
