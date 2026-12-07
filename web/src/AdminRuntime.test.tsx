@@ -68,6 +68,7 @@ describe("RuntimeUpdateCard", () => {
     await waitFor(() => expect(trigger).toHaveBeenCalledTimes(1));
     expect(await screen.findByRole("status")).toBeTruthy();
     expect(screen.getByRole("status").textContent).toContain("4 accounts are recreating containers");
+    expect(onRefresh).toHaveBeenCalled();
   });
 
   it("disables update button when provisioner is unsupported or unavailable and shows error on failure", async () => {

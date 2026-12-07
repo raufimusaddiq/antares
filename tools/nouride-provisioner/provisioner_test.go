@@ -593,6 +593,22 @@ func TestPullTargetAndImageLifecycle(t *testing.T) {
 		t.Fatalf("expected updated=false on unchanged image, got %+v", res2)
 	}
 
+	// A previous image that is no longer inspectable still reports a real change.
+	srv.mgr.mu.Lock()
+	srv.mgr.activeImage = "ghcr.io/nouverse/nouride@sha256:gone"
+	srv.mgr.mu.Unlock()
+	pulledID = "sha256:new333"
+	pulledDigest = "ghcr.io/nouverse/nouride@sha256:newdigest3"
+	recGone := doReq(t, h, http.MethodPost, "/image/update", testProvToken, `{}`)
+	if recGone.Code != http.StatusOK {
+		t.Fatalf("POST /image/update with missing previous = %d %s", recGone.Code, recGone.Body.String())
+	}
+	var resGone ImageUpdateResult
+	_ = json.Unmarshal(recGone.Body.Bytes(), &resGone)
+	if !resGone.Updated {
+		t.Fatalf("expected updated=true when the previous image is gone, got %+v", resGone)
+	}
+
 	// Provision uses the new active image.
 	fr.handlers["inspect"] = func(args []string) (string, string, error) {
 		return "", "not found", errors.New("not found")

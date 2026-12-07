@@ -47,6 +47,7 @@ export function RuntimeUpdateCard({
         ? `Pulled new assistant runtime image (${shortRef(r.value.imageId)}). ${who} recreating containers; each one's chat pauses for about a minute.`
         : `Image is already up to date (${shortRef(r.value.imageId)}). ${who} recreating and re-checking containers.`
     );
+    onRefresh();
   };
 
   const c = status.containers;

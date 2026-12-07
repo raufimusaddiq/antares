@@ -99,6 +99,10 @@ func (a *Auth) adminNourideUpdate(w http.ResponseWriter, r *http.Request) {
 	defer wcancel()
 	ids, err := store.RequeueAllTenantsForUpdate(wctx, a.db, actor.ID, reqID, a.now())
 	if err != nil {
+		// The host already activated the image; record that the rollout failed even though the requeue transaction rolled back.
+		rctx, rcancel := context.WithTimeout(context.WithoutCancel(r.Context()), 10*time.Second)
+		_ = store.Audit(rctx, a.db, actor.ID, "nouride.update", "global", "global", "failed", reqID, a.now())
+		rcancel()
 		a.adminError(w, r, err)
 		return
 	}

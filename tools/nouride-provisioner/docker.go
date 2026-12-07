@@ -385,7 +385,6 @@ func (m *Manager) ImageStatus(ctx context.Context) (ImageStatus, error) {
 // PullImage pulls the configured Nouride pull target, persists its resolved digest, and activates it.
 func (m *Manager) PullImage(ctx context.Context) (ImageUpdateResult, error) {
 	prevActive := m.ActiveImage()
-	prevID, _, _, _ := m.inspectImage(ctx, prevActive)
 
 	target := pullTarget(m.cfg.Image)
 	pctx, cancel := context.WithTimeout(ctx, pullCommandBudget)
@@ -426,7 +425,7 @@ func (m *Manager) PullImage(ctx context.Context) (ImageUpdateResult, error) {
 		ImageID:     imageID,
 		Digest:      digest,
 		CreatedAt:   created,
-		Updated:     imageID != "" && prevID != "" && imageID != prevID,
+		Updated:     nextActive != prevActive,
 	}, nil
 }
 
