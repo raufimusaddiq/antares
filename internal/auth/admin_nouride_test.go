@@ -24,9 +24,12 @@ func (f *fakeNourideUpdater) ImageStatus(context.Context) (nouride.ImageStatus, 
 	return f.status, f.statusErr
 }
 
-func (f *fakeNourideUpdater) PullImage(context.Context) (nouride.ImageUpdateResult, error) {
+func (f *fakeNourideUpdater) PullImage(ctx context.Context) (nouride.ImageUpdateResult, error) {
 	if f.onPull != nil {
 		f.onPull()
+	}
+	if err := ctx.Err(); err != nil {
+		return nouride.ImageUpdateResult{}, &nouride.Failure{Class: nouride.ErrRetryable, Detail: "pull cancelled"}
 	}
 	return f.pull, f.pullErr
 }

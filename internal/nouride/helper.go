@@ -252,7 +252,7 @@ func (h *Helper) ImageStatus(ctx context.Context) (ImageStatus, error) {
 	return out, nil
 }
 
-// PullImage calls POST /image/update on nouride-provisioner with a 5-minute timeout.
+// PullImage calls POST /image/update on nouride-provisioner with the pull timeout.
 func (h *Helper) PullImage(ctx context.Context) (ImageUpdateResult, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, h.base.String()+"/image/update", bytes.NewReader([]byte("{}")))
 	if err != nil {

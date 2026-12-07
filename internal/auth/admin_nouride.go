@@ -79,7 +79,7 @@ func (a *Auth) adminNourideUpdate(w http.ResponseWriter, r *http.Request) {
 	actor, _ := UserFrom(r.Context())
 	reqID := newRequestID()
 
-	pctx, cancel := context.WithTimeout(r.Context(), nouride.PullTimeout)
+	pctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), nouride.PullTimeout)
 	defer cancel()
 	res, err := a.nourideUpdater.PullImage(pctx)
 	if err != nil {

@@ -786,9 +786,14 @@ type TenantCounts struct {
 	Unprovisioned int `json:"unprovisioned"`
 }
 
-// TenantStatusCounts returns aggregate tenant_status counts for APPROVED accounts.
+// TenantStatusCounts returns aggregate tenant_status counts for APPROVED accounts whose READY or FAILED
+// status is backed by a tenant binding, the same predicate requeueTenants uses.
 func TenantStatusCounts(ctx context.Context, db *sql.DB) (TenantCounts, error) {
-	rows, err := db.QueryContext(ctx, `SELECT tenant_status, COUNT(*) FROM users WHERE approval_status = 'APPROVED' GROUP BY tenant_status`)
+	rows, err := db.QueryContext(ctx, `SELECT u.tenant_status, COUNT(*) FROM users u
+		LEFT JOIN tenant_bindings b ON b.user_id = u.id
+		WHERE u.approval_status = 'APPROVED'
+		  AND (u.tenant_status IN ('CONFIGURING','UNPROVISIONED') OR b.user_id IS NOT NULL)
+		GROUP BY u.tenant_status`)
 	if err != nil {
 		return TenantCounts{}, err
 	}

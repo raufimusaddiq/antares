@@ -426,7 +426,7 @@ func (m *Manager) PullImage(ctx context.Context) (ImageUpdateResult, error) {
 		ImageID:     imageID,
 		Digest:      digest,
 		CreatedAt:   created,
-		Updated:     imageID != "" && imageID != prevID,
+		Updated:     imageID != "" && prevID != "" && imageID != prevID,
 	}, nil
 }
 
