@@ -254,7 +254,9 @@ func excerpt(summary, body string) string {
 	return strings.TrimSpace(string(r[:cut])) + "…"
 }
 
-// docText is every text run of a stored document, in reading order.
+// docText is the body text of a stored document, in reading order. A heading is a label for the text that follows,
+// not the text itself, so it is skipped: a card or a link preview must lead with the body, never "Heading body".
+// A document of headings alone has no body text and reads as empty. Code, quotes and list items are body text.
 func docText(doc string) string {
 	var root node
 	if json.Unmarshal([]byte(doc), &root) != nil {
@@ -263,6 +265,9 @@ func docText(doc string) string {
 	var b strings.Builder
 	var walk func(n node)
 	walk = func(n node) {
+		if n.Type == "heading" {
+			return
+		}
 		if n.Type == "text" {
 			b.WriteString(n.Text + " ")
 		}

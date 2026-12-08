@@ -214,19 +214,30 @@ export function ModelPicker({
   }, [catalog, query, showHidden, choice?.model]);
 
   // The chip beside the composer (#164): the saved model and effort, or the assistant's default named as such.
-  const label =
+  // "Model:" stays in the text (and so the accessible name) as a prefix the phone layout can hide: on a narrow chip
+  // the model name, not the label, must win the space.
+  const name =
     choice === undefined
-      ? "Model"
+      ? ""
       : choice
-        ? `Model: ${choice.model}${choice.reasoningEffort ? ` · ${choice.reasoningEffort} effort` : ""}`
+        ? `${choice.model}${choice.reasoningEffort ? ` · ${choice.reasoningEffort} effort` : ""}`
         : catalog?.default
-          ? `Model: assistant default (${catalog.default.model})`
-          : "Model: assistant default";
+          ? `assistant default (${catalog.default.model})`
+          : "assistant default";
   const current = catalog?.providers.flatMap((p) => p.models).find((m) => m.id === choice?.model);
 
   return (
     <details ref={box} className="usage model-picker" onToggle={(e) => e.currentTarget.open && load(true)}>
-      <summary>{label}</summary>
+      <summary>
+        {name ? (
+          <>
+            <span className="model-prefix">Model: </span>
+            {name}
+          </>
+        ) : (
+          "Model"
+        )}
+      </summary>
       {/* A popover above the chip with its own scroll: a long catalogue never pushes the composer off screen. */}
       <div className="model-menu">
       {readFailed && (

@@ -50,6 +50,15 @@ describe("the phone layout keeps the composer and drawer inside the visible area
     expect(css).toMatch(/\.composer-bar-left \{ display: flex; flex-wrap: nowrap; align-items: center; gap: 0\.25rem;/);
     expect(css).toMatch(/\.composer-bar-right \{[^}]*margin-left: auto;/);
   });
+  it("spends the narrow model chip on the model name, keeping 'Model:' only for the accessible name", () => {
+    expect(css).toMatch(/\.composer-bar \.model-picker > summary \.model-prefix \{[^}]*clip: rect\(0 0 0 0\)/);
+  });
+});
+
+describe("the admin search and filter rows", () => {
+  it("leaves a gap between the search box and the filter pills below it", () => {
+    expect(block(".filters {")).toMatch(/margin: 0\.5rem 0 0\.75rem;/);
+  });
 });
 
 describe("assets obey img-src 'self'", () => {

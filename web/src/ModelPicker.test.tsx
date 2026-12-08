@@ -444,6 +444,7 @@ describe("the model chip beside the composer (#164)", () => {
     render(<ModelPicker chatId="A" disabled={false} />);
     await answerGet(d, "/api/chats/A", 0, chatOf("A", { ...mA, reasoningEffort: "high" }));
     await waitFor(() => expect(summary()).toBe("Model: m-reason · high effort"));
+    expect(document.querySelector("summary .model-prefix")?.textContent).toBe("Model: ");
   });
 
   it("calls no saved choice the assistant default, and names it once the catalogue is read", async () => {
