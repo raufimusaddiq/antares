@@ -75,7 +75,7 @@ describe("model and usage beside the composer (#164)", () => {
     api.sendMessage.mockResolvedValue(ok({ runId: "r1", status: "PENDING" }));
 
     render(<Chat email="a@example.test" onSignOut={() => {}} />);
-    const pickerSummary = await screen.findByText(summaryText("Model: assistant default"));
+    const pickerSummary = await screen.findByText(summaryText("Model: Default"));
     fireEvent.click(pickerSummary);
     const radio = await screen.findByRole("radio", { name: /m-reason/ });
     fireEvent.click(radio);

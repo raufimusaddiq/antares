@@ -222,8 +222,8 @@ export function ModelPicker({
       : choice
         ? `${choice.model}${choice.reasoningEffort ? ` · ${choice.reasoningEffort} effort` : ""}`
         : catalog?.default
-          ? `assistant default (${catalog.default.model})`
-          : "assistant default";
+          ? `Default (${catalog.default.model})`
+          : "Default";
   const current = catalog?.providers.flatMap((p) => p.models).find((m) => m.id === choice?.model);
 
   return (
