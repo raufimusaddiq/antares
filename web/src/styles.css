@@ -1455,6 +1455,8 @@ button:where(:not(.openui-root *)):active:not(:disabled) { transform: translateY
 .blog-empty > * { margin-inline: auto; }
 
 .blog-block { margin: 1.5rem 0; padding: 1.125rem; background: var(--card); border: 1px solid var(--hair); border-radius: var(--r-lg); box-shadow: var(--hard-sm); overflow-x: auto; }
+/* The AI-added marker needs to own a line above the block: as an inline box it sat on the program card's border. */
+.blog-block > .chip { display: block; width: fit-content; margin: 0 0 0.75rem; }
 .blog-block-plain { padding: 0.5rem; }
 .blog-sources, .blog-sources-line { margin-top: 0.75rem; font-size: var(--fs-body-sm); }
 .blog-sources ul { margin: 0.5rem 0; padding-left: 1.25rem; }
