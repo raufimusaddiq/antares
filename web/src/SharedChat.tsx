@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { Markdown } from "./Markdown";
+import { AntaresMark } from "./brand/AntaresMark";
 import { MessageBody } from "./MessageBody";
+import { formatDay } from "./format";
 
 interface Shared {
   title: string;
@@ -20,6 +22,15 @@ function parseShared(v: unknown): Shared | null {
 
 /** The address of a shared chat, /s/<token>, or null. */
 export const sharedToken = (path: string): string | null => /^\/s\/([A-Za-z0-9_-]{43})$/.exec(path)?.[1] ?? null;
+
+function SharedBrand() {
+  return (
+    <a className="blog-brand shared-brand" href="/">
+      <AntaresMark />
+      <span>Antares</span>
+    </a>
+  );
+}
 
 /**
  * A chat someone shared by link (#250), read without signing in: the server answers it without looking at a session,
@@ -42,6 +53,7 @@ export function SharedChat({ token }: { token: string }) {
   if (state === "loading")
     return (
       <main className="shared" aria-busy="true">
+        <SharedBrand />
         <p>Loading…</p>
       </main>
     );
@@ -53,17 +65,22 @@ export function SharedChat({ token }: { token: string }) {
     }[state];
     return (
       <main className="shared">
+        <SharedBrand />
         <h1>{head}</h1>
         <p>{body}</p>
+        <p className="shared-foot label">
+          <a href="/">Go to Antares</a>
+        </p>
       </main>
     );
   }
   return (
     <main className="shared">
       <header className="shared-head">
+        <SharedBrand />
         <span className="label">Shared conversation</span>
         <h1>{state.title || "Antares chat"}</h1>
-        <p className="label">A copy made on {state.sharedAt.slice(0, 10)}. Messages after that are not included; images and files were left out.</p>
+        <p className="label">A copy made on {formatDay(state.sharedAt)}. Messages after that are not included; images and files were left out.</p>
       </header>
       {state.turns.map((t, i) => (
         <article key={i} className={`turn ${t.role}`}>

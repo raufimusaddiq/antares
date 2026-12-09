@@ -9,7 +9,7 @@ import Image from "@tiptap/extension-image";
 import { Autosaver, loadLocalCopy, localCopyBase, type SaveState } from "./autosave";
 import { describeBlogError, uploadImage } from "./blogApi";
 import { safeHref } from "./DocView";
-import { formatDay } from "./dates";
+import { formatDay } from "../format";
 import type { DocNode, Post } from "./types";
 
 // The writing surface, from the Editor frames of the design file. It is lazy-loaded (BlogApp) so readers and chat

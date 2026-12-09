@@ -38,7 +38,8 @@ export { Forbidden, when } from "./adminLoad";
 export type { Load } from "./adminLoad";
 import { saveText } from "./chatExport";
 import { AntaresMark } from "./brand/AntaresMark";
-import { QuotaBar, WINDOW_LABELS, grouped } from "./QuotaBar";
+import { QuotaBar, WINDOW_LABELS } from "./QuotaBar";
+import { formatDay, grouped } from "./format";
 
 // ---- load state: every screen renders all four of these ----------------------
 
@@ -522,17 +523,26 @@ export function UserScreen({ id }: { id: string }) {
 
 // ---- audit log ------------------------------------------------------------------
 
-/** An audit row names the account it knows, and keeps its id above the value and in the sub-line, for a copy or a hover. */
+/** An audit row names the account it knows. The id stays in the hover title and, when the row names nobody, as the
+ *  value itself; a named row does not repeat its long id under the name (the email is the useful second line). */
 function AuditPerson({ id, name, email }: { id: string; name: string; email: string }) {
   if (!id) return <span className="mono">—</span>;
   const label = name || email;
-  const under = [email && email !== label ? email : "", id].filter(Boolean).join(" · ");
+  const under = email && email !== label ? email : "";
   return (
     <span className="audit-person" title={id}>
       {label || id}
       {under && <span className="sub mono">{under}</span>}
     </span>
   );
+}
+
+/** The outcome as a badge: the word carries it, the tone reinforces it (mint ok, periwinkle in-between, salmon bad). */
+function AuditOutcome({ outcome }: { outcome: string }) {
+  const o = outcome.toLowerCase();
+  if (o === "ok" || o === "success" || o === "done") return <span className="badge ok">{outcome}</span>;
+  if (o === "pending" || o === "superseded") return <span className="badge hold">{outcome}</span>;
+  return <span className="badge bad">{outcome || "—"}</span>;
 }
 
 export function AuditFilter({ query, onQuery }: { query: string; onQuery: (q: string) => void }) {
@@ -616,7 +626,7 @@ export function AuditTable({ entries, hasOlder, hasNewer, onOlder, onNewer, quer
                   </td>
                   <td role="cell">
                     <span className="cell-label">Outcome</span>
-                    {e.outcome}
+                    <AuditOutcome outcome={e.outcome} />
                   </td>
                   <td role="cell" className="mono">
                     <span className="cell-label">Request</span>
@@ -755,7 +765,7 @@ export function CapabilitiesTable({ inv }: { inv: Inventory }) {
             {inv.runtime.contextWindow !== undefined && (
               <>
                 <dt>Context window</dt>
-                <dd>{inv.runtime.contextWindow.toLocaleString()} tokens</dd>
+                <dd>{grouped(inv.runtime.contextWindow)} tokens</dd>
               </>
             )}
             {inv.runtime.effort && (
@@ -1031,7 +1041,7 @@ const rupiahCents = new Intl.NumberFormat("id-ID", { style: "currency", currency
 /** Kenari reports balance and spend in micro-Rupiah (Rp 1 = 1,000,000); a request costs fractions of a Rupiah, so two decimals are kept. */
 export const microRp = (n: number): string => rupiahCents.format(n / 1_000_000);
 export const wholeRp = (n: number): string => rupiah.format(n);
-const day = (s: number) => new Date(s * 1000).toISOString().slice(0, 10);
+const day = (s: number) => formatDay(new Date(s * 1000).toISOString());
 
 function SectionNote({ s, what }: { s: UsageSection<unknown> | null; what: string }) {
   if (!s) return <p className="label">{what}: not reported.</p>;

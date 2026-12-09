@@ -42,7 +42,7 @@ describe("usage dashboard", () => {
     const { container } = render(<UsageDashboard />);
     expect(asked).toEqual([]);
     open(container);
-    await screen.findByText(/3,000 tokens/);
+    await screen.findByText(/3.000 tokens/);
     expect(asked).toEqual(["/api/me/usage?days=7"]);
     const text = container.textContent ?? "";
     expect(text).toContain("1 with no usage reported");

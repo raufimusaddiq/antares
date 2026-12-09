@@ -6,11 +6,12 @@ import { adminPostPath } from "./route";
 import { DocView } from "./blog/DocView";
 import { publicImageUrl } from "./blog/Public";
 import { mediaUrl } from "./blog/blogApi";
+import { formatDay } from "./format";
 
 // The administrator's Posts screens (specs/004-admin-full-control): published posts, what a visitor could read, take down with a
 // reason, restore. Drafts, later versions, checks and readers are never here: the server does not send them.
 
-const day = (iso: string) => (iso ? iso.slice(0, 10) : "—");
+const day = (iso: string) => (iso ? formatDay(iso) : "—");
 
 const STATES: { id: PostState | ""; label: string }[] = [
   { id: "", label: "All" },

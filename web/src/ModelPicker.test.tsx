@@ -67,7 +67,7 @@ describe("ModelPicker", () => {
     const radios = [...el.querySelectorAll<HTMLInputElement>("input[type=radio]")];
     expect(radios.map((r) => [r.disabled, r.checked])).toEqual([[false, false], [false, true], [false, false], [true, false]]);
     expect(el.textContent).toContain("Context window: unknown"); // never inferred
-    expect(el.textContent).toContain("Context window: 1,000,000 tokens");
+    expect(el.textContent).toContain("Context window: 1.000.000 tokens");
     expect(el.textContent).toContain("Input: text, image");
     expect(el.querySelector("select")).toBeNull(); // m-plain publishes no reasoning levels
     expect(el.textContent).toContain("Service tier: not offered"); // with the reason, never a toggle

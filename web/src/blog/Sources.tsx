@@ -1,4 +1,4 @@
-import { formatDay } from "./dates";
+import { formatDay } from "../format";
 import type { Source } from "./types";
 
 /**

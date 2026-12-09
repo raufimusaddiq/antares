@@ -3,7 +3,7 @@ import { getCapabilities, getPublic, listMyPublishedSlugs, listPublic, mediaUrl 
 import { ReaderProvider, isActive, useReader } from "./readerSession";
 import { LOGIN_URL } from "../api";
 import { AntaresMark } from "../brand/AntaresMark";
-import { formatDay } from "./dates";
+import { formatDay } from "../format";
 import { DocView } from "./DocView";
 import type { PublicPost, PublicSummary } from "./types";
 import { ShareMenu } from "./share/ShareMenu";

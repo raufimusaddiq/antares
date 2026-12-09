@@ -129,7 +129,7 @@ describe("user list", () => {
 
   it("shows role, approval, tenant status and last attempt, and links to the detail", () => {
     const html = list("all");
-    for (const t of ["Admin", "Pending", "Failed", "Ready", "3 attempts", "2026-02-03 04:05 UTC"]) expect(html).toContain(t);
+    for (const t of ["Admin", "Pending", "Failed", "Ready", "3 attempts", "3 Feb 2026, 04:05 UTC"]) expect(html).toContain(t);
     expect(html).toContain(`href="/admin/users/${"b".repeat(32)}"`);
   });
 
@@ -214,7 +214,7 @@ describe("audit log", () => {
 
   it("renders metadata columns and describes the rows actually shown, not an offset range", () => {
     const html = table([entry(1, "2026-03-05T00:00:00Z"), entry(2, "2026-03-04T05:06:07Z")], true, true);
-    for (const t of ["When", "Actor", "Action", "Target", "Outcome", "Request", "2 entries, 2026-03-05 00:00 UTC back to 2026-03-04 05:06 UTC"]) expect(html).toContain(t);
+    for (const t of ["When", "Actor", "Action", "Target", "Outcome", "Request", "2 entries, 5 Mar 2026, 00:00 UTC back to 4 Mar 2026, 05:06 UTC"]) expect(html).toContain(t);
     expect(html).not.toMatch(/Entries \d+–\d+/);
     expect(html).not.toMatch(/disabled="">(Older|Newer)/);
   });
@@ -226,11 +226,22 @@ describe("audit log", () => {
     expect(html).toContain("adm@example.test");
     expect(html).toContain(`title="adm"`);
     expect(html).toContain("Test Person");
-    expect(html).toContain(ID);
+    expect(html).not.toContain(`>${ID}<`);
     expect(html).toContain('class="action"');
     expect(html).toContain('user-table audit-table');
     for (const t of ["When", "Actor", "Action", "Target", "Outcome", "Request"]) expect(html).toContain(`class="cell-label">${t}<`);
     expect(renderToStaticMarkup(<AuditTable entries={[entry(1)]} hasOlder={false} hasNewer={false} onOlder={noop} onNewer={noop} query="approve" onQuery={noop} />)).toContain('id="audit-search"');
+  });
+
+  it("a failed row is badged bad and a global target is named once, not twice", () => {
+    const g = { ...entry(1), action: "nouride.update", targetId: "global", targetName: "", targetEmail: "", outcome: "failed" };
+    const html = table([g], false, false);
+    expect(html).toContain('class="badge bad"');
+    expect(html).toContain(">failed<");
+    expect((html.match(/title="global"/g) ?? []).length).toBe(1);
+    expect((html.match(/>global</g) ?? []).length).toBe(1);
+    const okHtml = table([entry(1)], false, false);
+    expect(okHtml).toContain('class="badge ok"');
   });
 
   it("the newest page cannot go newer; the last page cannot go older; empty says so", () => {
@@ -317,8 +328,8 @@ describe("api calls send the server nothing it must choose", () => {
 });
 
 describe("timestamps", () => {
-  it("are fixed-format UTC, blank is a dash, junk is shown as received", () => {
-    expect(when("2026-01-02T03:04:05Z")).toBe("2026-01-02 03:04 UTC");
+  it("are the day plus UTC time, blank is a dash, junk is shown as received", () => {
+    expect(when("2026-01-02T03:04:05Z")).toBe("2 Jan 2026, 03:04 UTC");
     expect(when("")).toBe("—");
     expect(when("not a date")).toBe("not a date");
   });

@@ -78,8 +78,8 @@ describe("editing own templates", () => {
     fireEvent.change(fields().text, { target: { value: "漢".repeat(3000) } }); // 3000 characters, 9000 bytes
     fireEvent.click(screen.getByRole("button", { name: "Add template" }));
     const alert = await screen.findByRole("alert");
-    expect(alert.textContent).toContain("9,000 bytes");
-    expect(alert.textContent).toContain("8,192 bytes");
+    expect(alert.textContent).toContain("9.000 bytes");
+    expect(alert.textContent).toContain("8.192 bytes");
     expect(alert.textContent).not.toContain("required");
     expect(f).not.toHaveBeenCalled();
   });

@@ -77,7 +77,7 @@ describe("scheduled tasks", () => {
 });
 
 it("shows times in UTC, as the panel says", () => {
-  expect(when("2026-10-27T02:30:00+07:00")).toBe("2026-10-26 19:30 UTC");
+  expect(when("2026-10-27T02:30:00+07:00")).toBe("26 Oct 2026, 19:30 UTC");
   expect(when(null)).toBe("—");
   expect(when("not a time")).toBe("—");
 });

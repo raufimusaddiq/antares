@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { addTemplate, draftBytes, MAX_TEMPLATE_BYTES, removeTemplate, saveTemplate, type OwnTemplate } from "./draftApi";
+import { grouped } from "./format";
 
 // Your own slash templates: add, edit and delete. A template is text the composer inserts for you to
 // edit; choosing one runs nothing. Built-in ones are not listed here and cannot be changed.
@@ -26,7 +27,7 @@ export function Templates({ own, onChange }: { own: OwnTemplate[]; onChange: (l:
     const bytes = draftBytes(body);
     if (bytes > MAX_TEMPLATE_BYTES) {
       // The bound is bytes (a CJK character is 3), and the box counts characters: say the real reason, send nothing.
-      return setMsg(`The text is ${bytes.toLocaleString("en-US")} bytes; the limit is ${MAX_TEMPLATE_BYTES.toLocaleString("en-US")} bytes. Shorten it.`);
+      return setMsg(`The text is ${grouped(bytes)} bytes; the limit is ${grouped(MAX_TEMPLATE_BYTES)} bytes. Shorten it.`);
     }
     if (editing === null) {
       const r = await addTemplate(name, body);
