@@ -583,30 +583,45 @@ export function AuditTable({ entries, hasOlder, hasNewer, onOlder, onNewer, quer
       {entries.length === 0 && <p className="label">{query ? "No entries match that search." : hasNewer ? "No more entries." : "Nothing has been recorded yet."}</p>}
       {entries.length > 0 && (
         <div className="table-wrap">
-          <table className="admin-table">
-            <thead>
-              <tr>
-                <th scope="col">When</th>
-                <th scope="col">Actor</th>
-                <th scope="col">Action</th>
-                <th scope="col">Target</th>
-                <th scope="col">Outcome</th>
-                <th scope="col">Request</th>
+          {/* On a phone this table is shown as cards (styles.css, .user-table), as on Users and Posts. */}
+          <table className="admin-table user-table audit-table" role="table">
+            <thead role="rowgroup">
+              <tr role="row">
+                <th scope="col" role="columnheader">When</th>
+                <th scope="col" role="columnheader">Actor</th>
+                <th scope="col" role="columnheader">Action</th>
+                <th scope="col" role="columnheader">Target</th>
+                <th scope="col" role="columnheader">Outcome</th>
+                <th scope="col" role="columnheader">Request</th>
               </tr>
             </thead>
-            <tbody>
+            <tbody role="rowgroup">
               {entries.map((e) => (
-                <tr key={e.id}>
-                  <td>{when(e.createdAt)}</td>
-                  <td>
+                <tr key={e.id} role="row">
+                  <td role="cell" className="when">
+                    <span className="cell-label">When</span>
+                    {when(e.createdAt)}
+                  </td>
+                  <td role="cell">
+                    <span className="cell-label">Actor</span>
                     <AuditPerson id={e.actor} name={e.actorName} email={e.actorEmail} />
                   </td>
-                  <td className="action">{e.action}</td>
-                  <td>
+                  <td role="cell" className="action">
+                    <span className="cell-label">Action</span>
+                    {e.action}
+                  </td>
+                  <td role="cell">
+                    <span className="cell-label">Target</span>
                     <AuditPerson id={e.targetId} name={e.targetName} email={e.targetEmail} />
                   </td>
-                  <td>{e.outcome}</td>
-                  <td className="mono">{e.requestId || "—"}</td>
+                  <td role="cell">
+                    <span className="cell-label">Outcome</span>
+                    {e.outcome}
+                  </td>
+                  <td role="cell" className="mono">
+                    <span className="cell-label">Request</span>
+                    {e.requestId || "—"}
+                  </td>
                 </tr>
               ))}
             </tbody>

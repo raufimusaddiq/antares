@@ -228,6 +228,8 @@ describe("audit log", () => {
     expect(html).toContain("Test Person");
     expect(html).toContain(ID);
     expect(html).toContain('class="action"');
+    expect(html).toContain('user-table audit-table');
+    for (const t of ["When", "Actor", "Action", "Target", "Outcome", "Request"]) expect(html).toContain(`class="cell-label">${t}<`);
     expect(renderToStaticMarkup(<AuditTable entries={[entry(1)]} hasOlder={false} hasNewer={false} onOlder={noop} onNewer={noop} query="approve" onQuery={noop} />)).toContain('id="audit-search"');
   });
 
