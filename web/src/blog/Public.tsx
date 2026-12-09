@@ -8,7 +8,7 @@ import { DocView } from "./DocView";
 import type { PublicPost, PublicSummary } from "./types";
 import { ShareMenu } from "./share/ShareMenu";
 import { StoryDialog } from "./share/StoryDialog";
-import { highlights, summaryText } from "./share/postContent";
+import { highlights, plainOf, summaryText } from "./share/postContent";
 import { canonicalUrl } from "./share/shareLinks";
 
 // The signed-out blog (the Blog public frames). No session is loaded and nothing of the app mounts: the server
@@ -215,6 +215,19 @@ function IndexBody() {
   );
 }
 
+/** The lede shown above the body. An author summary that merely repeats the opening words is dropped; one that differs still shows. The server's excerpt fallback (no author summary) is the opening text itself, so it is dropped whenever the body already says it. */
+export function pageLede(summary: string, doc: { content?: import("./types").DocNode[] }): string {
+  const norm = (s: string) => s.replace(/\s+/g, " ").trim().toLowerCase();
+  const text = summary.trim();
+  if (!text) return "";
+  const opening = (doc.content ?? []).map((n) => plainOf(n).replace(/\s+/g, " ").trim()).find(Boolean) ?? "";
+  if (!opening) return text;
+  const t = norm(text).replace(/…$/, "").trim();
+  const o = norm(opening);
+  if (t === o || o.startsWith(t) || t.startsWith(o.slice(0, 120))) return "";
+  return text;
+}
+
 /** An image the author uploaded is stored as the author-only address; a reader gets the published post's own copy. */
 export function publicImageUrl(slug: string): (src: string) => string {
   return (src) => {
@@ -263,7 +276,7 @@ function PostBody({ slug }: { slug: string }) {
         <article className="blog-article">
           <a className="label" href="/b">Blog</a>
           <h1>{p.title}</h1>
-          {p.summary && <p className="blog-lede">{p.summary}</p>}
+          {pageLede(p.summary, p.doc) && <p className="blog-lede">{pageLede(p.summary, p.doc)}</p>}
           <p className="blog-byline">
             <span className="avatar" aria-hidden="true">{initials(p.authorName)}</span> <strong>{p.authorName}</strong>
             <span className="label"> · {formatDay(p.publishedAt)}</span>

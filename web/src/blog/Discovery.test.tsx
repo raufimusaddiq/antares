@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { Screen, type View } from "../Screen";
 import type { AccountState } from "../api";
 import { LatestPosts } from "./LatestPosts";
-import { PublicIndex, PublicPostPage } from "./Public";
+import { PublicIndex, PublicPostPage, pageLede } from "./Public";
 
 afterEach(() => {
   cleanup();
@@ -35,6 +35,18 @@ function server(o: { me?: AccountState | null; list?: (url: URL) => unknown[] | 
   vi.stubGlobal("fetch", f);
   return seen;
 }
+
+describe("the post page lede", () => {
+  const para = (text: string) => ({ type: "paragraph" as const, content: [{ type: "text" as const, text }] });
+  it("drops a summary that repeats the opening", () => {
+    expect(pageLede("Here is the setup, how it works.", { content: [para("Here is the setup, how it works. And more.")] })).toBe("");
+    expect(pageLede("Opening words here.", { content: [para("Opening words here.")] })).toBe("");
+  });
+  it("keeps an author summary that differs, and drops the no-summary excerpt fallback", () => {
+    expect(pageLede("A different author summary.", { content: [para("The body opens differently.")] })).toBe("A different author summary.");
+    expect(pageLede("The body opens differently. And…", { content: [para("The body opens differently. And more text follows.")] })).toBe("");
+  });
+});
 
 describe("the latest posts on the sign-in and waiting screens", () => {
   it("shows up to three posts as cards that each open the post", async () => {
