@@ -19,10 +19,22 @@ const SCREEN_PATH = {
   ACTIVE: "/",
 } as const;
 
+/** Addresses the app itself owns: the chat root and its /chat/<id>, the signed-out and account-state
+ *  screens, the admin and signed-in blog areas. Anything else is a dead address, shown as such instead of
+ *  silently landing on the newest chat. /s/<token> and /b… never reach here (main.tsx owns them). */
+export function isKnownPath(p: string): boolean {
+  const path = p.replace(/\/+$/, "") || "/";
+  if (path === "/") return true;
+  if (chatIdFromPath(path)) return true;
+  if (isAdminPath(path) || isBlogPath(path)) return true;
+  return ["/login", "/pending", "/rejected", "/suspended", "/setup", "/error"].includes(path);
+}
+
 // The server redirects a failed Google sign-in to /error?code=login_failed.
 const loginFailed = () => window.location.pathname === "/error" && new URLSearchParams(window.location.search).get("code") === "login_failed";
 
-function viewOf(s: Session): View | null {
+function viewOf(s: Session, knownPath = true): View | null {
+  if (!knownPath && s.kind !== "loading") return { screen: "not-found" };
   switch (s.kind) {
     case "loading":
       return null;
@@ -68,6 +80,7 @@ export function App() {
   const [signOutMessage, setSignOutMessage] = useState("");
   const [failed] = useState(loginFailed);
   const [path, setPath] = useState(() => window.location.pathname);
+  const [knownInitialPath, setKnownInitialPath] = useState(() => isKnownPath(window.location.pathname));
   // The chat a notification pointed at: from the address, or remembered across sign-in.
   // undefined = not resolved yet: Chat mounts only once it is, so it opens with the link.
   const [deepLink, setDeepLink] = useState<string | null | undefined>(() => chatIdFromPath(window.location.pathname) ?? undefined);
@@ -90,7 +103,10 @@ export function App() {
   }, [deepLink]);
 
   useEffect(() => {
-    const onPop = () => setPath(window.location.pathname);
+    const onPop = () => {
+      setPath(window.location.pathname);
+      setKnownInitialPath(isKnownPath(window.location.pathname));
+    };
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
   }, []);
@@ -108,7 +124,7 @@ export function App() {
 
   useEffect(() => refresh(), [refresh]);
 
-  const view = viewOf(session);
+  const view = viewOf(session, knownInitialPath);
 
   // Only a literal true signs out everywhere: screens that hand this straight to onClick pass a click event, which
   // must mean a plain sign-out.
@@ -127,6 +143,7 @@ export function App() {
     const link = chatIdFromPath(window.location.pathname);
     if (link && session.kind === "anonymous") rememberLink(link);
     if (session.kind === "account") {
+      if (!knownInitialPath) return; // a dead address stays visible: Screen says so, reload says so again
       if (session.account.state === "ACTIVE" && link) return; // Chat opens it, then rewrites the address
       if (session.account.state === "ACTIVE" && (isAdminPath(window.location.pathname) || isBlogPath(window.location.pathname))) return;
       // A Settings link at the root (?settings=memory) belongs to Chat: keep the query, or Chat's redirect to the newest chat drops it.
@@ -143,7 +160,7 @@ export function App() {
   }, [view, session]);
 
   if (!view || (active && deepLink === undefined)) return <main className="screen" aria-busy="true"><p>Loading…</p></main>;
-  if (session.kind === "account" && session.account.state === "ACTIVE") {
+  if (session.kind === "account" && session.account.state === "ACTIVE" && knownInitialPath) {
     if (isAdminPath(path)) {
       const route = parseAdminPath(path);
       return (

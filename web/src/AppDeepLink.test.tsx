@@ -6,7 +6,7 @@ import type { ChatSummary } from "./chatApi";
 const api = vi.hoisted(() => ({ listChats: vi.fn(), getChat: vi.fn(), getMessages: vi.fn(), getRun: vi.fn(), createChat: vi.fn() }));
 vi.mock("./chatApi", async (orig) => ({ ...(await orig<typeof import("./chatApi")>()), ...api }));
 
-import { App } from "./App";
+import { App, isKnownPath } from "./App";
 
 const ID = "33333333333333333333333333333333";
 const ok = <T,>(value: T) => ({ ok: true as const, value });
@@ -62,6 +62,19 @@ describe("a chat link that survived sign-in", () => {
     window.history.replaceState(null, "", `/chat/${ID}`);
     render(<App />);
     await waitFor(() => expect(api.getChat).toHaveBeenCalledWith(ID));
+  });
+
+  it("an unknown address is a dead end, not the newest chat", async () => {
+    window.history.replaceState(null, "", "/nope");
+    render(<App />);
+    expect(await screen.findByText("No such page")).toBeTruthy();
+    expect(screen.getByText("Go to Antares")).toBeTruthy();
+    expect(api.listChats).not.toHaveBeenCalled();
+    expect(isKnownPath("/nope")).toBe(false);
+    expect(isKnownPath("/chat/" + ID)).toBe(true);
+    expect(isKnownPath("/admin/audit")).toBe(true);
+    expect(isKnownPath("/blog")).toBe(true);
+    expect(isKnownPath("/login")).toBe(true);
   });
 
   it("follows the address, not the link it opened at first, when Chat remounts", async () => {
