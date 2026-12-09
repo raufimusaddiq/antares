@@ -98,6 +98,10 @@ export function AdminShell({ email, route, onNavigate, onSignOut, children }: { 
     document.title = `${ADMIN_TITLES[route.kind]} · Antares`;
   }, [route.kind]);
   useEffect(() => {
+    // On a phone the nav scrolls sideways: bring the current section's link into view.
+    document.querySelector(".admin-nav a.current")?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  }, [route.kind]);
+  useEffect(() => {
     document.body.classList.add("admin");
     return () => document.body.classList.remove("admin");
   }, []);
