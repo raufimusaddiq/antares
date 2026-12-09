@@ -1097,10 +1097,15 @@ async function modelPicker(browser) {
         const menu = document.querySelector(".model-menu");
         const r = menu.getBoundingClientRect();
         const buttons = [...menu.querySelectorAll(".model-row button")].slice(0, 5).map((b) => b.getBoundingClientRect().height);
-        return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, vw: innerWidth, vh: innerHeight, overflowX: document.documentElement.scrollWidth - innerWidth, scrolls: menu.scrollHeight > menu.clientHeight + 10, minButton: buttons.length ? Math.min(...buttons) : 0 }; // no button found measures as 0, never as a pass
+        const chip = document.querySelector(".composer-bar .model-picker > summary");
+        const prefix = chip?.querySelector(".model-prefix");
+        const p = prefix?.getBoundingClientRect();
+        return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, vw: innerWidth, vh: innerHeight, overflowX: document.documentElement.scrollWidth - innerWidth, scrolls: menu.scrollHeight > menu.clientHeight + 10, minButton: buttons.length ? Math.min(...buttons) : 0, prefixHidden: !p || (p.width <= 1 && p.height <= 1), chip: chip?.textContent }; // no button found measures as 0, never as a pass
       });
       const onScreen = m.left >= 0 && m.right <= m.vw && m.top >= 0 && m.bottom <= m.vh;
       check(`model picker ${w}px: on screen, no sideways overflow, scrolls inside`, onScreen && m.overflowX <= 0 && m.scrolls, JSON.stringify(m));
+      // A phone gives the chip's space to the model name: "Model:" stays in the accessible text but is clipped from sight.
+      check(`model picker ${w}px: the chip leads with the model name${touch ? "" : " (the Model: prefix stays visible)"}`, m.chip?.startsWith("Model: ") && m.prefixHidden === touch, JSON.stringify({ prefixHidden: m.prefixHidden, chip: m.chip }));
       if (touch) check(`model picker ${w}px: Hide/Show are 44px tall on touch`, m.minButton >= 44, `${m.minButton}px`);
       await ctx.close();
     }
@@ -1126,10 +1131,13 @@ async function adminPhone(browser) {
         const m = await page.evaluate(() => {
           const names = [...document.querySelectorAll(".admin-table tbody th")].map((th) => th.getBoundingClientRect().width);
           const cells = [...document.querySelectorAll(".admin-table tbody td")];
+          const search = document.querySelector(".search").getBoundingClientRect();
+          const filters = document.querySelector(".filters").getBoundingClientRect();
           return {
             overflowX: document.documentElement.scrollWidth - innerWidth,
             minName: Math.round(Math.min(...names)),
             vw: innerWidth,
+            filterGap: Math.round(filters.top - search.bottom),
             // A label on two lines has two line boxes for its text (the link's own height counts padding and the 44px target).
             brokenNav: [...document.querySelectorAll(".admin-nav a")].filter((a) => { const r = document.createRange(); r.selectNodeContents(a); return new Set([...r.getClientRects()].map((b) => Math.round(b.top))).size > 1; }).map((a) => a.textContent),
             unlabelled: cells.filter((td) => { const l = td.querySelector(".cell-label"); return !l || !l.textContent || l.getBoundingClientRect().width === 0; }).length,
@@ -1139,8 +1147,8 @@ async function adminPhone(browser) {
         const rows = await page.getByRole("rowheader").count();
         // innerWidth must stay the phone's: content wider than the screen makes a mobile browser widen the layout
         // viewport (the old table took a 320px phone to 478px), which would hide the overflow from overflowX.
-        const ok = m.vw === w && m.overflowX <= 0 && m.minName >= w * 0.6 && m.brokenNav.length === 0 && m.unlabelled === 0 && headers === 5 && rows === 3;
-        check(`admin users ${w}px${big ? " (20px text)" : ""}: cards, labelled cells, unbroken nav, still a table`, ok, JSON.stringify({ ...m, headers, rows }));
+        const ok = m.vw === w && m.overflowX <= 0 && m.minName >= w * 0.6 && m.filterGap >= 8 && m.brokenNav.length === 0 && m.unlabelled === 0 && headers === 5 && rows === 3;
+        check(`admin users ${w}px${big ? " (20px text)" : ""}: cards, labelled cells, a gap under search, unbroken nav, still a table`, ok, JSON.stringify({ ...m, headers, rows }));
         await ctx.close();
       }
     }

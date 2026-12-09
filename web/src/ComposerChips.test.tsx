@@ -8,6 +8,7 @@ vi.mock("./chatApi", async (orig) => ({ ...(await orig<typeof import("./chatApi"
 import { Chat } from "./Chat";
 
 const ok = <T,>(value: T) => ({ ok: true as const, value });
+const summaryText = (text: string) => (_content: string, el: Element | null) => el?.tagName === "SUMMARY" && el.textContent === text;
 const usage = { tokens: { input: 900, output: 100, cacheRead: 0, cacheWrite: 0, total: 1000 }, finishedRuns: 1, reportedRuns: 1, costIDR: null, unpricedRuns: 0, unknownModelRuns: 0, turns: [], turnsTruncated: false, priceListDate: "", windowTokens: 128000, carriedTokens: null, spending: null, budget: { limit: null, used: null, enforced: false, reached: false, basis: "" } };
 
 beforeEach(() => {
@@ -27,7 +28,7 @@ describe("model and usage beside the composer (#164)", () => {
   it("shows the chat's model and Options inside the unified composer, and usage glance below it", async () => {
     render(<Chat email="a@example.test" onSignOut={() => {}} />);
     fireEvent.click(await screen.findByRole("link", { name: "Talk" }));
-    const chip = await screen.findByText("Model: m-reason · low effort");
+    const chip = await screen.findByText(summaryText("Model: m-reason · low effort"));
     const composer = chip.closest("form.composer")!;
     expect(composer).toBeTruthy();
     expect(document.getElementById("chat-extras")!.contains(chip)).toBe(false);
@@ -74,11 +75,11 @@ describe("model and usage beside the composer (#164)", () => {
     api.sendMessage.mockResolvedValue(ok({ runId: "r1", status: "PENDING" }));
 
     render(<Chat email="a@example.test" onSignOut={() => {}} />);
-    const pickerSummary = await screen.findByText("Model: assistant default");
+    const pickerSummary = await screen.findByText(summaryText("Model: assistant default"));
     fireEvent.click(pickerSummary);
     const radio = await screen.findByRole("radio", { name: /m-reason/ });
     fireEvent.click(radio);
-    expect(await screen.findByText("Model: m-reason")).toBeTruthy();
+    expect(await screen.findByText(summaryText("Model: m-reason"))).toBeTruthy();
     expect(api.createChat).not.toHaveBeenCalled();
 
     fireEvent.change(document.getElementById("composer-input")!, { target: { value: "hello" } });

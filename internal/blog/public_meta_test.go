@@ -175,3 +175,79 @@ func TestAPublishedPostsPageCarriesItsOwnOpenGraphAndCanonical(t *testing.T) {
 		}
 	}
 }
+
+func blogDoc(blocks ...map[string]any) map[string]any {
+	content := make([]any, len(blocks))
+	for i, b := range blocks {
+		content[i] = b
+	}
+	return map[string]any{"type": "doc", "content": content}
+}
+
+func blogParagraph(text string) map[string]any {
+	return map[string]any{"type": "paragraph", "content": []any{map[string]any{"type": "text", "text": text}}}
+}
+
+func blogHeading(text string) map[string]any {
+	return map[string]any{"type": "heading", "attrs": map[string]any{"level": 2}, "content": []any{map[string]any{"type": "text", "text": text}}}
+}
+
+// A post that opens with headings, and has more between paragraphs, leads with its body: a heading labels the text
+// below it, so an excerpt that included one would begin "Heading body" and read as a run-on.
+func TestAnExcerptSkipsHeadingsAndStartsFromTheBody(t *testing.T) {
+	a := newApp(t)
+	u := a.active("alice")
+	p := u.create()
+	doc := blogDoc(
+		blogHeading("Why self-host"),
+		blogHeading("The real cost"),
+		blogParagraph("Most teams start by comparing sticker prices."),
+		blogHeading("What changes the answer"),
+		blogParagraph("Seats scale with headcount."),
+	)
+	u.do("PUT", "/api/blog/posts/"+p.ID, map[string]any{"baseVersion": 1, "title": "Self-host", "doc": doc})
+	u.do("PATCH", "/api/blog/posts/"+p.ID+"/settings", map[string]any{"slug": "self-host", "summary": ""})
+	u.do("POST", "/api/blog/posts/"+p.ID+"/publish", map[string]any{"mode": "original"})
+
+	const want = "Most teams start by comparing sticker prices. Seats scale with headcount."
+	var l []PublicSummary
+	if err := json.Unmarshal(a.anon("GET", "/api/public/blog/posts").Body.Bytes(), &l); err != nil || len(l) != 1 {
+		t.Fatalf("list: %v %+v", err, l)
+	}
+	if l[0].Summary != want {
+		t.Errorf("card excerpt = %q, want the body %q", l[0].Summary, want)
+	}
+	if got := metaOf(a.anon("GET", "/b/self-host").Body.String(), "description"); got != want {
+		t.Errorf("description = %q, want the body %q", got, want)
+	}
+	var post PublicPost
+	if err := json.Unmarshal(a.anon("GET", "/api/public/blog/posts/self-host").Body.Bytes(), &post); err != nil {
+		t.Fatal(err)
+	}
+	if post.Summary != want {
+		t.Errorf("page lede = %q, want the body %q", post.Summary, want)
+	}
+}
+
+// A post of headings alone has no body text to quote. Its excerpt is empty, never the heading run: the card shows
+// the title without a lede, and the page carries no description.
+func TestAnExcerptOfOnlyHeadingsIsEmpty(t *testing.T) {
+	a := newApp(t)
+	u := a.active("alice")
+	p := u.create()
+	doc := blogDoc(blogHeading("One"), blogHeading("Two"), blogHeading("Three"))
+	u.do("PUT", "/api/blog/posts/"+p.ID, map[string]any{"baseVersion": 1, "title": "Headings only", "doc": doc})
+	u.do("PATCH", "/api/blog/posts/"+p.ID+"/settings", map[string]any{"slug": "headings-only", "summary": ""})
+	u.do("POST", "/api/blog/posts/"+p.ID+"/publish", map[string]any{"mode": "original"})
+
+	var l []PublicSummary
+	if err := json.Unmarshal(a.anon("GET", "/api/public/blog/posts").Body.Bytes(), &l); err != nil || len(l) != 1 {
+		t.Fatalf("list: %v %+v", err, l)
+	}
+	if l[0].Summary != "" {
+		t.Errorf("card excerpt = %q, want no heading run", l[0].Summary)
+	}
+	if got := metaOf(a.anon("GET", "/b/headings-only").Body.String(), "description"); got != "" {
+		t.Errorf("description = %q, want empty", got)
+	}
+}
