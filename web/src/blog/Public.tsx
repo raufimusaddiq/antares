@@ -5,7 +5,7 @@ import { LOGIN_URL } from "../api";
 import { AntaresMark } from "../brand/AntaresMark";
 import { formatDay } from "../format";
 import { DocView } from "./DocView";
-import type { PublicPost, PublicSummary } from "./types";
+import type { DocNode, PublicPost, PublicSummary } from "./types";
 import { ShareMenu } from "./share/ShareMenu";
 import { StoryDialog } from "./share/StoryDialog";
 import { highlights, plainOf, summaryText } from "./share/postContent";
@@ -215,17 +215,19 @@ function IndexBody() {
   );
 }
 
-/** The lede shown above the body. An author summary that merely repeats the opening words is dropped; one that differs still shows. The server's excerpt fallback (no author summary) is the opening text itself, so it is dropped whenever the body already says it. */
-export function pageLede(summary: string, doc: { content?: import("./types").DocNode[] }): string {
+/** The body's text as the server's excerpt reads it (docText in internal/blog/public.go): headings are labels, not the text. */
+function bodyText(n: DocNode): string[] {
+  if (n.type === "heading") return [];
+  if (n.type === "paragraph" || n.type === "codeBlock") return [plainOf(n)];
+  return (n.content ?? []).flatMap(bodyText);
+}
+
+/** The lede above the body: nothing when it only repeats how the body opens (including the server's excerpt of a post
+ *  with no summary). A summary that says anything else is shown. */
+export function pageLede(summary: string, doc: DocNode): string {
   const norm = (s: string) => s.replace(/\s+/g, " ").trim().toLowerCase();
   const text = summary.trim();
-  if (!text) return "";
-  const opening = (doc.content ?? []).map((n) => plainOf(n).replace(/\s+/g, " ").trim()).find(Boolean) ?? "";
-  if (!opening) return text;
-  const t = norm(text).replace(/…$/, "").trim();
-  const o = norm(opening);
-  if (t === o || o.startsWith(t) || t.startsWith(o.slice(0, 120))) return "";
-  return text;
+  return norm(bodyText(doc).join(" ")).startsWith(norm(text.replace(/…$/, ""))) ? "" : text;
 }
 
 /** An image the author uploaded is stored as the author-only address; a reader gets the published post's own copy. */
