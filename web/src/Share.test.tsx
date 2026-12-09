@@ -53,6 +53,8 @@ describe("Share", () => {
     unmount();
     render(<SharedChat token={TOKEN} />);
     await waitFor(() => expect(screen.getByRole("heading", { name: "This link does not open" })).toBeTruthy());
+    expect(screen.getAllByRole("link", { name: /Antares/ }).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText("Go to Antares")).toBeTruthy();
   }, 20_000); // the chunk is preloaded; this only covers rendering the answer on a loaded host
 
   it("draws an answer as plain words that fit the card", () => {
