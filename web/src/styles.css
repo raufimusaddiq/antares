@@ -617,6 +617,8 @@ button.quiet.on:where(:not(.openui-root *)) { background: var(--ink); color: var
   .user-table th, .user-table td { display: block; padding: 0; border-bottom: 0; }
   .user-table tbody th { flex: 1 0 100%; font-size: var(--fs-body); }
   .user-table td.when { flex: 1 0 100%; font-size: var(--fs-small); color: var(--ink-2); }
+  .audit-table td { flex: 1 1 9rem; min-width: 0; }
+  .audit-table td.action { flex: 1 0 100%; font-weight: 600; }
   .facts { grid-template-columns: minmax(0, 1fr); }
   .facts dd { margin-bottom: 0.5rem; }
 }
@@ -1365,7 +1367,14 @@ button:where(:not(.openui-root *)):active:not(:disabled) { transform: translateY
 .blog-row-end { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
 .blog-row-end .chip { white-space: nowrap; }
 
+.blog-topbar { display: none; }
 .chat-app > .blog-list { grid-area: pane; overflow: auto; min-height: 0; width: 100%; max-width: 64rem; margin: 0 auto; }
+@media (max-width: 40rem) {
+  .chat-app:has(> .blog-topbar) { grid-template-rows: auto minmax(0, 1fr); grid-template-areas: "pane" "pane"; }
+  .chat-app > .blog-topbar { display: flex; grid-area: pane; align-self: start; }
+  .chat-app > .blog-list { grid-row: 2; }
+  .chat-app > .blog-list .blog-bar h1 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}
 .side > span.rail-item { display: flex; align-items: center; box-sizing: border-box; width: 100%; min-height: var(--ctl-md); padding: 0 0.875rem; font-weight: 600; border-radius: var(--r-sm); }
 .side > span.rail-item[aria-current="page"] { background: var(--card); color: var(--ink); border: 1px solid var(--hair); box-shadow: var(--hard-sm); }
 

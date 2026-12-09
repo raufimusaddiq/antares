@@ -115,6 +115,23 @@ describe("My posts: the shell", () => {
     expect(signOut).toHaveBeenCalledTimes(1);
   });
 
+  it("opens the phone drawer from the top bar, and Escape returns focus to its button", async () => {
+    serve(() => FIVE);
+    mount();
+    await screen.findByText("Draft one");
+    const app = document.querySelector(".chat-app")!;
+    const openBtn = screen.getByRole("button", { name: "Open sidebar" });
+    expect(app.getAttribute("data-drawer")).toBeNull();
+    expect(openBtn.getAttribute("aria-expanded")).toBe("false");
+    expect(openBtn.getAttribute("aria-controls")).toBe("blog-rail");
+    fireEvent.click(openBtn);
+    expect(app.getAttribute("data-drawer")).toBe("open");
+    expect(openBtn.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(app.getAttribute("data-drawer")).toBeNull();
+    expect(document.activeElement).toBe(openBtn);
+  });
+
   it("goes back to the chats, and starts a post from the rail", async () => {
     const calls = serve(() => FIVE, () => json(post({ id: "new1" })));
     const { onChats, onOpen } = mount();
