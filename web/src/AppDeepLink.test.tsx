@@ -31,6 +31,16 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
+describe("a Settings link at the root", () => {
+  it("keeps ?settings= so Chat opens the section instead of dropping it on the newest chat", async () => {
+    api.listChats.mockResolvedValue(ok({ chats: [chat(ID, "One")], nextCursor: "" }));
+    window.history.replaceState(null, "", "/?settings=memory");
+    render(<App />);
+    await waitFor(() => expect(window.location.search).toBe("?settings=memory"));
+    expect((await screen.findByRole("button", { name: "Memory & skills" })).getAttribute("aria-current")).toBe("page");
+  });
+});
+
 describe("a chat link that survived sign-in", () => {
   it("is read from the sign-in round trip's key, cleared, and handed to Chat", async () => {
     sessionStorage.setItem("antares.deeplink", ID);

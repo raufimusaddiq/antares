@@ -129,6 +129,8 @@ export function App() {
     if (session.kind === "account") {
       if (session.account.state === "ACTIVE" && link) return; // Chat opens it, then rewrites the address
       if (session.account.state === "ACTIVE" && (isAdminPath(window.location.pathname) || isBlogPath(window.location.pathname))) return;
+      // A Settings link at the root (?settings=memory) belongs to Chat: keep the query, or Chat's redirect to the newest chat drops it.
+      if (session.account.state === "ACTIVE" && window.location.pathname === "/" && new URLSearchParams(window.location.search).has("settings")) return;
       window.history.replaceState(null, "", SCREEN_PATH[session.account.state]);
       setPath(SCREEN_PATH[session.account.state]);
     }
