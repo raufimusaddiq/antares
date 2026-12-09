@@ -27,6 +27,11 @@ export function SettingsDialog(props: { tab: SettingsTab; jobs: boolean; onClose
   const [tab, setTab] = useState<SettingsTab>(props.tab);
   const tabs = SETTINGS_TABS.filter((t) => t.id !== "jobs" || props.jobs);
   useEffect(() => setTab(props.tab), [props.tab]); // the section is the address's: a step through it follows
+  const activeTab = tabs.some((t) => t.id === tab) ? tab : tabs[0].id;
+  useEffect(() => {
+    // On a phone the tab strip scrolls sideways: keep the selected tab in view (deep links open straight on a late tab).
+    ref.current?.querySelector<HTMLElement>(`[data-settings-tab="${activeTab}"]`)?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  }, [activeTab]);
   useEffect(() => {
     const d = ref.current;
     if (!d || d.open) return;
@@ -42,13 +47,13 @@ export function SettingsDialog(props: { tab: SettingsTab; jobs: boolean; onClose
       <div className="settings-body">
         <nav aria-label="Settings sections">
           {tabs.map((t) => (
-            <button key={t.id} type="button" aria-current={tab === t.id ? "page" : undefined} onClick={() => { setTab(t.id); props.onTab?.(t.id); }}>
+            <button key={t.id} data-settings-tab={t.id} type="button" aria-current={activeTab === t.id ? "page" : undefined} onClick={() => { setTab(t.id); props.onTab?.(t.id); }}>
               {t.label}
             </button>
           ))}
         </nav>
-        <section className="settings-page" aria-label={tabs.find((t) => t.id === tab)?.label}>
-          {tab === "general" && (
+        <section className="settings-page" aria-label={tabs.find((t) => t.id === activeTab)?.label}>
+          {activeTab === "general" && (
             <>
               <h3>Appearance</h3>
               <AppearancePanel page />
@@ -62,11 +67,11 @@ export function SettingsDialog(props: { tab: SettingsTab; jobs: boolean; onClose
               {props.signOutError && <p role="alert">{props.signOutError}</p>}
             </>
           )}
-          {tab === "memory" && <MemorySkillsPanel page />}
-          {tab === "knowledge" && <KnowledgePanel page />}
-          {tab === "usage" && <UsageDashboard page />}
-          {tab === "jobs" && props.jobs && <JobsPanel page />}
-          {tab === "diagnostics" && <DiagnosticsPanel page />}
+          {activeTab === "memory" && <MemorySkillsPanel page />}
+          {activeTab === "knowledge" && <KnowledgePanel page />}
+          {activeTab === "usage" && <UsageDashboard page />}
+          {activeTab === "jobs" && props.jobs && <JobsPanel page />}
+          {activeTab === "diagnostics" && <DiagnosticsPanel page />}
         </section>
       </div>
     </dialog>
