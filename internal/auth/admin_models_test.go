@@ -199,6 +199,13 @@ func TestADefaultThatStoppedWorkingIsWarnedAboutAndTheServiceDefaultIsInEffect(t
 	if p := v.Purposes["blog_assistant"]; p.Warning != "off" || p.Effective != "" {
 		t.Errorf("blog assistant: %+v", p)
 	}
+	// A model a purpose no longer runs is not its default in the table either: the saved choice and the warning agree.
+	if _, df, ok := v.model("deepseek"); !ok || len(df) != 0 {
+		t.Errorf("deepseek DefaultFor = %v (found %v), want none while chat warns not_listed", df, ok)
+	}
+	if _, df, ok := v.model("gpt-oss-20b"); !ok || len(df) != 0 {
+		t.Errorf("gpt-oss-20b DefaultFor = %v (found %v), want none while blog_assistant is off", df, ok)
+	}
 	// An unreadable catalogue keeps what is saved and says so; it never claims a model is gone.
 	h.a.catalogue = fakeCatalogue{err: kenari.ErrUnavailable}
 	v = readModels(t, admin)
