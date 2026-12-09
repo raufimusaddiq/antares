@@ -200,15 +200,28 @@ export default function Editor({ post, email, onPost, onSettings, onPublish, onB
           </button>
         </div>
       )}
-      <input
+      <textarea
+        ref={(el) => {
+          if (el) {
+            el.style.height = "auto";
+            el.style.height = `${el.scrollHeight}px`;
+          }
+        }}
         className="blog-title"
         aria-label="Title"
         placeholder="Title"
+        rows={1}
         value={title}
         maxLength={200}
         onChange={(e) => {
-          setTitle(e.target.value);
-          saver.current?.change({ title: e.target.value });
+          const value = e.target.value.replace(/\s*\n\s*/g, " ");
+          setTitle(value);
+          e.target.style.height = "auto";
+          e.target.style.height = `${e.target.scrollHeight}px`;
+          saver.current?.change({ title: value });
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") e.preventDefault();
         }}
       />
       {editor && (
