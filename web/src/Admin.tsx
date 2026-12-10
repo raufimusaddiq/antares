@@ -546,7 +546,8 @@ function AuditOutcome({ outcome }: { outcome: string }) {
   const o = outcome.toLowerCase();
   if (o === "ok" || o === "success" || o === "done") return <span className="badge ok">{outcome}</span>;
   if (o === "pending" || o === "superseded") return <span className="badge hold">{outcome}</span>;
-  return <span className="badge bad">{outcome || "—"}</span>;
+  if (!o) return <span>—</span>;
+  return <span className="badge bad">{outcome}</span>;
 }
 
 export function AuditFilter({ query, onQuery }: { query: string; onQuery: (q: string) => void }) {

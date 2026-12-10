@@ -257,6 +257,7 @@ function PostBody({ slug }: { slug: string }) {
   const title = typeof p === "object" ? `${p.title} · Antares Blog` : "Blog · Antares";
   const [story, setStory] = useState(false);
   const post = typeof p === "object" ? p : null;
+  const lede = post ? pageLede(post.summary, post.doc) : "";
   return (
     <Frame title={title} share={post ? <ShareMenu title={post.title} slug={slug} onStory={() => setStory(true)} /> : undefined}>
       {p === "loading" && <main aria-busy="true"><p>Loading…</p></main>}
@@ -278,7 +279,7 @@ function PostBody({ slug }: { slug: string }) {
         <article className="blog-article">
           <a className="label" href="/b">Blog</a>
           <h1>{p.title}</h1>
-          {pageLede(p.summary, p.doc) && <p className="blog-lede">{pageLede(p.summary, p.doc)}</p>}
+          {lede && <p className="blog-lede">{lede}</p>}
           <p className="blog-byline">
             <span className="avatar" aria-hidden="true">{initials(p.authorName)}</span> <strong>{p.authorName}</strong>
             <span className="label"> · {formatDay(p.publishedAt)}</span>

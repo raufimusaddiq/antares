@@ -77,6 +77,14 @@ describe("a chat link that survived sign-in", () => {
     expect(isKnownPath("/login")).toBe(true);
   });
 
+  it("leaves a signed-out visitor's unknown address as typed", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({}, { status: 401 })));
+    window.history.replaceState(null, "", "/nope");
+    render(<App />);
+    expect(await screen.findByText("No such page")).toBeTruthy();
+    expect(window.location.pathname).toBe("/nope");
+  });
+
   it("follows the address, not the link it opened at first, when Chat remounts", async () => {
     const OLD = "11111111111111111111111111111111";
     const OTHER = "22222222222222222222222222222222";

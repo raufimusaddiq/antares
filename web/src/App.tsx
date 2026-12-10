@@ -80,7 +80,6 @@ export function App() {
   const [signOutMessage, setSignOutMessage] = useState("");
   const [failed] = useState(loginFailed);
   const [path, setPath] = useState(() => window.location.pathname);
-  const [knownInitialPath, setKnownInitialPath] = useState(() => isKnownPath(window.location.pathname));
   // The chat a notification pointed at: from the address, or remembered across sign-in.
   // undefined = not resolved yet: Chat mounts only once it is, so it opens with the link.
   const [deepLink, setDeepLink] = useState<string | null | undefined>(() => chatIdFromPath(window.location.pathname) ?? undefined);
@@ -103,10 +102,7 @@ export function App() {
   }, [deepLink]);
 
   useEffect(() => {
-    const onPop = () => {
-      setPath(window.location.pathname);
-      setKnownInitialPath(isKnownPath(window.location.pathname));
-    };
+    const onPop = () => setPath(window.location.pathname);
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
   }, []);
@@ -124,7 +120,8 @@ export function App() {
 
   useEffect(() => refresh(), [refresh]);
 
-  const view = viewOf(session, knownInitialPath);
+  const known = isKnownPath(path);
+  const view = viewOf(session, known);
 
   // Only a literal true signs out everywhere: screens that hand this straight to onClick pass a click event, which
   // must mean a plain sign-out.
@@ -140,10 +137,10 @@ export function App() {
   // Keep the address bar on the screen that is showing, so a reload lands on it.
   useEffect(() => {
     // An active account may be on an admin screen: keep that address instead of resetting it to "/".
+    if (!isKnownPath(window.location.pathname)) return; // a dead address stays as typed: Screen says so, and again on reload
     const link = chatIdFromPath(window.location.pathname);
     if (link && session.kind === "anonymous") rememberLink(link);
     if (session.kind === "account") {
-      if (!knownInitialPath) return; // a dead address stays visible: Screen says so, reload says so again
       if (session.account.state === "ACTIVE" && link) return; // Chat opens it, then rewrites the address
       if (session.account.state === "ACTIVE" && (isAdminPath(window.location.pathname) || isBlogPath(window.location.pathname))) return;
       // A Settings link at the root (?settings=memory) belongs to Chat: keep the query, or Chat's redirect to the newest chat drops it.
@@ -160,7 +157,7 @@ export function App() {
   }, [view, session]);
 
   if (!view || (active && deepLink === undefined)) return <main className="screen" aria-busy="true"><p>Loading…</p></main>;
-  if (session.kind === "account" && session.account.state === "ACTIVE" && knownInitialPath) {
+  if (session.kind === "account" && session.account.state === "ACTIVE" && known) {
     if (isAdminPath(path)) {
       const route = parseAdminPath(path);
       return (
