@@ -1,9 +1,11 @@
 import type { Account, AccountState } from "./api";
 import { LOGIN_URL } from "./api";
 import { LatestPosts, ReadTheBlog } from "./blog/LatestPosts";
+import { formatDay } from "./format";
 
 /** What a screen shows. Pure data in, markup out: no fetching here. */
 export type View =
+  | { screen: "not-found" }
   | { screen: "login" }
   | { screen: "login-failed" }
   | { screen: "unreachable" }
@@ -70,6 +72,13 @@ const COPY: Record<AccountState, Copy> = {
 
 function copyFor(view: View): Copy {
   switch (view.screen) {
+    case "not-found":
+      return {
+        title: "Page not found",
+        heading: "No such page",
+        message: "That address does not match anything in Antares.",
+        next: "Go back, or open Antares from the address above.",
+      };
     case "login":
       return {
         title: "Sign in",
@@ -117,7 +126,7 @@ export function Screen({ view, onRefresh, onSignOut, signOutMessage = "" }: Prop
           {account.requestedAt && (
             <>
               <dt>Requested</dt>
-              <dd>{account.requestedAt}</dd>
+              <dd>{formatDay(account.requestedAt)}</dd>
             </>
           )}
         </dl>
@@ -137,6 +146,13 @@ export function Screen({ view, onRefresh, onSignOut, signOutMessage = "" }: Prop
             </p>
           )}
         </>
+      )}
+      {view.screen === "not-found" && (
+        <p>
+          <a className="btn" href="/">
+            Go to Antares
+          </a>
+        </p>
       )}
       {c.refresh && (
         <button type="button" className="quiet" data-icon="regenerate" onClick={onRefresh}>

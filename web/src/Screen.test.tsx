@@ -38,6 +38,14 @@ describe("status screens", () => {
     expect(render(account("SUSPENDED"))).not.toContain("Refresh");
   });
 
+  it("an unknown address says so and offers the way home, signed in or out", () => {
+    const html = render({ screen: "not-found" });
+    expect(html).toContain("No such page");
+    expect(html).toContain("Go to Antares");
+    expect(html).toContain('href="/"');
+    expect(html).not.toContain("<textarea");
+  });
+
   it("the status screen never carries a composer, even for an active account", () => {
     const html = render(account("ACTIVE"));
     expect(html).toContain("Your workspace is ready");

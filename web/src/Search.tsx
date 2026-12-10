@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { describeCode, searchChats, type SearchPage, type SearchResult, type Segment } from "./chatApi";
+import { formatDay } from "./format";
 
 // Chat search (UXP-003). Snippets arrive as segments of plain text; the matched span is
 // wrapped in <mark> by React, so message content is only ever a text node: it is never
@@ -20,10 +21,10 @@ export function searchable(q: string): boolean {
   return words.every((w) => [...w].length >= 2 || /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]$/u.test(w));
 }
 
-/** A timestamp as a short local date, or "" when it is not a date at all. */
+/** A timestamp as a short date, or "" when it is not a date at all. */
 export function when(iso: string): string {
   const d = new Date(iso);
-  return iso === "" || Number.isNaN(d.getTime()) ? "" : d.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
+  return iso === "" || Number.isNaN(d.getTime()) ? "" : formatDay(iso);
 }
 
 const who = (r: SearchResult) => (r.kind === "title" ? "Title" : r.role === "user" ? "You" : "Assistant");

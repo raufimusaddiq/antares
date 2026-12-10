@@ -1,10 +1,11 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { AntaresMark } from "../brand/AntaresMark";
 import { SettingsDialog, type SettingsTab } from "../SettingsDialog";
 
 /**
  * My posts in the chat's shell: the rail beside the page, the brand and the one primary action, the ways elsewhere, and
- * the account line whose Menu holds Settings and Sign out. On a phone the rail is the strip above the page. The editor
+ * the account line whose Menu holds Settings and Sign out. On a phone the rail is the slide-over drawer the pane's
+ * "Open sidebar" button opens (styles.css hides the rail until data-drawer="open"), as in Chat. The editor
  * collapses this rail: its own bar keeps "My posts" as the way back.
  */
 export function BlogShell({
@@ -24,6 +25,21 @@ export function BlogShell({
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [settings, setSettings] = useState<SettingsTab | null>(null);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const drawerTriggerRef = useRef<HTMLButtonElement>(null);
+  const closeDrawer = useCallback((refocus = false) => {
+    setDrawerOpen(false);
+    if (refocus) drawerTriggerRef.current?.focus();
+  }, []);
+  useEffect(() => {
+    if (!drawerOpen) return;
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      closeDrawer(true);
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [drawerOpen, closeDrawer]);
   useEffect(() => {
     if (!menuOpen) return;
     const away = (e: PointerEvent) => {
@@ -34,7 +50,8 @@ export function BlogShell({
   }, [menuOpen]);
   return (
     <>
-      <div className="chat-app">
+      <div className="chat-app" data-drawer={drawerOpen ? "open" : undefined}>
+        <div className="drawer-scrim" aria-hidden="true" onClick={() => closeDrawer(false)} />
         <header
           className="bar"
           onKeyDown={(e) => {
@@ -43,7 +60,20 @@ export function BlogShell({
         >
           <strong className="brand">
             <AntaresMark size={20} />
-            Antares
+            <span className="brand-name">Antares</span>
+            <button
+              type="button"
+              className="quiet mobile-drawer-close"
+              aria-label="Close sidebar"
+              title="Close sidebar"
+              aria-expanded={drawerOpen}
+              aria-controls="blog-rail"
+              onClick={() => closeDrawer(true)}
+            >
+              <svg className="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                <path d="M6 6l12 12M18 6l-12 12" />
+              </svg>
+            </button>
           </strong>
           <div className="account">
             <span className="who-am-i">{email}</span>
@@ -75,20 +105,70 @@ export function BlogShell({
             </div>
           </div>
         </header>
-        <nav className="side" aria-label="Antares">
-          <button type="button" data-icon="plus" data-new-post onClick={onNewPost}>
+        <nav id="blog-rail" className="side" aria-label="Antares">
+          <button
+            type="button"
+            data-icon="plus"
+            data-new-post
+            onClick={() => {
+              closeDrawer(false);
+              onNewPost();
+            }}
+          >
             New post
           </button>
-          <button type="button" className="quiet rail-blog" data-icon="arrow-left" onClick={onChats}>
+          <button
+            type="button"
+            className="quiet rail-blog"
+            data-icon="arrow-left"
+            onClick={() => {
+              closeDrawer(false);
+              onChats();
+            }}
+          >
             Chats
           </button>
           <span className="rail-item" aria-current="page">
             Blog posts
           </span>
-          <button type="button" className="quiet rail-blog" data-icon="book" onClick={onReadBlog}>
+          <button
+            type="button"
+            className="quiet rail-blog"
+            data-icon="book"
+            onClick={() => {
+              closeDrawer(false);
+              onReadBlog();
+            }}
+          >
             Read the blog
           </button>
         </nav>
+        <div className="chat-topbar blog-topbar">
+          <div className="chat-topbar-left">
+            <button
+              ref={drawerTriggerRef}
+              type="button"
+              className="quiet mobile-drawer-open"
+              aria-label="Open sidebar"
+              title="Open sidebar"
+              aria-expanded={drawerOpen}
+              aria-controls="blog-rail"
+              onClick={() => setDrawerOpen(true)}
+            >
+              <svg className="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                <path d="M4 6h16M4 12h16M4 18h16" />
+              </svg>
+            </button>
+            <h1 className="chat-topbar-title">My posts</h1>
+          </div>
+          <div className="chat-topbar-actions">
+            <button type="button" className="quiet mobile-new-chat" aria-label="New post" title="New post" onClick={onNewPost}>
+              <svg className="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                <path d="M12 5v14M5 12h14" />
+              </svg>
+            </button>
+          </div>
+        </div>
         {children}
       </div>
       {settings && (

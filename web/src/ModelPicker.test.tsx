@@ -67,7 +67,7 @@ describe("ModelPicker", () => {
     const radios = [...el.querySelectorAll<HTMLInputElement>("input[type=radio]")];
     expect(radios.map((r) => [r.disabled, r.checked])).toEqual([[false, false], [false, true], [false, false], [true, false]]);
     expect(el.textContent).toContain("Context window: unknown"); // never inferred
-    expect(el.textContent).toContain("Context window: 1,000,000 tokens");
+    expect(el.textContent).toContain("Context window: 1.000.000 tokens");
     expect(el.textContent).toContain("Input: text, image");
     expect(el.querySelector("select")).toBeNull(); // m-plain publishes no reasoning levels
     expect(el.textContent).toContain("Service tier: not offered"); // with the reason, never a toggle
@@ -447,12 +447,12 @@ describe("the model chip beside the composer (#164)", () => {
     expect(document.querySelector("summary .model-prefix")?.textContent).toBe("Model: ");
   });
 
-  it("calls no saved choice the assistant default, and names it once the catalogue is read", async () => {
+  it("calls no saved choice the default, and names it once the catalogue is read", async () => {
     const d = deferred();
     render(<ModelPicker chatId="A" disabled={false} />);
     await answerGet(d, "/api/chats/A", 0, chatOf("A", null));
-    await waitFor(() => expect(summary()).toBe("Model: assistant default"));
+    await waitFor(() => expect(summary()).toBe("Model: Default"));
     await open(d);
-    expect(summary()).toBe("Model: assistant default (m-plain)");
+    expect(summary()).toBe("Model: Default (m-plain)");
   });
 });

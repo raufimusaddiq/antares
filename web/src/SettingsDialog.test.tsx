@@ -44,6 +44,13 @@ describe("SettingsDialog", () => {
     await vi.waitFor(() => expect(calls).toContain("/api/me/personality"));
   });
 
+  it("scrolls the selected tab into view in the phone tab strip", async () => {
+    const seen: HTMLElement[] = [];
+    Element.prototype.scrollIntoView = function (this: HTMLElement) { seen.push(this); };
+    render(<SettingsDialog tab="jobs" jobs onClose={() => {}} onSignOutEverywhere={() => {}} />);
+    await vi.waitFor(() => expect(seen.some((el) => el.getAttribute("data-settings-tab") === "jobs")).toBe(true));
+  });
+
   it("offers Scheduled tasks only when the account has them, and closes from its button", () => {
     const onClose = vi.fn();
     render(<SettingsDialog tab="jobs" jobs onClose={onClose} onSignOutEverywhere={() => {}} />);

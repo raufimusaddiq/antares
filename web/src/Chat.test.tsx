@@ -312,10 +312,10 @@ describe("usage text", () => {
   it("labels cost as an estimate with its price date, and shows unknowns as a dash", () => {
     const t = describeUsage(base).join("\n");
     expect(t).toContain("Estimated cost: about Rp 3");
-    expect(t).toContain("2026-10-23");
+    expect(t).toContain("23 Oct 2026");
     expect(t).toContain("Context in use now: —");
-    expect(t).toContain("Model context window: 1,000,000 tokens");
-    expect(t).toContain("Used in this chat, all replies (all time): 1,200 tokens");
+    expect(t).toContain("Model context window: 1.000.000 tokens");
+    expect(t).toContain("Used in this chat, all replies (all time): 1.200 tokens");
     expect(t).not.toMatch(/\d+%/);
     expect(t).toContain("1 finished reply reported no usage and is not counted");
     expect(describeUsage({ ...base, unpricedRuns: 2 }).join("\n")).toContain("2 replies were from a model with no known price");
@@ -330,16 +330,16 @@ describe("usage text", () => {
     expect(wire({ windowTokens: 128000, carriedTokens: 5000 })?.carriedTokens).toBeNull();
     const reported = wire({ windowTokens: 100000, occupancy: "REPORTED", carriedTokens: 25000 })!;
     expect(reported.carriedTokens).toBe(25000);
-    expect(describeUsage(reported).join("\n")).toContain("Context in use now: 25,000 tokens (25% of the window)");
+    expect(describeUsage(reported).join("\n")).toContain("Context in use now: 25.000 tokens (25% of the window)");
     const unknown = describeUsage(wire({ windowTokens: 128000, occupancy: "UNKNOWN", carriedTokens: null })!).join("\n");
     expect(unknown).toContain("Context in use now: —");
     expect(unknown).not.toMatch(/0%|: 0 tokens/);
   });
 
   it("the usage chip is glanceable and keeps unknown context unknown (#164)", () => {
-    expect(describeGlance(base)).toBe("1,200 tokens used, all time · context in use unknown");
+    expect(describeGlance(base)).toBe("1.200 tokens used, all time · context in use unknown");
     expect(describeGlance({ ...base, tokens: null })).toBe("Usage unknown · context in use unknown");
-    expect(describeGlance({ ...base, carriedTokens: 250000 })).toBe("1,200 tokens used, all time · context 25% full");
+    expect(describeGlance({ ...base, carriedTokens: 250000 })).toBe("1.200 tokens used, all time · context 25% full");
     expect(describeGlance({ ...base, budget: { ...base.budget, reached: true } })).toBe("Token limit reached");
     expect(describeGlance(base)).not.toMatch(/0%/);
   });
@@ -347,10 +347,10 @@ describe("usage text", () => {
   it("spending: estimates in rupiah, unknown never zero, warnings never block, the hard limit says it does (#152)", () => {
     const sp = parseSpending({ currency: "IDR", day: { spent: 5500, unpricedRuns: 1 }, month: { spent: null, unpricedRuns: 2 }, dailySoft: 1000, monthlySoft: null, dailyHard: 5500, warnings: ["daily"], hardReached: true })!;
     const t = describeSpending(sp).join("\n");
-    expect(t).toContain("Estimated spend today (UTC): about Rp 5,500, plus 1 reply with no known price (not counted)");
+    expect(t).toContain("Estimated spend today (UTC): about Rp 5.500, plus 1 reply with no known price (not counted)");
     expect(t).toContain("Estimated spend this month: — (no priced reply)");
-    expect(t).toContain("Daily warning at Rp 1,000: reached (a warning only; messages still go through)");
-    expect(t).toContain("Daily spending limit of Rp 5,500 reached: new messages are refused");
+    expect(t).toContain("Daily warning at Rp 1.000: reached (a warning only; messages still go through)");
+    expect(t).toContain("Daily spending limit of Rp 5.500 reached: new messages are refused");
     expect(t).not.toMatch(/Rp 0\b/);
     expect(describeGlance({ ...base, spending: sp })).toBe("Daily spending limit reached");
     expect(describeGlance({ ...base, spending: { ...sp, hardReached: false, warnings: ["daily", "monthly"] } })).toBe("Spending warning: daily and monthly limit reached");

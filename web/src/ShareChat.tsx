@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { createShare, describeCode, getShare, shareUrl, stopShare, type ApiResult } from "./chatApi";
 import { saveBlob } from "./chatExport";
+import { formatDay } from "./format";
 import { renderShareImage } from "./shareImage";
 
 type LinkState =
@@ -16,7 +17,7 @@ function shareError(r: { code: string; status: number }): string {
   return describeCode(r.code);
 }
 
-const day = (iso: string) => iso.slice(0, 10);
+const day = formatDay;
 
 /**
  * A read-only link to the open chat (#250). The link holds a copy made now; the server keeps only its hash, so the

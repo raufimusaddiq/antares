@@ -5,6 +5,7 @@
 import { purgeUserState } from "./pwa";
 import { purgeDrafts } from "./drafts";
 import type { AttachmentRef } from "./MediaPreview";
+import { formatDay, grouped } from "./format";
 
 export interface ChatSummary {
   id: string;
@@ -527,13 +528,14 @@ export function parseUsage(v: unknown): ChatUsage | null {
 
 export const getUsage = (chatId: string) => call("GET", `/api/chats/${encodeURIComponent(chatId)}/usage`, parseUsage);
 
-const fmt = (n: number) => n.toLocaleString("en-US");
+const fmt = grouped;
+const priceDay = (iso: string) => (iso ? formatDay(iso) : iso);
 
 /** The words shown for a chat's usage. Unknown is "—", cost is always labelled an estimate, the budget behaviour is stated. */
 export function describeUsage(u: ChatUsage): string[] {
   const lines: string[] = [];
   lines.push(u.tokens ? `Used in this chat, all replies (all time): ${fmt(u.tokens.total)} tokens (${fmt(u.tokens.input)} in, ${fmt(u.tokens.output)} out)` : "Used in this chat, all replies (all time): — (none reported)");
-  lines.push(u.costIDR !== null ? `Estimated cost: about Rp ${fmt(Math.round(u.costIDR))}, from the provider price list of ${u.priceListDate}; not a bill` : "Estimated cost: — (no price for the model)");
+  lines.push(u.costIDR !== null ? `Estimated cost: about Rp ${fmt(Math.round(u.costIDR))}, from the provider price list of ${priceDay(u.priceListDate)}; not a bill` : "Estimated cost: — (no price for the model)");
   lines.push(`Model context window: ${u.windowTokens !== null ? `${fmt(u.windowTokens)} tokens` : "— (unknown)"}`);
   lines.push(
     u.carriedTokens !== null

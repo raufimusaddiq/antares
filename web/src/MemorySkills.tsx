@@ -1,4 +1,5 @@
 import { Panel } from "./Panel";
+import { formatDay } from "./format";
 import { useEffect, useRef, useState } from "react";
 import { deleteMemoryEpisode, describeCode, getCapabilities, getMemory, getPersonality, putMemory, putPersonality, toggleSkill, type Inventory, type Memory } from "./chatApi";
 
@@ -173,10 +174,11 @@ export function MemorySkillsPanel({ page = false }: { page?: boolean } = {}) {
                     {(memory.episodes ?? []).map((ep) => (
                       <li key={ep.id}>
                         <div>
-                          {ep.date && <span className="label">{ep.date} · </span>}
-                          <span>{ep.summary || "(No summary)"}</span>
+                          {ep.date && <span className="label">{formatDay(ep.date)} · </span>}
+                          <span>{ep.summary.trim() || ep.id}</span>
+                          {ep.status && <span className="label"> · {ep.status}</span>}
                         </div>
-                        <button type="button" className="quiet" onClick={() => void forgetEpisode(ep.id)}>
+                        <button type="button" className="quiet" onClick={() => void forgetEpisode(ep.id)} aria-label={`Forget ${ep.summary.trim() || formatDay(ep.date) || ep.id}`}>
                           Forget
                         </button>
                       </li>

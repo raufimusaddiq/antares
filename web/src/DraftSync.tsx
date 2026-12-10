@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { loadBaseRevision, loadDraft, loadCleared, saveBaseRevision, saveCleared } from "./drafts";
 import { draftBytes, MAX_DRAFT_BYTES, readDraft, removeDraft, sharedText, writeDraft } from "./draftApi";
+import { grouped } from "./format";
 
 // Keeps the server copy of the draft on screen in step with the text box (PRD §21.6).
 // The browser copy in drafts.ts stays the instant path; this adds the other devices.
@@ -92,7 +93,7 @@ export function useDraftSync(email: string, chatId: string | null, draft: string
     const bytes = draftBytes(text);
     if (bytes > MAX_DRAFT_BYTES) {
       // Refused here, before sending, with the real reason: the bound is bytes, and the composer counts characters.
-      if (slot.current === s) setRefusal(`This draft is ${bytes.toLocaleString("en-US")} bytes and the server keeps at most ${MAX_DRAFT_BYTES.toLocaleString("en-US")} bytes (about ${Math.floor(MAX_DRAFT_BYTES / 3).toLocaleString("en-US")} CJK characters). It stays in this browser only; shorten it to sync.`);
+      if (slot.current === s) setRefusal(`This draft is ${grouped(bytes)} bytes and the server keeps at most ${grouped(MAX_DRAFT_BYTES)} bytes (about ${grouped(Math.floor(MAX_DRAFT_BYTES / 3))} CJK characters). It stays in this browser only; shorten it to sync.`);
       return;
     }
     if (slot.current === s) setRefusal(null);

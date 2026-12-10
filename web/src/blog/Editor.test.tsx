@@ -27,7 +27,7 @@ describe("editor", () => {
       return new Response("{}", { status: 500 }); // the server is not reachable for this test: the copy must survive
     });
     render(<Editor {...props} />);
-    expect((screen.getByLabelText("Title") as HTMLInputElement).value).toBe("Typed offline");
+    expect((screen.getByLabelText("Title") as HTMLTextAreaElement).value).toBe("Typed offline");
     await waitFor(() => expect(document.body.textContent).toContain("kept text"));
     await waitFor(() => expect(bodies.length).toBeGreaterThan(0), { timeout: 3000 });
     expect(bodies[0]).toMatchObject({ baseVersion: 3, title: "Typed offline" });
@@ -47,13 +47,13 @@ describe("editor", () => {
     render(<Editor {...props} />);
     await new Promise((r) => setTimeout(r, 1200));
     expect(bodies).toHaveLength(0);
-    expect((screen.getByLabelText("Title") as HTMLInputElement).value).toBe("Typed on v2"); // kept, shown
+    expect((screen.getByLabelText("Title") as HTMLTextAreaElement).value).toBe("Typed on v2"); // kept, shown
     expect(localStorage.length).toBeGreaterThan(0);
   });
 
   it("opens the server's text when this browser holds nothing newer", () => {
     render(<Editor {...props} />);
-    expect((screen.getByLabelText("Title") as HTMLInputElement).value).toBe("Server title");
+    expect((screen.getByLabelText("Title") as HTMLTextAreaElement).value).toBe("Server title");
     expect(screen.getByRole("status").textContent).toBe("Saved");
   });
 
@@ -67,6 +67,14 @@ describe("editor", () => {
     const { container } = render(<Editor {...props} post={withText} />);
     expect(container.querySelector(".blog-body")).not.toBeNull();
     expect(container.querySelector('.blog-body[data-empty="true"]')).toBeNull();
+  });
+
+  it("keeps newlines out of the title", async () => {
+    render(<Editor {...props} />);
+    const title = screen.getByLabelText("Title") as HTMLTextAreaElement;
+    fireEvent.change(title, { target: { value: "First line\nSecond line" } });
+    expect(title.value).toBe("First line Second line");
+    expect(title.value).not.toContain("\n");
   });
 
   it("gives the empty body's hint to assistive technology, and keeps the attribute through re-renders", async () => {
@@ -97,7 +105,7 @@ describe("editor", () => {
     expect(publish.getAttribute("aria-describedby")).toBe("blog-takedown");
     fireEvent.click(publish);
     expect(onPublish).not.toHaveBeenCalled();
-    expect((screen.getByLabelText("Title") as HTMLInputElement).disabled).toBe(false);
+    expect((screen.getByLabelText("Title") as HTMLTextAreaElement).disabled).toBe(false);
   });
 
   it("updates an already-published post instead of publishing it again, and links to what is live", () => {

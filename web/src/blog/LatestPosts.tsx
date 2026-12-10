@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { listPublic } from "./blogApi";
-import { formatDay } from "./dates";
+import { formatDay } from "../format";
 import type { PublicSummary } from "./types";
 
 /**

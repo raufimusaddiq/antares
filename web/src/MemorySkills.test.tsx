@@ -234,11 +234,39 @@ describe("Memory & Skills", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save notes" }));
     await waitFor(() => expect(calls).toContain("PUT /api/me/memory"));
 
-    fireEvent.click(screen.getByRole("button", { name: "Forget" }));
+    fireEvent.click(screen.getByRole("button", { name: "Forget Planned release" }));
     await waitFor(() => expect(calls).toContain("DELETE /api/me/memory/episodes/ep_1"));
 
     fireEvent.click(screen.getByRole("button", { name: "Disable research" }));
     await waitFor(() => expect(calls).toContain("POST /api/me/skills/research"));
+  });
+
+  it("names a remembered session by what the API sent: the summary when there is one, else its date and id", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (path: string) => {
+        if (path === "/api/me/memory") {
+          return json(200, {
+            user: [],
+            memory: [],
+            partial: [],
+            episodes: [
+              { id: "ep_empty", date: "2026-12-09", summary: "", status: "pending" },
+              { id: "ep_named", date: "2026-12-06", summary: "Planned release", status: "summarized" },
+            ],
+          });
+        }
+        if (path === "/api/capabilities") return json(200, inventory);
+        return json(200, { text: "", max: 2000 });
+      }),
+    );
+    const { container } = render(<MemorySkillsPanel />);
+    open(container);
+    expect(await screen.findByText("ep_empty")).toBeTruthy();
+    expect(screen.queryByText("(No summary)")).toBeNull();
+    expect(screen.getByText("Planned release")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Forget 9 Dec 2026" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Forget Planned release" })).toBeTruthy();
   });
 
   it("marks skills with missing tools or binaries unavailable and disables enabling them", async () => {

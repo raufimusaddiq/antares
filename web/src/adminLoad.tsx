@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { describeAdminCode, isForbidden, type AdminResult } from "./adminApi";
+import { formatWhen } from "./format";
 
 // ---- load state: every admin screen renders all four of these ----------------------
 
@@ -59,8 +60,6 @@ export function Loading({ what }: { what: string }) {
 
 /** Deterministic UTC, so a screenshot, a test and a user in another zone all read the same. */
 export function when(iso: string): string {
-  if (!iso) return "—";
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? iso : `${d.toISOString().slice(0, 16).replace("T", " ")} UTC`;
+  return formatWhen(iso);
 }
 

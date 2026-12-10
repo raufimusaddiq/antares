@@ -3,12 +3,12 @@ import { getCapabilities, getPublic, listMyPublishedSlugs, listPublic, mediaUrl 
 import { ReaderProvider, isActive, useReader } from "./readerSession";
 import { LOGIN_URL } from "../api";
 import { AntaresMark } from "../brand/AntaresMark";
-import { formatDay } from "./dates";
+import { formatDay } from "../format";
 import { DocView } from "./DocView";
-import type { PublicPost, PublicSummary } from "./types";
+import type { DocNode, PublicPost, PublicSummary } from "./types";
 import { ShareMenu } from "./share/ShareMenu";
 import { StoryDialog } from "./share/StoryDialog";
-import { highlights, summaryText } from "./share/postContent";
+import { highlights, plainOf, summaryText } from "./share/postContent";
 import { canonicalUrl } from "./share/shareLinks";
 
 // The signed-out blog (the Blog public frames). No session is loaded and nothing of the app mounts: the server
@@ -215,6 +215,21 @@ function IndexBody() {
   );
 }
 
+/** The body's text as the server's excerpt reads it (docText in internal/blog/public.go): headings are labels, not the text. */
+function bodyText(n: DocNode): string[] {
+  if (n.type === "heading") return [];
+  if (n.type === "paragraph" || n.type === "codeBlock") return [plainOf(n)];
+  return (n.content ?? []).flatMap(bodyText);
+}
+
+/** The lede above the body: nothing when it only repeats how the body opens (including the server's excerpt of a post
+ *  with no summary). A summary that says anything else is shown. */
+export function pageLede(summary: string, doc: DocNode): string {
+  const norm = (s: string) => s.replace(/\s+/g, " ").trim().toLowerCase();
+  const text = summary.trim();
+  return norm(bodyText(doc).join(" ")).startsWith(norm(text.replace(/…$/, ""))) ? "" : text;
+}
+
 /** An image the author uploaded is stored as the author-only address; a reader gets the published post's own copy. */
 export function publicImageUrl(slug: string): (src: string) => string {
   return (src) => {
@@ -242,6 +257,7 @@ function PostBody({ slug }: { slug: string }) {
   const title = typeof p === "object" ? `${p.title} · Antares Blog` : "Blog · Antares";
   const [story, setStory] = useState(false);
   const post = typeof p === "object" ? p : null;
+  const lede = post ? pageLede(post.summary, post.doc) : "";
   return (
     <Frame title={title} share={post ? <ShareMenu title={post.title} slug={slug} onStory={() => setStory(true)} /> : undefined}>
       {p === "loading" && <main aria-busy="true"><p>Loading…</p></main>}
@@ -263,7 +279,7 @@ function PostBody({ slug }: { slug: string }) {
         <article className="blog-article">
           <a className="label" href="/b">Blog</a>
           <h1>{p.title}</h1>
-          {p.summary && <p className="blog-lede">{p.summary}</p>}
+          {lede && <p className="blog-lede">{lede}</p>}
           <p className="blog-byline">
             <span className="avatar" aria-hidden="true">{initials(p.authorName)}</span> <strong>{p.authorName}</strong>
             <span className="label"> · {formatDay(p.publishedAt)}</span>

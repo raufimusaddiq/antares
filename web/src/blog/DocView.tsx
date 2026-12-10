@@ -1,6 +1,6 @@
 import { Fragment, lazy, Suspense, type ReactNode } from "react";
 import { mediaUrl } from "./blogApi";
-import { formatDay } from "./dates";
+import { formatDay } from "../format";
 import type { DocNode, PublicBlock, Source } from "./types";
 
 // Draws a stored document for readers and for the preview. There is no HTML path in this file: every node is a React

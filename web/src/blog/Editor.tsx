@@ -9,7 +9,7 @@ import Image from "@tiptap/extension-image";
 import { Autosaver, loadLocalCopy, localCopyBase, type SaveState } from "./autosave";
 import { describeBlogError, uploadImage } from "./blogApi";
 import { safeHref } from "./DocView";
-import { formatDay } from "./dates";
+import { formatDay } from "../format";
 import type { DocNode, Post } from "./types";
 
 // The writing surface, from the Editor frames of the design file. It is lazy-loaded (BlogApp) so readers and chat
@@ -200,15 +200,28 @@ export default function Editor({ post, email, onPost, onSettings, onPublish, onB
           </button>
         </div>
       )}
-      <input
+      <textarea
+        ref={(el) => {
+          if (el) {
+            el.style.height = "auto";
+            el.style.height = `${el.scrollHeight}px`;
+          }
+        }}
         className="blog-title"
         aria-label="Title"
         placeholder="Title"
+        rows={1}
         value={title}
         maxLength={200}
         onChange={(e) => {
-          setTitle(e.target.value);
-          saver.current?.change({ title: e.target.value });
+          const value = e.target.value.replace(/\s*\n\s*/g, " ");
+          setTitle(value);
+          e.target.style.height = "auto";
+          e.target.style.height = `${e.target.scrollHeight}px`;
+          saver.current?.change({ title: value });
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") e.preventDefault();
         }}
       />
       {editor && (

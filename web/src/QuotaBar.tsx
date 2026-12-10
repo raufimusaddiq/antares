@@ -5,8 +5,7 @@ import { getQuota, type SharedQuota } from "./chatApi";
 // everyone's. Admin → Provider usage shows the bars with Rupiah; every user sees them in the chat sidebar with the
 // share used and the reset time only (GET /api/quota carries nothing else).
 
-/** Whole numbers grouped the Indonesian way: 6.000.000. */
-export const grouped = (n: number): string => new Intl.NumberFormat("id-ID").format(n);
+export { grouped } from "./format";
 const percent = new Intl.NumberFormat("id-ID", { style: "percent", maximumFractionDigits: 1 });
 
 export const WINDOW_LABELS: Record<string, string> = { five_hour: "5 hours", week: "Week", month: "Month" };

@@ -452,8 +452,8 @@ describe("a refusal is not 'offline'", () => {
     await act(async () => api.setDraft(cjk));
     await settle();
     expect(srv.log.filter((l) => l.startsWith("PUT")).length).toBe(0);
-    expect(r.container.textContent).toContain("33,000 bytes");
-    expect(r.container.textContent).toContain("32,768 bytes");
+    expect(r.container.textContent).toContain("33.000 bytes");
+    expect(r.container.textContent).toContain("32.768 bytes");
     expect(r.container.textContent).not.toContain("Retry");
     expect(api.sync.offline).toBe(false);
     await act(async () => api.setDraft("short again"));

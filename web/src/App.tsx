@@ -19,10 +19,22 @@ const SCREEN_PATH = {
   ACTIVE: "/",
 } as const;
 
+/** Addresses the app itself owns: the chat root and its /chat/<id>, the signed-out and account-state
+ *  screens, the admin and signed-in blog areas. Anything else is a dead address, shown as such instead of
+ *  silently landing on the newest chat. /s/<token> and /b… never reach here (main.tsx owns them). */
+export function isKnownPath(p: string): boolean {
+  const path = p.replace(/\/+$/, "") || "/";
+  if (path === "/") return true;
+  if (chatIdFromPath(path)) return true;
+  if (isAdminPath(path) || isBlogPath(path)) return true;
+  return ["/login", "/pending", "/rejected", "/suspended", "/setup", "/error"].includes(path);
+}
+
 // The server redirects a failed Google sign-in to /error?code=login_failed.
 const loginFailed = () => window.location.pathname === "/error" && new URLSearchParams(window.location.search).get("code") === "login_failed";
 
-function viewOf(s: Session): View | null {
+function viewOf(s: Session, knownPath = true): View | null {
+  if (!knownPath && s.kind !== "loading") return { screen: "not-found" };
   switch (s.kind) {
     case "loading":
       return null;
@@ -108,7 +120,8 @@ export function App() {
 
   useEffect(() => refresh(), [refresh]);
 
-  const view = viewOf(session);
+  const known = isKnownPath(path);
+  const view = viewOf(session, known);
 
   // Only a literal true signs out everywhere: screens that hand this straight to onClick pass a click event, which
   // must mean a plain sign-out.
@@ -124,11 +137,14 @@ export function App() {
   // Keep the address bar on the screen that is showing, so a reload lands on it.
   useEffect(() => {
     // An active account may be on an admin screen: keep that address instead of resetting it to "/".
+    if (!isKnownPath(window.location.pathname)) return; // a dead address stays as typed: Screen says so, and again on reload
     const link = chatIdFromPath(window.location.pathname);
     if (link && session.kind === "anonymous") rememberLink(link);
     if (session.kind === "account") {
       if (session.account.state === "ACTIVE" && link) return; // Chat opens it, then rewrites the address
       if (session.account.state === "ACTIVE" && (isAdminPath(window.location.pathname) || isBlogPath(window.location.pathname))) return;
+      // A Settings link at the root (?settings=memory) belongs to Chat: keep the query, or Chat's redirect to the newest chat drops it.
+      if (session.account.state === "ACTIVE" && window.location.pathname === "/" && new URLSearchParams(window.location.search).has("settings")) return;
       window.history.replaceState(null, "", SCREEN_PATH[session.account.state]);
       setPath(SCREEN_PATH[session.account.state]);
     }
@@ -141,7 +157,7 @@ export function App() {
   }, [view, session]);
 
   if (!view || (active && deepLink === undefined)) return <main className="screen" aria-busy="true"><p>Loading…</p></main>;
-  if (session.kind === "account" && session.account.state === "ACTIVE") {
+  if (session.kind === "account" && session.account.state === "ACTIVE" && known) {
     if (isAdminPath(path)) {
       const route = parseAdminPath(path);
       return (

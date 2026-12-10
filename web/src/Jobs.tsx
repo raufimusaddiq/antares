@@ -1,15 +1,17 @@
 import { Panel } from "./Panel";
 import { useEffect, useState, type FormEvent } from "react";
 import { createJob, deleteJob, describeJobCode, jobAction, listJobRuns, listJobs, type Job, type JobRun } from "./chatApi";
+import { formatWhen } from "./format";
 
 // Scheduled tasks (#105, PRD §12): the account's own jobs in its own workspace. Read and changed only while the
 // panel is open. A task's results stay in the workspace: the assistant offers no route to read them back, so the panel
 // shows when a task last ran and how that went, not what it produced.
 
-/** A time in UTC, as the panel says: "2026-10-27 09:00 UTC". */
+/** A time in UTC, as the panel says: "27 Oct 2026, 09:00 UTC". */
 export const when = (s: string | null) => {
-  const d = s ? new Date(s) : null;
-  return d && !Number.isNaN(d.getTime()) ? `${d.toISOString().slice(0, 16).replace("T", " ")} UTC` : "—";
+  if (!s) return "—";
+  const d = new Date(s);
+  return Number.isNaN(d.getTime()) ? "—" : formatWhen(s);
 };
 
 export function JobsPanel({ page = false }: { page?: boolean } = {}) {

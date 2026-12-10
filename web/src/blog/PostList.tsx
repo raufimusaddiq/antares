@@ -4,7 +4,7 @@ import type { BlogResult } from "./blogApi";
 import { BlogShell } from "./BlogShell";
 import { RowMenu, type RowAction } from "./RowMenu";
 import { useDialog } from "./useDialog";
-import { formatDay } from "./dates";
+import { formatDay } from "../format";
 import type { PostStatus, PostSummary } from "./types";
 
 export const STATUS_WORDS: Record<PostStatus, string> = {

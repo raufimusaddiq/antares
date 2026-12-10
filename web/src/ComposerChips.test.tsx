@@ -34,7 +34,7 @@ describe("model and usage beside the composer (#164)", () => {
     expect(document.getElementById("chat-extras")!.contains(chip)).toBe(false);
     // One open away from the list: the chip is the picker itself (open it, then pick).
     expect(chip.tagName).toBe("SUMMARY");
-    const glance = await screen.findByRole("button", { name: "1,000 tokens used, all time · context in use unknown" });
+    const glance = await screen.findByRole("button", { name: "1.000 tokens used, all time · context in use unknown" });
     expect(glance.closest(".composer-meta")).toBeTruthy();
     fireEvent.click(glance);
     expect(document.getElementById("chat-extras")!.classList.contains("open")).toBe(true);
@@ -44,12 +44,12 @@ describe("model and usage beside the composer (#164)", () => {
   it("keeps the chat's extras in the Options drawer, with usage shown once", async () => {
     render(<Chat email="a@example.test" onSignOut={() => {}} />);
     fireEvent.click(await screen.findByRole("link", { name: "Talk" }));
-    await screen.findByRole("button", { name: "1,000 tokens used, all time · context in use unknown" });
+    await screen.findByRole("button", { name: "1.000 tokens used, all time · context in use unknown" });
     const drawer = document.getElementById("chat-extras")!;
     expect(drawer.classList.contains("open")).toBe(false);
     const summary = await screen.findByText("Usage details and limits");
     expect(drawer.contains(summary)).toBe(true);
-    expect(screen.queryAllByText("1,000 tokens used, all time")).toHaveLength(0); // never a second copy of the chip's figure
+    expect(screen.queryAllByText("1.000 tokens used, all time")).toHaveLength(0); // never a second copy of the chip's figure
     expect(drawer.contains(screen.getByRole("group", { name: "Voice" }))).toBe(true);
     expect(drawer.contains(document.querySelector('[data-policy="drafts"]'))).toBe(true);
     const toggle = document.querySelector(".extras-toggle")!;
@@ -75,7 +75,7 @@ describe("model and usage beside the composer (#164)", () => {
     api.sendMessage.mockResolvedValue(ok({ runId: "r1", status: "PENDING" }));
 
     render(<Chat email="a@example.test" onSignOut={() => {}} />);
-    const pickerSummary = await screen.findByText(summaryText("Model: assistant default"));
+    const pickerSummary = await screen.findByText(summaryText("Model: Default"));
     fireEvent.click(pickerSummary);
     const radio = await screen.findByRole("radio", { name: /m-reason/ });
     fireEvent.click(radio);

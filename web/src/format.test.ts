@@ -1,0 +1,41 @@
+import { describe, expect, it } from "vitest";
+import { formatDay, formatWhen, grouped, rupiah } from "./format";
+
+describe("grouped numbers", () => {
+  it("groups the Indonesian way, also for counts", () => {
+    expect(grouped(4053234)).toBe("4.053.234");
+    expect(grouped(516)).toBe("516");
+    expect(grouped(0)).toBe("0");
+  });
+});
+
+describe("formatDay", () => {
+  it("shows the day as the design does, from the digits and not the viewer's time zone", () => {
+    expect(formatDay("2026-11-08T23:59:59Z")).toBe("8 Nov 2026");
+    expect(formatDay("2026-01-02T00:00:00Z", false)).toBe("2 Jan");
+  });
+  it("shows what is not an ISO date as it came", () => {
+    expect(formatDay("")).toBe("");
+    expect(formatDay("soon")).toBe("soon");
+    expect(formatDay("2026-13-01")).toBe("2026-13-01");
+  });
+});
+
+describe("formatWhen", () => {
+  it("is the day plus the UTC time, converted to UTC", () => {
+    expect(formatWhen("2026-01-02T03:04:05Z")).toBe("2 Jan 2026, 03:04 UTC");
+    expect(formatWhen("2026-10-27T02:30:00+07:00")).toBe("26 Oct 2026, 19:30 UTC");
+  });
+  it("is a dash for empty and shows junk as received", () => {
+    expect(formatWhen("")).toBe("—");
+    expect(formatWhen("not a date")).toBe("not a date");
+  });
+});
+
+describe("rupiah", () => {
+  it("is whole rupiah, grouped, and a dash when unknown", () => {
+    expect(rupiah(127668.97)).toBe("Rp 127.669");
+    expect(rupiah(5500)).toBe("Rp 5.500");
+    expect(rupiah(null)).toBe("—");
+  });
+});

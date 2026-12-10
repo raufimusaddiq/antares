@@ -147,7 +147,10 @@ func (a *Auth) modelsView(ctx context.Context) (modelsView, error) {
 		}
 		v.Purposes[p] = pv
 		if id := running[p]; id != "" {
-			add(id, "", false).DefaultFor = append(rows[id].DefaultFor, p)
+			r := add(id, "", false)
+			if pv.Warning == "" {
+				r.DefaultFor = append(r.DefaultFor, p)
+			}
 		}
 	}
 	for _, r := range rows {

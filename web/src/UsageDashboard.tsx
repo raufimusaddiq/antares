@@ -1,15 +1,16 @@
 import { Panel } from "./Panel";
 import { useEffect, useState } from "react";
 import { describeCode, getUsageRange, type UsageRange, type UsageTotals } from "./chatApi";
+import { formatDay, grouped, rupiah as rpMoney } from "./format";
 
 // Usage dashboard (#151, PRD §21.7): the caller's own replies over 7, 30 or 90 UTC days, by model, by chat and by day.
 // Tokens are what the assistant reported; replies that reported nothing are counted, never shown as zero. Rupiah
 // figures are this app's estimate from its dated price list, not the provider's bill. Read only while open.
 
-const num = (n: number) => n.toLocaleString("en-US");
+const num = grouped;
 /** Tokens of a group: unknown when it has replies and none of them reported usage, never 0. */
 export const tokens = (t: UsageTotals) => (t.runs > 0 && t.unreported === t.runs ? "unknown" : num(t.input + t.output));
-const rp = (n: number | null) => (n === null ? "—" : `≈ Rp ${Math.round(n).toLocaleString("en-US")}`);
+const rp = (n: number | null) => (n === null ? "—" : `≈ ${rpMoney(n)}`);
 
 function caveats(t: UsageTotals): string {
   const parts: string[] = [];
@@ -63,30 +64,30 @@ export function UsageDashboard({ page = false }: { page?: boolean } = {}) {
               <p>
                 {empty ? (
                   <>
-                    <strong>No replies in the last {data.days} days</strong> (since {data.since}, UTC). The usage chip in a chat shows
+                    <strong>No replies in the last {data.days} days</strong> (since {formatDay(data.since)}, UTC). The usage chip in a chat shows
                     that chat's lifetime total, so it can be larger than this period.
                   </>
                 ) : (
                   <>
                     <strong>{tokens(data.total)} tokens</strong> in {num(data.total.runs)} replies in the last {data.days} days (since{" "}
-                    {data.since}, UTC) · estimated spend {rp(data.total.estimate)}
+                    {formatDay(data.since)}, UTC) · estimated spend {rp(data.total.estimate)}
                     {caveats(data.total)}
                   </>
                 )}
               </p>
               <p className="label">
-                Estimates use the {data.currency} price list read on {data.priceDate}. They are not the provider's bill.
+                Estimates use the {data.currency} price list read on {formatDay(data.priceDate)}. They are not the provider's bill.
               </p>
 
               <h3>Tokens per day</h3>
               {chartEmpty ? (
                 <p className="label">No tokens reported in this range, so there is nothing to chart.</p>
               ) : (
-                <div className="usage-bars" role="img" aria-label={`Tokens per day, ${data.byDay[0].day} to ${data.byDay[data.byDay.length - 1].day}; the table below has the figures`}>
+                <div className="usage-bars" role="img" aria-label={`Tokens per day, ${formatDay(data.byDay[0].day)} to ${formatDay(data.byDay[data.byDay.length - 1].day)}; the table below has the figures`}>
                   {data.byDay.map((d) => {
                     const t = d.input + d.output;
                     return (
-                      <span key={d.day} className="usage-bar" title={`${d.day}: ${tokens(d)} tokens, ${num(d.runs)} replies, ${rp(d.estimate)}`}>
+                      <span key={d.day} className="usage-bar" title={`${formatDay(d.day)}: ${tokens(d)} tokens, ${num(d.runs)} replies, ${rp(d.estimate)}`}>
                         <span style={{ height: `${t === 0 ? 0 : Math.max(2, (t / peak) * 100)}%` }} />
                       </span>
                     );
@@ -102,7 +103,7 @@ export function UsageDashboard({ page = false }: { page?: boolean } = {}) {
                     </thead>
                     <tbody>
                       {data.byDay.map((d) => (
-                        <tr key={d.day}><td>{d.day}</td><td>{num(d.runs)}</td><td>{tokens(d)}</td><td>{rp(d.estimate)}</td></tr>
+                        <tr key={d.day}><td>{formatDay(d.day)}</td><td>{num(d.runs)}</td><td>{tokens(d)}</td><td>{rp(d.estimate)}</td></tr>
                       ))}
                     </tbody>
                   </table>

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { describeCode, describePrice, getChatModel, getModels, getModelVisibility, putChatModel, putModelVisibility, type ModelCatalog, type ModelChoice, type ModelEntry } from "./chatApi";
+import { grouped } from "./format";
 
 /** This chat's saved model: not read yet, unreadable (the choice shown may not be the saved one), or known (null = the default). */
 type SavedChoice = { kind: "unread" } | { kind: "unreadable" } | { kind: "known"; choice: ModelChoice | null };
@@ -222,8 +223,8 @@ export function ModelPicker({
       : choice
         ? `${choice.model}${choice.reasoningEffort ? ` · ${choice.reasoningEffort} effort` : ""}`
         : catalog?.default
-          ? `assistant default (${catalog.default.model})`
-          : "assistant default";
+          ? `Default (${catalog.default.model})`
+          : "Default";
   const current = catalog?.providers.flatMap((p) => p.models).find((m) => m.id === choice?.model);
 
   return (
@@ -343,7 +344,7 @@ function badges(m: ModelEntry): string {
     `Input: ${m.modalities ? kinds(m.modalities.input) : "unknown"}`,
     `Output: ${m.modalities ? kinds(m.modalities.output) : "unknown"}`,
     `Reasoning: ${m.reasoning === null ? "unknown" : m.reasoning ? "yes" : "no"}`,
-    `Context window: ${m.contextWindow === null ? "unknown" : `${m.contextWindow.toLocaleString("en-US")} tokens`}`,
+    `Context window: ${m.contextWindow === null ? "unknown" : `${grouped(m.contextWindow)} tokens`}`,
     mediaPrice(m) ?? describePrice(m.price),
   ].join(" · ");
 }
