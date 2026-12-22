@@ -8,6 +8,7 @@ import { openuiChatExamples, openuiChatLibrary } from "@openuidev/react-ui/genui
 import { ALLOWED_ACTIONS, followUpText, runAction, safeUrl } from "./actions";
 import RichBlock from "./Block";
 import { ReplyContext } from "./reply";
+import { linkCitations } from "./media";
 import { MAX_BLOCK_CHARS, splitSegments } from "./segments";
 import { attachSources, check, MAX_ARRAY, repair } from "./validate";
 
@@ -62,6 +63,21 @@ describe("whole-reply detection", () => {
     const indented = 'root = Card([s])\n\ns = SectionBlock([\n  i1\n\n], true)\n\n    i1 = SectionItem("a", "A", [TextContent("x")])';
     expect(splitSegments(indented)).toEqual([{ kind: "openui", source: indented, closed: true }]);
     expect(splitSegments(`Here it is:\r\n\r\n${program.replace(/\n/g, "\r\n")}\r\n\r\nIn short, Dewaweb.`)[2]).toEqual({ kind: "md", text: "In short, Dewaweb." });
+  });
+});
+
+describe("citation links", () => {
+  const sources = [{ title: "One", sourceName: "one.example", url: "https://one.example/a" }];
+  it("links a plain [n] citation to its listed source", () => {
+    expect(linkCitations("see [1]", sources)).toContain("[[1]](https://one.example/a)");
+  });
+  it.each([
+    ["an inline link", "[1](https://x.example)"],
+    ["a reference link", "[1][ref]"],
+    ["a reference definition", "[1]: https://x.example"],
+    ["an index directly after a word", "array[1]"],
+  ])("leaves %s as written", (_, text) => {
+    expect(linkCitations(text, sources)).toBe(text);
   });
 });
 

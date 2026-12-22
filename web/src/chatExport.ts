@@ -32,16 +32,16 @@ export async function loadAllTurns(chatId: string, onProgress: (loaded: number, 
 }
 
 /** Turns as readable Markdown: plain Markdown stays verbatim; rich OpenUI replies use the shared checked projection. */
-export function toMarkdown(title: string, turns: Turn[], exportedAt: Date): string | Promise<string> {
+export async function toMarkdown(title: string, turns: Turn[], exportedAt: Date): Promise<string> {
   const head = `# ${title.replace(/\s+/g, " ").trim() || "Antares chat"}\n\nExported ${exportedAt.toISOString().slice(0, 10)} from Antares.\n`;
-  const parts = turns.map((t) => {
-    const body = t.role === "user" ? t.text.replace(/\r\n?/g, "\n") : answerMarkdown(t.text.replace(/\r\n?/g, "\n"));
-    const label = t.role === "user" ? "You" : "Assistant";
-    if (typeof body === "string") return `\n## ${label}\n\n${body.trim()}\n`;
-    return body.then((text) => `\n## ${label}\n\n${text.trim()}\n`);
-  });
-  if (parts.every((p): p is string => typeof p === "string")) return head + parts.join("");
-  return Promise.all(parts).then((all) => head + all.join(""));
+  const parts = await Promise.all(
+    turns.map(async (t) => {
+      const body = t.role === "user" ? t.text.replace(/\r\n?/g, "\n") : await answerMarkdown(t.text.replace(/\r\n?/g, "\n"));
+      const label = t.role === "user" ? "You" : "Assistant";
+      return `\n## ${label}\n\n${body.trim()}\n`;
+    }),
+  );
+  return head + parts.join("");
 }
 
 export function fileName(title: string, ext: string): string {

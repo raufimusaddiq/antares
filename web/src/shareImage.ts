@@ -3,6 +3,7 @@
 // rasterised, so the picture holds only the words, the date and the app's name.
 
 import { splitMedia } from "./mediaTags";
+import { grouped } from "./format";
 import { projectAnswer } from "./readable";
 import { CHAT_PALETTE, W, PAD, STORY_H, SANS, MONO, gap, layout, makeKit, spaced, type Ctx, type Unit } from "./cardKit";
 import type { Block, Item, Run } from "./shareBlocks";
@@ -304,7 +305,7 @@ function barUnits(ctx: Ctx, unit: string, series: string[], bars: [string, numbe
       ctx.stroke();
       ctx.font = `700 24px ${SANS}`;
       ctx.fillStyle = C.ink;
-      ctx.fillText(v.toLocaleString(), x + labelW + w + 14, y + 32);
+      ctx.fillText(grouped(v), x + labelW + w + 14, y + 32);
     },
   });
   // The key: a swatch and a name per series, on as many lines as it needs.

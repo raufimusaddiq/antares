@@ -38,7 +38,7 @@ export function replyLive(v: ReplyContextValue): boolean {
   return typeof v === "function" ? true : v.live !== false;
 }
 
-/** A canonical absolute https address outside this origin with no credentials, or null. */
+/** A canonical absolute https address outside this origin with no user name or password, or null. */
 export function canonicalHttps(raw: unknown): string | null {
   if (typeof raw !== "string" || raw.length > 2048) return null;
   try {

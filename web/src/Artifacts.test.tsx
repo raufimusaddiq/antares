@@ -74,11 +74,13 @@ describe("the preview frame", () => {
 });
 
 describe("markdown export", () => {
-  it("keeps code, tables and image links verbatim and in order", () => {
-    const md = toMarkdown("My chat", [
+  it("keeps code, tables and image links verbatim and in order", async () => {
+    const pending = toMarkdown("My chat", [
       { seq: 0, role: "user", text: "show me" },
       { seq: 1, role: "assistant", text: "```go\nfmt.Println(1)\n```\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n![chart](https://x.example/c.png)" },
     ], new Date("2026-10-23T10:00:00Z"));
+    expect(pending).toBeInstanceOf(Promise);
+    const md = await pending;
     expect(md).toBe("# My chat\n\nExported 2026-10-23 from Antares.\n\n## You\n\nshow me\n\n## Assistant\n\n```go\nfmt.Println(1)\n```\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n![chart](https://x.example/c.png)\n");
   });
   it("names files safely", () => {

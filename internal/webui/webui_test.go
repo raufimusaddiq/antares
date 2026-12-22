@@ -172,6 +172,8 @@ func TestBrowserCodeReachesOnlyTheIdentityAPI(t *testing.T) {
 		// #250 a chat shared by link: the public read of /api/shared/{token}, the only route that needs no session. The
 		// owner's own link is /api/chats/{id}/share, covered above.
 		"/api/shared/": true,
+		// Reply media and live data: same-origin image proxy and read-only public-JSON query for Visualize replies.
+		"/api/reply-image": true, "/api/reply-query": true,
 	}
 	pathRe := regexp.MustCompile(`/api/[A-Za-z0-9_/.-]*`)
 	badRe := regexp.MustCompile(`(?i)ciphertext|fingerprint|tenant_binding|profile_name|profileSlug|memory_scope|client_secret|api_key|apikey|hermes|nouride|authorization`)

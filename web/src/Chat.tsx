@@ -53,7 +53,6 @@ import { MessageBody } from "./MessageBody";
 import { Markdown } from "./Markdown";
 import { MAX_REPLY, ReplyContext, toolResultTexts, trustedAddresses } from "./openui/reply";
 import { answerMarkdown } from "./readable";
-import { splitSegments } from "./openui/segments";
 import { Artifacts } from "./Artifacts";
 import { ChatNotesPanel } from "./ChatNotes";
 import { ExportChat } from "./ExportChat";
@@ -149,30 +148,6 @@ function StarterGlyph({ id }: { id: string }) {
     <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
       {paths[id]}
     </svg>
-  );
-}
-
-/** An explicit local diagnostic: never the normal Copy, and media markers are redacted. */
-function CopySource({ text }: { text: string }) {
-  const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
-  useEffect(() => {
-    if (state === "idle") return;
-    const timer = window.setTimeout(() => setState("idle"), 1800);
-    return () => window.clearTimeout(timer);
-  }, [state]);
-  const copy = async () => {
-    const redacted = text.replace(/MEDIA:(?:"[^"\n]*"?|'[^'\n]*'?|\S+)/g, "MEDIA:<omitted>");
-    try {
-      await navigator.clipboard.writeText(redacted);
-      setState("copied");
-    } catch {
-      setState("failed");
-    }
-  };
-  return (
-    <button type="button" className="quiet" onClick={() => void copy()}>
-      {state === "copied" ? "Source copied" : state === "failed" ? "Copy failed" : "Copy source"}
-    </button>
   );
 }
 
@@ -411,7 +386,7 @@ export function Transcript(props: TranscriptProps) {
   const lastAssistant = turns.reduce((n, t) => (t.role === "assistant" ? t.seq : n), -1);
   // "Reuse question" reuses the question the newest answer replied to: the newest user turn before it.
   const askedText = turns.reduce((q, t) => (t.role === "user" && t.seq < lastAssistant ? t.text : q), "");
-  const retry = planRetry(turns);
+  const retry = useMemo(() => planRetry(turns), [turns]);
   const retryLabel = retry.kind === "send" ? "Resend message" : retry.kind === "redraft" ? "Return to draft" : "";
   // The picture of an answer carries the question just before it (#250), when that question is loaded.
   const [image, setImage] = useState<{ question: string; answer: string; seq: number; turnRef?: string } | null>(null);
@@ -1871,10 +1846,6 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
           <div id="chat-extras" ref={extrasRef} className={moreOpen ? "extras open" : "extras"}>
             <div className="chat-actions-slot" ref={setActionsSlot} />
             {current !== null && <ExportChat chatId={current} title={chats.find((c) => c.id === current)?.title ?? openTitle.current} />}
-            {current !== null && (() => {
-              const rich = [...turns].reverse().find((t) => t.role === "assistant" && splitSegments(t.text).some((s) => s.kind === "openui"));
-              return rich ? <CopySource text={rich.text} /> : null;
-            })()}
             {current !== null && <ShareChat chatId={current} />}
             {current !== null && <ChatNotesPanel chatId={current} />}
             {(usage || usageErr) && (

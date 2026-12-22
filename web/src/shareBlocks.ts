@@ -2,6 +2,7 @@ import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
 import { splitMedia } from "./mediaTags";
+import { grouped } from "./format";
 
 // An answer's Markdown as the blocks the share image draws (#250), and as readable Markdown for whole-reply Copy,
 // export and print. Readable text keeps headings, paragraphs with bold/code/links/images, lists, tables, quotes and
@@ -195,7 +196,7 @@ export function blockToMarkdown(b: Block): string {
       return b.items.map((x) => `- ${x}`).join("\n");
     case "bars": {
       const names = b.series.map((s, i) => s || (b.series.length === 1 ? "Value" : `Series ${i + 1}`));
-      const rows = b.bars.map(([label, values]) => [label, ...values.map((v) => String(v))]);
+      const rows = b.bars.map(([label, values]) => [label, ...values.map((v) => grouped(v))]);
       const caption = b.unit ? `Unit: ${b.unit}` : undefined;
       return tableMarkdown(["Label", ...names], rows, caption);
     }

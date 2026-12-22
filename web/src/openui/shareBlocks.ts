@@ -1,5 +1,6 @@
 import "./zodConfig"; // must stay first: see the file
 import { mdBlocks, type Block, type Item, type Run, type SourceItem } from "../shareBlocks";
+import { grouped } from "../format";
 import { recover, hasQueryStatements } from "./validate";
 
 // An OpenUI reply as the readable blocks used by Copy, Markdown/PDF export and share pictures. It uses the same
@@ -16,7 +17,7 @@ const isNode = (v: unknown): v is Node => typeof v === "object" && v !== null &&
 const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 const propsOf = (v: unknown): Record<string, unknown> => (isNode(v) ? (v.props ?? {}) : typeof v === "object" && v !== null ? (v as Record<string, unknown>) : {});
 const prim = (v: unknown): string =>
-  typeof v === "string" ? v.trim() : typeof v === "number" && Number.isFinite(v) ? v.toLocaleString() : typeof v === "boolean" ? String(v) : "";
+  typeof v === "string" ? v.trim() : typeof v === "number" && Number.isFinite(v) ? grouped(v) : typeof v === "boolean" ? String(v) : "";
 const str = prim;
 const para = (text: string, bold = false): Block[] => (text ? [{ kind: "para", runs: [{ text, bold }] }] : []);
 const muted = (text: string): Block[] => (text ? [{ kind: "para", runs: [{ text }], muted: true }] : []);
@@ -57,7 +58,7 @@ function mediaLinks(v: unknown): Block[] {
 function cellText(v: unknown): string {
   if (v === null || v === undefined) return "";
   if (typeof v === "string") return v;
-  if (typeof v === "number") return Number.isFinite(v) ? v.toLocaleString() : "";
+  if (typeof v === "number") return Number.isFinite(v) ? grouped(v) : "";
   if (typeof v === "boolean") return String(v);
   if (Array.isArray(v)) return v.map(cellText).filter(Boolean).join(", ");
   if (isNode(v)) {

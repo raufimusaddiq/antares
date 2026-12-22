@@ -53,6 +53,26 @@ describe("one readable projection for copy, export and share", () => {
     expect(md).not.toContain("Your name");
   });
 
+  it("writes numbers grouped like the rest of the app and keeps decimals", async () => {
+    const table = 'root = Card([t])\nt = Table([Col("Value", [6000000, 1234.5, -20, 0])])';
+    const tableMd = await answerMarkdown(table);
+    for (const row of ["| 6.000.000 |", "| 1.234,5 |", "| -20 |", "| 0 |"]) expect(tableMd).toContain(row);
+    const line = 'root = Card([c])\nc = LineChart(["A", "B", "C", "D"], [Series("S", [6000000, 1234.5, -20, 0])])';
+    const lineMd = await answerMarkdown(line);
+    expect(lineMd).toContain("| A | 6.000.000 |");
+    expect(lineMd).toContain("| B | 1.234,5 |");
+    expect(lineMd).toContain("| C | -20 |");
+    expect(lineMd).toContain("| D | 0 |");
+    const bar = 'root = Card([c])\nc = BarChart(["A"], [Series("S", [6000000])])';
+    expect(await answerMarkdown(bar)).toContain("| A | 6.000.000 |");
+  });
+
+  it("answerMarkdown is async even for plain Markdown", async () => {
+    const pending = answerMarkdown("plain **text**");
+    expect(pending).toBeInstanceOf(Promise);
+    expect(await pending).toBe("plain **text**");
+  });
+
   it("names generated media without its marker or sealed id, and keeps a missing citation plain", async () => {
     const md = await answerMarkdown("Caption\n\nMEDIA:image-c2VhbGVk");
     expect(String(md)).toContain("Caption");

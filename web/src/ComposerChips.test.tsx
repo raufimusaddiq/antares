@@ -60,6 +60,14 @@ describe("model and usage beside the composer (#164)", () => {
     expect(drawer.classList.contains("open")).toBe(true);
   });
 
+  it("offers no Copy source action for rich replies in Options", async () => {
+    api.getMessages.mockResolvedValue(ok({ turns: [{ seq: 0, role: "user", text: "chart please" }, { seq: 1, role: "assistant", text: 'root = Card([TextContent("hi")])' }], nextCursor: "", total: 2 }));
+    render(<Chat email="a@example.test" onSignOut={() => {}} />);
+    fireEvent.click(await screen.findByRole("link", { name: "Talk" }));
+    await screen.findByText("chart please");
+    expect(screen.queryByRole("button", { name: /Copy source/ })).toBeNull();
+  });
+
   it("moves focus into Options on manual open and returns to Options on Escape", async () => {
     render(<Chat email="a@example.test" onSignOut={() => {}} />);
     fireEvent.click(await screen.findByRole("link", { name: "Talk" }));

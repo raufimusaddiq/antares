@@ -119,8 +119,15 @@ describe("contrast the contract promises (WCAG AA 4.5:1 for text)", () => {
       });
     }
   }
-  it("uses --mark-ink for active Visualize pill contrast and overrides narrow/wide rail widths when collapsed", () => {
-    expect(css).toMatch(/var\(--mark-ink\)/);
+  it("keeps the active Visualize pill calm like a selected period button and overrides narrow/wide rail widths when collapsed", () => {
+    const rules = css.match(/\.composer button\.viz-pill\.on[^{]*\{[^}]*\}/g) ?? [];
+    expect(rules.length).toBeGreaterThanOrEqual(2);
+    for (const rule of rules) {
+      expect(rule).toMatch(/background(?:-color)?:\s*var\(--peri\)/);
+      expect(rule).toMatch(/color:\s*var\(--ink\)/);
+      expect(rule).toMatch(/border(?:-color)?:\s*var\(--hair\)/);
+      expect(rule).not.toMatch(/var\(--mark(?:-ink)?\)/);
+    }
     expect(css).toMatch(/:root\[data-sidebar\]\s+\.chat-app\[data-sidebar="collapsed"\]/);
   });
   it("keeps the desktop conversation top bar and its h1 visible on phones as the single-row header", () => {

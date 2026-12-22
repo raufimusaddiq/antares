@@ -78,13 +78,18 @@ export function linkCitations(text: string, sources: readonly CardSourceProp[]):
       if (ch === "[") {
         const m = /^\[(\d+)\]/.exec(line.slice(i));
         if (m) {
-          const n = Number(m[1]);
-          const src = Number.isInteger(n) && n >= 1 && n <= sources.length ? sources[n - 1] : null;
-          const url = src ? sourceUrl(src.url) : null;
-          if (url) {
-            out += "[\[" + m[1] + "\]](" + url + ")";
-            i += m[0].length;
-            continue;
+          const prev = i > 0 ? line[i - 1] : "";
+          const next = line[i + m[0].length] ?? "";
+          const isLinkOrRef = next === "(" || next === "[" || next === ":";
+          if (!/\w/.test(prev) && !isLinkOrRef) {
+            const n = Number(m[1]);
+            const src = Number.isInteger(n) && n >= 1 && n <= sources.length ? sources[n - 1] : null;
+            const url = src ? sourceUrl(src.url) : null;
+            if (url) {
+              out += "[\[" + m[1] + "\]](" + url + ")";
+              i += m[0].length;
+              continue;
+            }
           }
         }
       }

@@ -33,11 +33,9 @@ export async function projectAnswer(answer: string): Promise<Block[]> {
   return out;
 }
 
-/** Readable Markdown for a whole reply. Plain Markdown returns synchronously and unchanged. */
-export function answerMarkdown(answer: string): string | Promise<string> {
+/** Readable Markdown for a whole reply. Plain Markdown stays unchanged. */
+export async function answerMarkdown(answer: string): Promise<string> {
   if (!needsProjection(answer)) return answer;
-  return (async () => {
-    const { blocksToMarkdown } = await import("./shareBlocks");
-    return blocksToMarkdown(await projectAnswer(answer));
-  })();
+  const { blocksToMarkdown } = await import("./shareBlocks");
+  return blocksToMarkdown(await projectAnswer(answer));
 }
