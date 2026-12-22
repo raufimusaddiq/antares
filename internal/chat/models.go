@@ -65,6 +65,7 @@ type modelView struct {
 	ContextWindow    *float64        `json:"contextWindow"`
 	Price            *priceView      `json:"price"`
 	SunsetAt         string          `json:"sunsetAt,omitempty"`
+	Deprecated       bool            `json:"deprecated,omitempty"`
 }
 
 type modalitiesView struct {
@@ -138,7 +139,7 @@ func buildModels(inv nouride.ModelCatalog, cat []kenari.Model, fetched time.Time
 			continue
 		}
 		mv := modelView{ID: m.ID, Name: m.Name, Available: usable, Hidden: slices.Contains(hidden, m.ID), Reasoning: m.Reasoning,
-			ReasoningEfforts: efforts(m), ContextWindow: m.ContextLength, SunsetAt: m.SunsetAt}
+			ReasoningEfforts: efforts(m), ContextWindow: m.ContextLength, SunsetAt: m.SunsetAt, Deprecated: m.Deprecated}
 		if m.HasModalities {
 			mv.Modalities = &modalitiesView{Input: m.Modalities.Input, Output: m.Modalities.Output}
 		}

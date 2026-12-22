@@ -511,6 +511,8 @@ func TestDaemonConfigTiersAndFallbacks(t *testing.T) {
 	toml := string(mgr.renderDaemonConfig("u_alice001", pol))
 	for _, want := range []string{
 		`small_model = "hy4-flash"`,
+		`[llm.context]`,
+		`summary_model = "small"`,
 		`high_model = "kn/muse-ember-1-0:max"`,
 		`fallbacks = [{ provider = "kenari", model = "hy4-flash" }, { provider = "kenari", model = "glm-5-3-flash" }]`,
 		`identify = true`,
@@ -520,6 +522,16 @@ func TestDaemonConfigTiersAndFallbacks(t *testing.T) {
 		if !strings.Contains(toml, want) {
 			t.Fatalf("renderDaemonConfig missing %s:\n%s", want, toml)
 		}
+	}
+
+	noSmall := cfg
+	noSmall.SmallModel = ""
+	mgrNoSmall, err := NewManager(noSmall, fr, nil)
+	if err != nil {
+		t.Fatalf("NewManager without small model: %v", err)
+	}
+	if toml := string(mgrNoSmall.renderDaemonConfig("u_alice001", pol)); strings.Contains(toml, "[llm.context]") || strings.Contains(toml, "summary_model") {
+		t.Fatalf("summary_model set without a small model:\n%s", toml)
 	}
 
 	bad := cfg
