@@ -28,8 +28,7 @@ FROM gcr.io/distroless/static-debian12:nonroot
 COPY --from=build /out/antares /antares
 # The SQLite file lives on a volume mounted here; owned by the nonroot uid (65532).
 COPY --from=build --chown=65532:65532 /out/data /data
-# ANTARES_MODELS_URL is required; this non-routable default exists so the image starts, deployments override it in the env file.
-ENV ANTARES_ADDR=:8080 ANTARES_DB_PATH=/data/antares.sqlite ANTARES_MODELS_URL=http://literouter.example.test:20128/v1/models
+ENV ANTARES_ADDR=:8080 ANTARES_DB_PATH=/data/antares.sqlite
 USER 65532:65532
 EXPOSE 8080
 VOLUME ["/data"]
