@@ -4,7 +4,7 @@ import "@openuidev/react-ui/components.css";
 import { Component, useMemo, type ReactNode } from "react";
 import { Renderer } from "@openuidev/react-lang";
 import { readerDisplayLibrary } from "../openui/readerLibrary";
-import { check, hasQueryStatements, recover, rewriteForReply } from "../openui/validate";
+import { check, hasQueryStatements, recover } from "../openui/validate";
 
 // A block on a published post, drawn for a reader. Readers can sort, expand and hover; they cannot act: there is no
 // reply, no link out and no call to any API. That holds three ways: the library is the read-only one (readerLibrary.ts:
@@ -78,7 +78,6 @@ export default function ReaderBlock({ markup, fallback }: { markup: string; fall
   const recovered = useMemo(() => recover(markup, readerDisplayLibrary), [markup]);
   const program = recovered.program;
   const verdict = useMemo(() => (recovered.ok ? check(program, PARTIAL, readerDisplayLibrary) : recovered.verdict), [recovered, program]);
-  const rendered = useMemo(() => (verdict.ok ? rewriteForReply(program, readerDisplayLibrary) : program), [program, verdict]);
   if (
     !recovered.ok ||
     !verdict.ok ||
@@ -98,7 +97,7 @@ export default function ReaderBlock({ markup, fallback }: { markup: string; fall
   return (
     <Boundary fallback={fallback}>
       <div className="ou-block openui-root">
-        <Renderer.Root response={rendered} library={readerDisplayLibrary} isStreaming={false} onAction={() => {}}>
+        <Renderer.Root response={program} library={readerDisplayLibrary} isStreaming={false} onAction={() => {}}>
           <Renderer.Content />
         </Renderer.Root>
       </div>

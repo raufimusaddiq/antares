@@ -10,7 +10,7 @@ import RichBlock from "./Block";
 import { ReplyContext } from "./reply";
 import { linkCitations } from "./media";
 import { MAX_BLOCK_CHARS, splitSegments } from "./segments";
-import { attachSources, check, MAX_ARRAY, repair } from "./validate";
+import { attachSources, check, MAX_ARRAY, recover, repair } from "./validate";
 
 beforeAll(() => {
   // jsdom has no layout observers; the charts and carousels ask for them.
@@ -502,6 +502,29 @@ describe("recovering finished replies without losing content", () => {
     expect(block!.querySelector("table")).toBeNull();
     expect(block!.textContent!.match(/Name/g)).toHaveLength(1);
     expect(controls).toEqual([]);
+    unmount();
+  });
+
+  it("leaves a clean table with unequal column lengths unchanged and shows columns separately", () => {
+    const source = 'root = Card([tbl])\ntbl = Table([Col("Item", ["Cup", "Pen", "Ball", "Box"]), Col("Cost", [1, 3, 5])])';
+    const got = recover(source);
+    expect(got.program).toBe(source);
+    expect(got.outcome).toBe("clean");
+    const { block, controls, unmount } = renderRecovered(source);
+    expect(block!.querySelector(".ou-note")).toBeNull();
+    inOrder(block!.textContent!, ["Item", "Cup", "Pen", "Ball", "Box", "Cost", "1", "3", "5"]);
+    expect(block!.querySelector("table")).toBeNull();
+    expect(controls).toEqual([]);
+    unmount();
+  });
+
+  it("keeps every scalar Col value and drops only a recognized trailing type", () => {
+    const source = 'root = Card([tbl])\ntbl = Table([Col("Label", ["First", "Middle", "Last"]), Col("Value", "A", "B", "C", "string")])';
+    const { block, unmount } = renderRecovered(source);
+    const text = block!.textContent!;
+    inOrder(text, ["Label", "First", "Middle", "Last", "Value", "A", "B", "C"]);
+    expect(text).not.toContain("string");
+    expect(block!.querySelector(".ou-note")).toBeNull();
     unmount();
   });
 

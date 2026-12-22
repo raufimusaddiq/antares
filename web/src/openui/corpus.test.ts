@@ -111,7 +111,6 @@ describe("finished-reply corpus (gallery and real model outputs)", () => {
       if (!before) continue;
       const m = before.meta;
       if (m.errors.length !== 0 || m.unresolved.length !== 0 || m.orphaned.length !== 0) continue;
-      if (!tablesBalanced(before.root)) continue;
       clean++;
       const got = recover(src);
       expect(got.program, src.slice(0, 120)).toBe(src);
@@ -128,8 +127,7 @@ describe("finished-reply corpus (gallery and real model outputs)", () => {
         !!before &&
         m.errors.length === 0 &&
         m.unresolved.length === 0 &&
-        m.orphaned.length === 0 &&
-        tablesBalanced(before.root);
+        m.orphaned.length === 0;
       if (clean) continue;
       other++;
       const got = recover(src);

@@ -674,6 +674,47 @@ function ChartOverride(name: string, kind: string) {
   };
 }
 
+function ReplyTable(ctx: any) {
+  const cols = Array.isArray(ctx.props?.columns) ? ctx.props.columns : [];
+  const defs: Array<{ label: string; values: unknown[]; array: boolean }> = cols.map((c: any) => {
+    const p = c?.props ?? c ?? {};
+    const raw = p.data;
+    return {
+      label: String(p.label ?? ""),
+      values: Array.isArray(raw) ? raw : raw === undefined || raw === null ? [] : [raw],
+      array: Array.isArray(raw),
+    };
+  });
+  const lengths = new Set(defs.map((d) => d.values.length));
+  if (defs.every((d) => d.array) && lengths.size <= 1) return createElement(chatDefs.Table.component, ctx);
+  const sections = defs.map((d) => ({
+    type: "element",
+    typeName: "SectionItem",
+    props: {
+      value: d.label,
+      trigger: d.label,
+      content: d.values.length
+        ? [{
+            type: "element",
+            typeName: "ListBlock",
+            props: {
+              items: d.values.map((v: unknown) => ({
+                type: "element",
+                typeName: "ListItem",
+                props: {
+                  title: typeof v === "object" && v !== null
+                    ? String((v as any).props?.label ?? (v as any).props?.title ?? "")
+                    : String(v ?? ""),
+                },
+              })),
+            },
+          }]
+        : [],
+    },
+  }));
+  return createElement(chatDefs.SectionBlock.component, { ...ctx, props: { sections, isFoldable: false } });
+}
+
 function ReplyEditableTable(ctx: any) {
   const streaming = useIsStreaming();
   const p = ctx.props ?? {};
@@ -866,6 +907,7 @@ for (const name of READ_ONLY_NULL) READ_ONLY_COMPONENTS[name] = () => null;
 
 const OVERRIDES: Record<string, (ctx: any) => ReactNode> = {
   Slice: (ctx: any) => <ReplySlice props={ctx.props} />,
+  Table: ReplyTable,
   EditableTable: ReplyEditableTable,
   BarChart: ChartOverride("BarChart", "bar"),
   LineChart: ChartOverride("LineChart", "line"),

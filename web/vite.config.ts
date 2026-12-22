@@ -49,19 +49,22 @@ function stripOpenUITelemetry(): Plugin {
 // Each rewrite must match exactly once or the build fails, so a library upgrade cannot silently bring the
 // third-party request back.
 function stripThirdPartyFavicons(): Plugin {
-  const rewrites: [string, string][] = [
-    ["return `https://www.google.com/s2/favicons?sz=128&domain=${new URL(url).hostname}`;", 'return "";'],
-  ];
+  const urlReturn = 'return `https://www.google.com/s2/favicons?sz=128&domain=${new URL(url).hostname}`;';
+  const toolIcon = 'src: `https://www.google.com/s2/favicons?domain=${source.host}&sz=64`';
   return {
     name: "strip-third-party-favicons",
     enforce: "pre",
     transform(code, id) {
       const path = id.replace(/\\/g, "/");
-      if (!path.includes("react-ui/dist/genui-lib/index.mjs")) return null;
+      const genui = path.includes("react-ui/dist/genui-lib/index.mjs");
+      const root = path.endsWith("react-ui/dist/index.mjs");
+      if (!genui && !root) return null;
       let out = code;
-      for (const [from, to] of rewrites) {
-        if (out.split(from).length !== 2) this.error(`strip-third-party-favicons: expected exactly one "${from}" in ${path}; the library changed, review its favicon requests again`);
-        out = out.replace(from, to);
+      if (out.split(urlReturn).length !== 2) this.error(`strip-third-party-favicons: expected exactly one favicon URL function in ${path}; the library changed, review its favicon requests again`);
+      out = out.replace(urlReturn, 'return "";');
+      if (root) {
+        if (out.split(toolIcon).length !== 2) this.error(`strip-third-party-favicons: expected exactly one tool favicon icon in ${path}; the library changed, review its favicon requests again`);
+        out = out.replace(toolIcon, 'src: ""');
       }
       return { code: out, map: null };
     },

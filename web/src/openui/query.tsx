@@ -3,8 +3,25 @@ import { useRendererQuery } from "@openuidev/react-lang";
 import { describeCode, queryReply } from "../chatApi";
 import { formatDay } from "../format";
 import { canonicalHttps, isTrustedAddress, replyLive, type ReplyContextValue } from "./reply";
-import { sanitizeQueryData } from "./validate";
-import { missingDefaultKeys, queryDefaultsShapes } from "./liveData";
+import { findCalls, rhsOf, sanitizeQueryData, splitTop, stringLiteral, topStatements } from "./validate";
+
+/** The declared automatic refresh interval (seconds) of each Query, keyed by canonical URL. */
+export function queryIntervals(source: string): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const s of topStatements(source)) {
+    const rhs = rhsOf(s.text);
+    if (!/^Query\s*\(/.test(rhs)) continue;
+    const call = findCalls(rhs, new Set(["Query"])).find((c) => c.start === 0);
+    if (!call) continue;
+    const args = splitTop(rhs, call.open + 1, call.end);
+    const urlMatch = /(?:"url"|'url'|url)\s*:\s*("[^"]*"|'[^']*')/.exec(args[1]?.text ?? "");
+    const url = urlMatch ? stringLiteral(urlMatch[1]) : null;
+    const raw = args[3]?.text.trim();
+    const refresh = raw && /^\d+(?:\.\d+)?$/.test(raw) ? Number(raw) : undefined;
+    if (url && refresh !== undefined) out.set(canonicalHttps(url) ?? url, refresh);
+  }
+  return out;
+}
 
 export type QueryStateName = "blocked" | "loading" | "live" | "empty" | "error";
 
@@ -14,6 +31,7 @@ export interface QueryEntry {
   host: string;
   state: QueryStateName;
   fetchedAt?: string;
+  data?: unknown;
 }
 
 function hostOf(raw: string): string {
@@ -58,7 +76,7 @@ export function useQueryTransport(reply: ReplyContextValue, source = ""): QueryT
   const controllersRef = useRef(new Set<AbortController>());
   const cacheRef = useRef(new Map<string, { data: unknown; fetchedAt: string }>());
   const lastOkRef = useRef(new Map<string, number>());
-  const shapes = useMemo(() => queryDefaultsShapes(source), [source]);
+  const intervals = useMemo(() => queryIntervals(source), [source]);
   const visibilityRef = useRef(new Set<() => void>());
 
   useEffect(
@@ -74,14 +92,15 @@ export function useQueryTransport(reply: ReplyContextValue, source = ""): QueryT
     [],
   );
 
-  const put = (key: string, raw: string, state: QueryStateName, fetchedAt?: string) => {
+  const put = (key: string, raw: string, state: QueryStateName, fetchedAt?: string, data?: unknown) => {
     if (disposedRef.current) return;
     setEntries((prev) => {
       const old = prev[key];
       const time = fetchedAt !== undefined ? fetchedAt : old?.fetchedAt;
+      const d = data !== undefined ? data : old?.data;
       return {
         ...prev,
-        [key]: { raw, url: key, host: hostOf(raw), state, ...(time ? { fetchedAt: time } : {}) },
+        [key]: { raw, url: key, host: hostOf(raw), state, ...(time ? { fetchedAt: time } : {}), ...(d !== undefined ? { data: d } : {}) },
       };
     });
   };
@@ -126,7 +145,7 @@ export function useQueryTransport(reply: ReplyContextValue, source = ""): QueryT
     const cached = cacheRef.current.get(key);
     if (hidden()) {
       if (cached) {
-        put(key, raw, "live", cached.fetchedAt);
+        put(key, raw, "live", cached.fetchedAt, cached.data);
         return cached.data;
       }
       await waitVisible();
@@ -137,9 +156,12 @@ export function useQueryTransport(reply: ReplyContextValue, source = ""): QueryT
     let marked = false;
     try {
       // A refresh (including a @Run(query) button) really reloads, but not faster than once per 10 s.
+      // A declared interval below 60 s is held to 60 s between successful calls.
       const lastOk = lastOkRef.current.get(key);
-      if (cached && lastOk !== undefined && Date.now() - lastOk < 10_000) {
-        put(key, raw, "live", cached.fetchedAt);
+      const declared = intervals.get(key);
+      const floor = declared !== undefined && declared < 60 ? 60_000 : 10_000;
+      if (cached && lastOk !== undefined && Date.now() - lastOk < floor) {
+        put(key, raw, "live", cached.fetchedAt, cached.data);
         return cached.data;
       }
       put(key, raw, "loading");
@@ -164,11 +186,6 @@ export function useQueryTransport(reply: ReplyContextValue, source = ""): QueryT
         put(key, raw, "empty");
         throw new Error("No live data");
       }
-      if (missingDefaultKeys(shapes.get(key), data)) {
-        marked = true;
-        put(key, raw, "error");
-        throw new Error("Live data did not match the Query defaults");
-      }
       if (isEmptyData(data)) {
         marked = true;
         put(key, raw, "empty");
@@ -176,7 +193,7 @@ export function useQueryTransport(reply: ReplyContextValue, source = ""): QueryT
       }
       cacheRef.current.set(key, { data, fetchedAt: r.value.fetchedAt });
       lastOkRef.current.set(key, Date.now());
-      put(key, raw, "live", r.value.fetchedAt);
+      put(key, raw, "live", r.value.fetchedAt, data);
       return data;
     } catch (err) {
       if (!marked && !disposedRef.current && !ctl.signal.aborted) put(key, raw, "error");

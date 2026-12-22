@@ -3,7 +3,8 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import RichBlock from "./Block";
 import { ReplyContext } from "./reply";
-import { check, rewriteForReply } from "./validate";
+import { check, recover } from "./validate";
+import { queryIntervals } from "./query";
 import { holdUntilLive } from "./liveData";
 
 beforeAll(() => {
@@ -45,8 +46,10 @@ describe("live data waits natively instead of rewriting expressions", () => {
       'tbl = Table([Col("Value", [q.total]), Col("Name", [q.name])])',
       'tabs = Tabs([TabItem("a", q.name, [TextContent("Tab body")])])',
     ].join("\n");
-    expect(holdUntilLive(source, () => true)).toBe(source);
-    expect(holdUntilLive(source, (url) => url === URL_A)).toBe(source);
+    const data = { stock: { inStock: false }, name: "", total: 5, a: 2, b: 3, values: [1, 2], rows: [{ value: 5 }] };
+    expect(holdUntilLive(source, (url) => (url === URL_A ? data : undefined))).toBe(source);
+    expect(holdUntilLive(source, () => undefined)).not.toBe(source);
+    expect(holdUntilLive(source, () => data)).toBe(recover(source).program);
   });
 
   it("holds only dependent components while loading, then runs original ternary, ||, arithmetic, concatenation, nested refs, charts and tables", async () => {
@@ -145,50 +148,138 @@ describe("live data waits natively instead of rewriting expressions", () => {
     expect(container.textContent).not.toContain("—");
   });
 
-  it("treats a response missing a declared key as failed with the quiet notice, so no undefined value shows", async () => {
+  it("holds only a component whose live path is missing, while the fetched query succeeds", async () => {
     const program = [
-      "root = Card([t, n])",
+      "root = Card([t, n, staticText])",
       `q = Query("public_json", {url: "${URL_A}"}, {title: "Default", total: 0, stock: {inStock: false}, items: [{name: "n"}]})`,
       "t = TextContent(q.title)",
       'n = TextContent("Total: " + q.total)',
+      'staticText = TextContent("Independent")',
     ].join("\n");
     const fetchMock = vi.fn(async () => live({ title: "Fresh title", stock: {}, items: [{ name: "ok" }] }));
     vi.stubGlobal("fetch", fetchMock);
     const { container } = renderLive(program);
-    await waitFor(() => expect(container.textContent).toContain("Live data unavailable."));
-    expect(container.textContent).not.toContain("Fresh title");
+    await waitFor(() => expect(container.textContent).toContain("Fresh title"));
+    expect(container.textContent).toContain("Independent");
     expect(container.textContent).not.toContain("Default");
     expect(container.textContent).not.toContain("Total: 0");
+    expect(container.textContent).not.toContain("Live data unavailable.");
     expect(container.textContent).not.toContain("undefined");
     expect(container.textContent).toContain("—");
-    expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+    expect(container.textContent).toContain("Fetched at");
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  it("compares the first array element of the default shape and allows null values", async () => {
-    const url = URL_A;
-    const missing = [
-      "root = Card([t])",
-      `q = Query("public_json", {url: "${url}"}, {items: [{name: "n"}]})`,
-      "t = TextContent(q.items)",
+  it("never turns a missing or null live field into a fact", async () => {
+    const program = [
+      "root = Card([intro, revenue, stock])",
+      `q = Query("public_json", {url: "${URL_A}"}, null)`,
+      'intro = TextContent("Intro")',
+      'revenue = TextContent("Revenue " + q.total)',
+      'stock = TextContent(q.inStock ? "In stock" : "Out of stock")',
     ].join("\n");
-    vi.stubGlobal("fetch", vi.fn(async () => live({ items: [{}] })));
-    const a = renderLive(missing);
-    await waitFor(() => expect(a.container.textContent).toContain("Live data unavailable."));
-    expect(a.container.textContent).not.toContain("undefined");
+    vi.stubGlobal("fetch", vi.fn(async () => live({ title: "Published" })));
+    const { container } = renderLive(program);
+    await waitFor(() => expect(container.textContent).toContain("Fetched at"));
+    expect(container.textContent).toContain("Intro");
+    expect(container.textContent).not.toContain("Revenue");
+    expect(container.textContent).not.toContain("In stock");
+    expect(container.textContent).not.toContain("Out of stock");
+    expect((container.textContent?.match(/—/g) ?? []).length).toBe(2);
+    expect(container.textContent).not.toContain("Live data unavailable.");
+  });
+
+  it("holds a named alias path when the value is null, unless the statement compares it with null", async () => {
+    const url = URL_A;
+    const alias = [
+      "root = Card([t])",
+      `q = Query("public_json", {url: "${url}"}, {stock: {inStock: false}})`,
+      "stock = q.stock",
+      'status = stock.inStock ? "In stock" : "Out of stock"',
+      "t = TextContent(status)",
+    ].join("\n");
+    vi.stubGlobal("fetch", vi.fn(async () => live({ stock: null })));
+    const a = renderLive(alias);
+    await waitFor(() => expect(a.container.textContent).toContain("—"));
+    expect(a.container.textContent).not.toContain("Out of stock");
     a.unmount();
 
-    const nulls = [
-      "root = Card([t, n])",
-      `q = Query("public_json", {url: "${url}"}, {name: "Default", total: 0, stock: {inStock: false}, items: [{name: "n"}]})`,
-      't = TextContent(q.name || "Unknown")',
+    const compared = [
+      "root = Card([t, n, u])",
+      `q = Query("public_json", {url: "${url}"}, null)`,
+      't = TextContent(q.name == null ? "Unknown" : q.name)',
+      'u = TextContent(q.name != null ? q.name : "None")',
       'n = TextContent("Total: " + q.total)',
     ].join("\n");
-    vi.stubGlobal("fetch", vi.fn(async () => live({ name: null, total: 5, stock: null, items: [{ name: null }] })));
-    const b = renderLive(nulls);
+    vi.stubGlobal("fetch", vi.fn(async () => live({ name: null, total: 5 })));
+    const b = renderLive(compared);
     await waitFor(() => expect(b.container.textContent).toContain("Total: 5"));
     expect(b.container.textContent).toContain("Unknown");
-    expect(b.container.textContent).not.toContain("Live data unavailable.");
+    expect(b.container.textContent).toContain("None");
+    expect(b.container.textContent).not.toContain("—");
+  });
+
+  it("accepts real 0, false and empty string as live values", async () => {
+    const program = [
+      "root = Card([z, stock, name])",
+      `q = Query("public_json", {url: "${URL_A}"}, {total: 9, inStock: true, name: "Default"})`,
+      'z = TextContent("Zero " + q.total)',
+      'stock = TextContent(q.inStock ? "In stock" : "Out of stock")',
+      'name = TextContent("Name [" + q.name + "]")',
+    ].join("\n");
+    vi.stubGlobal("fetch", vi.fn(async () => live({ total: 0, inStock: false, name: "" })));
+    const { container } = renderLive(program);
+    await waitFor(() => expect(container.textContent).toContain("Zero 0"));
+    expect(container.textContent).toContain("Out of stock");
+    expect(container.textContent).toContain("Name []");
+    expect(container.textContent).not.toContain("—");
+  });
+
+  it("holds an array field only when no row has it and treats an empty array as fine", () => {
+    const source = [
+      "root = Card([has, none])",
+      `q = Query("public_json", {url: "${URL_A}"}, null)`,
+      "has = TextContent(q.rows.name)",
+      "none = TextContent(q.rows.missing)",
+    ].join("\n");
+    expect(holdUntilLive(source, () => ({ rows: [{ name: "A" }, { other: 1 }] }))).toContain("has = TextContent(q.rows.name)");
+    const held = holdUntilLive(source, () => ({ rows: [{ name: "A" }, { other: 1 }] }));
+    expect(held).not.toContain("none = TextContent(q.rows.missing)");
+    expect(held).toContain('none = TextContent("—")');
+    expect(holdUntilLive(source, () => ({ rows: [] }))).toBe(source);
+  });
+
+  it("ignores member names and object keys that collide with a failed query name", async () => {
+    const bad = "https://api.example.com/bad.json";
+    const program = [
+      "root = Card([a, b, facts, tail, staticText])",
+      `title = Query("public_json", {url: "${bad}"}, null)`,
+      `qa = Query("public_json", {url: "${URL_A}"}, null)`,
+      `left = Query("public_json", {url: "${bad}"}, null)`,
+      'a = TextContent("Independent " + qa.title)',
+      'b = TextContent("Failed " + title.total)',
+      'facts = EntityList([{left: "Local", right: "Offline"}])',
+      'tail = TextContent("Failed " + left.total)',
+      'staticText = TextContent("Static words")',
+    ].join("\n");
+    vi.stubGlobal("fetch", vi.fn(async () => live({ title: "Loaded", total: 42 })));
+    const { container } = renderLive(program);
+    await waitFor(() => expect(container.textContent).toContain("Independent Loaded"));
+    expect(container.textContent).toContain("Local");
+    expect(container.textContent).toContain("Offline");
+    expect(container.textContent).toContain("Static words");
+    expect(container.textContent).not.toContain("Failed");
+    expect((container.textContent?.match(/—/g) ?? []).length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("keeps @Each loop variables native", () => {
+    const source = [
+      "root = Card([t])",
+      `q = Query("public_json", {url: "${URL_A}"}, null)`,
+      't = ListBlock([@Each(q.items, item, ListItem(item.name, "row"))])',
+    ].join("\n");
+    expect(holdUntilLive(source, () => ({ items: [{ other: 1 }] }))).toBe(source);
   });
 
   it("keeps live values and branches after a failed refresh", async () => {
@@ -245,6 +336,37 @@ describe("live data waits natively instead of rewriting expressions", () => {
     expect(container.textContent).toContain("Second");
   });
 
+  it("enforces a declared interval below 60 s in the transport and keeps the source unchanged", async () => {
+    vi.useFakeTimers();
+    let calls = 0;
+    const fetchMock = vi.fn(async () => {
+      calls++;
+      return live({ title: calls === 1 ? "First" : "Second" });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const program = [
+      "root = Card([t, b])",
+      `q = Query("public_json", {url: "${URL_A}"}, null, 30)`,
+      "t = TextContent(q.title)",
+      'b = Button("Refresh", Action([@Run(q)]), "secondary")',
+    ].join("\n");
+    expect(queryIntervals(program).get(URL_A)).toBe(30);
+    const { container } = renderLive(program);
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(container.textContent).toContain("First");
+    await act(async () => { await vi.advanceTimersByTimeAsync(12_000); });
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(container.textContent).toContain("First");
+    await act(async () => { await vi.advanceTimersByTimeAsync(49_000); });
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(container.textContent).toContain("Second");
+  });
+
   it("does not refetch or lose fetched data or an independent form field when the program changes", async () => {
     let resolve!: (r: Response) => void;
     const fetchMock = vi.fn(() => new Promise<Response>((r) => (resolve = r)));
@@ -274,8 +396,7 @@ describe("live data waits natively instead of rewriting expressions", () => {
 describe("percent charts keep their original component and safety checks", () => {
   it("sends a pie of counts to the Renderer unchanged", () => {
     const pie = 'root = Card([p])\np = PieChart(["A", "B", "C"], [40, 35, 50])';
-    expect(rewriteForReply(pie)).toBe(pie);
-    expect(holdUntilLive(rewriteForReply(pie), () => true)).toBe(pie);
+    expect(holdUntilLive(pie, () => undefined)).toBe(pie);
     const { container } = renderLive(pie);
     expect(container.querySelector(".ou-fallback")).toBeNull();
   });

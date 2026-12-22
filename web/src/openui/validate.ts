@@ -67,20 +67,18 @@ export function proxyImageUrl(raw: string): string {
   return `/api/reply-image?url=${encodeURIComponent(raw)}`;
 }
 
-interface MdPos { start?: { offset?: number }; end?: { offset?: number } }
 interface MdNode {
   type: string;
   url?: string;
   identifier?: string;
   alt?: string;
-  position?: MdPos;
   children?: MdNode[];
 }
 
 const mdIdentifier = (n: MdNode) => (n.identifier ?? "").toLowerCase();
 
 /** Every image node and definition used by an image reference, with its address. */
-function markdownImageNodes(tree: MdNode): { nodes: MdNode[]; defs: Set<string> } {
+function markdownImageNodes(tree: MdNode): MdNode[] {
   const refs = new Set<string>();
   const all: MdNode[] = [];
   const walk = (n: MdNode) => {
@@ -89,24 +87,20 @@ function markdownImageNodes(tree: MdNode): { nodes: MdNode[]; defs: Set<string> 
     for (const c of n.children ?? []) walk(c);
   };
   walk(tree);
-  const imageDefs = new Set<string>();
   const nodes = [...all];
   const walkDef = (n: MdNode) => {
-    if (n.type === "definition" && typeof n.url === "string" && refs.has(mdIdentifier(n))) {
-      nodes.push(n);
-      imageDefs.add(mdIdentifier(n));
-    }
+    if (n.type === "definition" && typeof n.url === "string" && refs.has(mdIdentifier(n))) nodes.push(n);
     for (const c of n.children ?? []) walkDef(c);
   };
   walkDef(tree);
-  return { nodes, defs: imageDefs };
+  return nodes;
 }
 
 /** The first thing wrong with the links and images of a piece of Markdown, or null. */
 function markdownProblem(text: string, partial: boolean): string | null {
   if (!MAY_LINK.test(text)) return null;
   const tree = markdown.runSync(markdown.parse(text)) as MdNode;
-  const { nodes } = markdownImageNodes(tree);
+  const nodes = markdownImageNodes(tree);
   for (const n of nodes) {
     if (typeof n.url === "string" && !imageUrlOk(n.url, partial)) return IMAGE_BAD;
   }
@@ -124,59 +118,6 @@ function markdownProblem(text: string, partial: boolean): string | null {
     return null;
   };
   return walk(tree);
-}
-
-/** Replace the image destination inside one Markdown node slice. */
-function rewriteMdNode(text: string, n: MdNode): { start: number; end: number; text: string } | null {
-  const start = n.position?.start?.offset;
-  const end = n.position?.end?.offset;
-  if (typeof start !== "number" || typeof end !== "number" || typeof n.url !== "string") return null;
-  const proxy = proxyImageUrl(n.url);
-  const slice = text.slice(start, end);
-  const at = (needle: string, from = 0) => slice.indexOf(needle, from);
-  const destStart = (() => {
-    if (n.type === "definition") {
-      const i = at("]:");
-      if (i >= 0) return i + 2;
-    } else {
-      const i = at("](");
-      if (i >= 0) return i + 2;
-      const j = at("](<");
-      if (j >= 0) return j + 3;
-    }
-    return -1;
-  })();
-  if (destStart >= 0) {
-    let from = destStart;
-    while (from < slice.length && /\s/.test(slice[from])) from++;
-    if (slice[from] === "<") from++;
-    const found = slice.indexOf(n.url, from);
-    if (found >= 0) {
-      return { start, end, text: text.slice(start, start + found) + proxy + text.slice(start + found + n.url.length, end) };
-    }
-  }
-  return null;
-}
-
-/** Rewrite every Markdown image URL to the same-origin image route; links are untouched. */
-export function rewriteMarkdownImages(text: string): string {
-  if (!text.includes("![")) return text;
-  let tree: MdNode;
-  try {
-    tree = markdown.runSync(markdown.parse(text)) as MdNode;
-  } catch {
-    return text;
-  }
-  const { nodes } = markdownImageNodes(tree);
-  const edits: Array<{ start: number; end: number; text: string }> = [];
-  for (const n of nodes) {
-    const edit = rewriteMdNode(text, n);
-    if (edit) edits.push(edit);
-  }
-  edits.sort((a, b) => b.start - a.start);
-  let out = text;
-  for (const e of edits) out = out.slice(0, e.start) + e.text + out.slice(e.end);
-  return out;
 }
 
 /** Parser errors about one argument's shape, which OpenUI handles by leaving that value out. */
@@ -845,100 +786,6 @@ export function hasQueryStatements(source: string, lib: GateLibrary = openuiChat
   }
 }
 
-function astImageValues(root: unknown, marker: string | null, out: Set<string>): void {
-  const walk = (v: unknown, key: string) => {
-    if (typeof v === "string") {
-      if (IMAGE_FIELD.test(key) && v.trim() !== "" && (marker === null ? true : v.startsWith(marker))) out.add(v);
-      return;
-    }
-    if (Array.isArray(v)) {
-      for (const x of v) walk(x, key);
-      return;
-    }
-    if (!v || typeof v !== "object") return;
-    const n = v as Record<string, unknown>;
-    if (n.type === "element") {
-      for (const [k, val] of Object.entries((n.props as Record<string, unknown>) ?? {})) walk(val, k);
-      return;
-    }
-    for (const [k, val] of Object.entries(n)) walk(val, k);
-  };
-  walk(root, "");
-}
-
-/**
- * The validated program the native Renderer gets: image-field addresses and Markdown image URLs become the
- * same-origin image transport, and automatic refresh can be no faster than 60 seconds. Links are left alone.
- */
-export function rewriteForReply(source: string, lib: GateLibrary = openuiChatLibrary): string {
-  let imageUrls = new Set<string>();
-  try {
-    astImageValues(parserFor(lib).parse(source).root, null, imageUrls);
-  } catch {
-    imageUrls = new Set();
-  }
-  const literals = [...source.matchAll(LITERAL)].map((m) => {
-    let value: string | null = null;
-    try {
-      value = JSON.parse(m[0]) as string;
-    } catch {
-      value = null;
-    }
-    return { index: m.index!, raw: m[0], value };
-  });
-  const candidates = new Map<number, { index: number; value: string }>();
-  let markerSource = source;
-  let offset = 0;
-  for (const lit of literals) {
-    if (lit.value !== null && imageUrls.has(lit.value)) {
-      const id = candidates.size;
-      const marker = `__ou_image_${id}__`;
-      candidates.set(id, { index: lit.index, value: lit.value });
-      const raw = JSON.stringify(marker);
-      markerSource = markerSource.slice(0, lit.index + offset) + raw + markerSource.slice(lit.index + offset + lit.raw.length);
-      offset += raw.length - lit.raw.length;
-    }
-  }
-  const markers = new Set<string>();
-  if (markers.size === 0 && candidates.size > 0) {
-    try {
-      astImageValues(parserFor(lib).parse(markerSource).root, "__ou_image_", markers);
-    } catch {
-      markers.clear();
-    }
-  }
-  const imageRewrite = new Map<number, string>();
-  for (const [id, c] of candidates) {
-    if (markers.has(`__ou_image_${id}__`)) imageRewrite.set(c.index, JSON.stringify(proxyImageUrl(c.value)));
-  }
-  let out = "";
-  let last = 0;
-  for (const lit of literals) {
-    out += source.slice(last, lit.index);
-    const rewritten = imageRewrite.get(lit.index);
-    if (rewritten !== undefined) out += rewritten;
-    else if (lit.value !== null && lit.value.includes("![")) {
-      const md = rewriteMarkdownImages(lit.value);
-      out += md === lit.value ? lit.raw : JSON.stringify(md);
-    } else out += lit.raw;
-    last = lit.index + lit.raw.length;
-  }
-  out += source.slice(last);
-  // Clamp a faster automatic refresh to 60 seconds at the source.
-  const edits: Array<{ start: number; end: number; text: string }> = [];
-  for (const call of findCalls(out, new Set(["Query"]))) {
-    const args = splitTop(out, call.open + 1, call.end);
-    if (args.length !== 4) continue;
-    const raw = args[3].text.trim();
-    if (!/^\d+(?:\.\d+)?$/.test(raw)) continue;
-    const n = Number(raw);
-    if (n > 0 && n < 60) edits.push({ start: args[3].start, end: args[3].end, text: "60" });
-  }
-  edits.sort((a, b) => b.start - a.start);
-  for (const e of edits) out = out.slice(0, e.start) + e.text + out.slice(e.end);
-  return out;
-}
-
 /** Validate fetched query data against the same text, link and image rules before the Renderer sees it. */
 export function sanitizeQueryData(data: unknown): unknown {
   let count = 0;
@@ -950,7 +797,7 @@ export function sanitizeQueryData(data: unknown): unknown {
       if (/^(?:javascript|data|vbscript|file):\S/i.test(v.trim())) throw new Error("Live data was refused");
       const bad = markdownProblem(v, false);
       if (bad) throw new Error("Live data was refused");
-      return rewriteMarkdownImages(v);
+      return v;
     }
     if (typeof v === "number" || typeof v === "boolean" || v === null) return v;
     if (Array.isArray(v)) {
@@ -1190,13 +1037,10 @@ function tableProblems(root: unknown): number {
         const cols = (e.props as any)?.columns;
         if (!Array.isArray(cols)) n++;
         else {
-          const lengths = new Set<number>();
           for (const col of cols) {
             const data = (col as any)?.props?.data;
             if (!Array.isArray(data)) n++;
-            else lengths.add(data.length);
           }
-          if (lengths.size > 1) n++;
         }
       }
       for (const val of Object.values((e.props as any) ?? {})) walk(val);
@@ -1872,7 +1716,7 @@ function repairOptionalEnums(source: string, lib: GateLibrary): string {
         const raw = src.slice(seg.start, seg.end);
         const named = /^([A-Za-z_]\w*)\s*:\s*([\s\S]+)$/.exec(raw);
         const prop = named ? args.find((a) => a.name === named[1]) : args[i];
-            if (!prop || prop.required || !prop.enumValues?.length) continue;
+            if (!prop || prop.required || !prop.enumValues?.length || call.name === "Col") continue;
         const valueRaw = named ? named[2].trim() : raw.trim();
         const lit = stringLiteral(valueRaw);
         if (lit === null || prop.enumValues.includes(lit)) continue;
@@ -2021,49 +1865,17 @@ function analyzeColumn(raw: string, stmts: Map<string, string>): { label: string
     });
     return { label, values, array: true };
   }
-  const scalar = resolveExpr(dataExpr, stmts);
-  const lit = stringLiteral(scalar);
-  return { label, values: [lit !== null ? lit : cellText(scalar)], array: false };
-}
-
-function parsedTablesValid(root: unknown): boolean {
-  let ok = true;
-  const walk = (v: unknown): void => {
-    if (!ok) return;
-    if (Array.isArray(v)) {
-      for (const x of v) walk(x);
-      return;
-    }
-    if (!v || typeof v !== "object") return;
-    const n = v as Node;
-    if (n.type === "element") {
-      if (n.typeName === "Table") {
-        const cols = (n.props as Record<string, unknown> | undefined)?.columns;
-        if (!Array.isArray(cols)) {
-          ok = false;
-          return;
-        }
-        const lengths = new Set<number>();
-        for (const col of cols) {
-          const data = (col as Node | null)?.props?.data as unknown;
-          if (!Array.isArray(data)) {
-            ok = false;
-            return;
-          }
-          lengths.add(data.length);
-        }
-        if (lengths.size > 1) {
-          ok = false;
-          return;
-        }
-      }
-      for (const val of Object.values((n.props as Record<string, unknown> | undefined) ?? {})) walk(val);
-      return;
-    }
-    for (const val of Object.values(v as Record<string, unknown>)) walk(val);
-  };
-  walk(root);
-  return ok;
+  let args = c.args.slice(1);
+  if (args.length >= 2) {
+    const last = stringLiteral(resolveExpr(args[args.length - 1], stmts));
+    if (last === "string" || last === "number" || last === "action") args = args.slice(0, -1);
+  }
+  const values = args.map((rawArg) => {
+    const item = resolveExpr(rawArg, stmts);
+    const lit = stringLiteral(item);
+    return lit !== null ? lit : cellText(item);
+  });
+  return { label, values, array: false };
 }
 
 function fixNamedArguments(source: string, lib: GateLibrary): string {
@@ -2499,8 +2311,7 @@ function recoverTables(source: string, lib: GateLibrary): string {
     parsed &&
     parsed.meta.errors.length === 0 &&
     parsed.meta.unresolved.length === 0 &&
-    parsed.meta.orphaned.length === 0 &&
-    parsedTablesValid(parsed.root)
+    parsed.meta.orphaned.length === 0
   ) {
     return source;
   }
@@ -2524,9 +2335,7 @@ function recoverTables(source: string, lib: GateLibrary): string {
         parsedCols.push(info);
       }
       if (parsedCols.length === 0) continue;
-      const lengths = new Set(parsedCols.map((p) => p.values.length));
-      const ragged = parsedCols.some((p) => !p.array) || lengths.size > 1;
-      if (!ragged) continue;
+      if (!parsedCols.some((p) => !p.array)) continue;
       const sections = parsedCols.map((col) => {
         const content = col.values.length
           ? "[ListBlock([" + col.values.map((v) => "ListItem(" + JSON.stringify(v) + ")").join(", ") + "])]"

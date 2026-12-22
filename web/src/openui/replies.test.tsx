@@ -4,7 +4,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import RichBlock from "./Block";
 import { fetchedLabel } from "./query";
 import { ReplyContext, toolResultTexts, trustedAddresses, textAddresses } from "./reply";
-import { check, rewriteForReply, sanitizeQueryData } from "./validate";
+import { check, recover, sanitizeQueryData } from "./validate";
 import ReaderBlock from "../blog/ReaderBlock";
 import { SharedChat } from "../SharedChat";
 import { answerBlocks } from "../shareImage";
@@ -34,7 +34,7 @@ afterEach(() => {
 
 describe("the image gate", () => {
   const img = "https://images.example.com/cat.png";
-  it("accepts https image fields and Markdown images and rewrites them to the image transport", () => {
+  it("accepts https image fields and Markdown images and keeps their source unchanged", () => {
     const fields = [
       `root = Card([x])\nx = Image("cat", "${img}")`,
       `root = Card([x])\nx = ImageBlock("${img}", "cat")`,
@@ -45,16 +45,53 @@ describe("the image gate", () => {
       `root = Card([x])\nx = VisualCardBlock([v1, v2], "grid", true)\nv1 = VisualCardItem(BoldText("text", "A"), "a", "${img}")\nv2 = VisualCardItem(BoldText("text", "B"), "b")`,
       `root = Card([x])\nx = ListBlock([ListItem("T", "S", {src: "${img}", alt: "cat"})], "image")`,
       `root = Card([x])\nx = TextContent("see ![cat](${img})")`,
+      `root = Card([x])\nx = MarkDownRenderer("see ![cat](${img})")`,
     ];
     for (const source of fields) {
       expect(check(source), source).toEqual({ ok: true });
-      const rendered = rewriteForReply(source);
-      const encoded = encodeURIComponent(img);
-      expect(rendered, source).toContain(`/api/reply-image?url=${encoded}`);
-      expect(rendered, source).not.toContain(`"${img}"`);
+      expect(recover(source).program, source).toBe(source);
     }
-    const md = rewriteForReply('root = Card([x])\nx = TextContent("see ![cat](https://images.example.com/cat.png)")');
-    expect(md).toContain(`![cat](/api/reply-image?url=${encodeURIComponent(img)})`);
+  });
+
+  it("loads every picture prop only through /api/reply-image, never the remote address directly", () => {
+    const url = "https://images.example.com/direct.png";
+    const encoded = encodeURIComponent(url);
+    const proxy = `/api/reply-image?url=${encoded}`;
+    const programs = [
+      `root = Card([x])\nx = Image("cat", "${url}")`,
+      `root = Card([x])\nx = ImageBlock("${url}", "cat")`,
+      `root = Card([x])\nx = ImageText("${url}", "cat", "Title")`,
+      `root = Card([x])\nx = ImageTextLarge("${url}", "cat", "Title")`,
+      `root = Card([x])\nx = ImageGallery([{src: "${url}", alt: "cat"}])`,
+      `root = Card([x])\nx = ContextCardBlock([h1], "grid", true)\nh1 = ContextCardItem("a", "A", "one", "gray", "${url}")`,
+      `root = Card([x])\nx = VisualCardBlock([v1], "grid", true)\nv1 = VisualCardItem(BoldText("text", "A"), "a", "${url}")`,
+      `root = Card([x])\nx = ListBlock([ListItem("T", "S", {src: "${url}", alt: "cat"})], "image")`,
+      `root = Card([x])\nx = TextContent("see ![cat](${url})")`,
+      `root = Card([x])\nx = MarkDownRenderer("see ![cat](${url})")`,
+    ];
+    for (const source of programs) {
+      const { container, unmount } = withReply(<RichBlock source={source} />, [url]);
+      const imgs = [...container.querySelectorAll("img")];
+      if (!source.includes("ContextCardBlock") && !source.includes("VisualCardBlock")) {
+        expect(imgs.length, source).toBeGreaterThan(0);
+      }
+      for (const el of imgs) expect(el.getAttribute("src"), source).toBe(proxy);
+      for (const el of container.querySelectorAll<HTMLElement>("*")) {
+        if (el.style.backgroundImage) expect(el.style.backgroundImage, source).toContain(encoded);
+      }
+      expect(container.innerHTML, source).not.toContain(url);
+      expect(container.innerHTML, source).not.toContain(`url(${url})`);
+      unmount();
+    }
+  });
+
+  it("keeps a shared image variable as text while the picture uses the proxy", () => {
+    const url = "https://img.example.org/one.png";
+    const source = `root = Card([Image("Corner",u),TextContent(u)])\nu = "${url}"`;
+    const { container } = withReply(<RichBlock source={source} />, [url]);
+    expect(container.textContent).toContain(url);
+    expect(container.textContent).not.toContain("/api/reply-image");
+    expect(container.querySelector("img")?.getAttribute("src")).toBe(`/api/reply-image?url=${encodeURIComponent(url)}`);
   });
 
   it("refuses http, data, relative, same-origin and credential image addresses everywhere", () => {
@@ -81,12 +118,12 @@ describe("the image gate", () => {
     expect(check('root = Card([x])\nx = Image("cat", "https://ex', true).ok).toBe(true);
   });
 
-  it("does not rewrite links that merely share the image address", () => {
+  it("does not proxy a link that merely shares the image address", () => {
     const source = 'root = Card([x, i])\nx = TextContent("[page](https://example.com/page)")\ni = Image("a", "https://example.com/image.png")';
-    const out = rewriteForReply(source);
-    expect(out).toContain('https://example.com/page');
-    expect(out).not.toContain('/api/reply-image?url=' + encodeURIComponent('https://example.com/page'));
-    expect(out).toContain('/api/reply-image?url=' + encodeURIComponent('https://example.com/image.png'));
+    expect(recover(source).program).toBe(source);
+    const { container } = withReply(<RichBlock source={source} />, ["https://example.com/image.png"]);
+    expect(container.querySelector("a")?.getAttribute("href")).toBe("https://example.com/page");
+    expect(container.querySelector("img")?.getAttribute("src")).toBe("/api/reply-image?url=" + encodeURIComponent("https://example.com/image.png"));
   });
 });
 
@@ -187,7 +224,8 @@ describe("the Query gate and transport", () => {
   it("allows only Query(public_json, literal https url, defaults, refresh) and clamps refresh to 60s", () => {
     expect(check(queryProgram(url))).toEqual({ ok: true });
     expect(check(queryProgram(url, defaults, "30"))).toEqual({ ok: true });
-    expect(rewriteForReply(queryProgram(url, defaults, "30"))).toContain(", 60)");
+    const source30 = queryProgram(url, defaults, "30");
+    expect(recover(source30).program).toBe(source30);
     expect(check(queryProgram(url, defaults, "60"))).toEqual({ ok: true });
     expect(check(queryProgram(url, defaults, "-1")).ok).toBe(false);
     for (const bad of [
@@ -241,7 +279,7 @@ describe("the Query gate and transport", () => {
     expect(() => sanitizeQueryData({ text: "[x](javascript:alert(1))" })).toThrow();
     expect(() => sanitizeQueryData({ text: "![x](http://example.com/a.png)" })).toThrow();
     expect(sanitizeQueryData({ text: "![x](https://example.com/a.png)" })).toEqual({
-      text: "![x](/api/reply-image?url=" + encodeURIComponent("https://example.com/a.png") + ")",
+      text: "![x](https://example.com/a.png)",
     });
     expect(() => sanitizeQueryData({ text: "x".repeat(20_001) })).toThrow();
   });

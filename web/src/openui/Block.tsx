@@ -9,7 +9,7 @@ import { canonicalHttps, replyCallback, replyLive, ReplyContext } from "./reply"
 import { MediaApprovalContext, readOnlyLibrary, replyLibrary } from "./media";
 import { QueryChrome, useQueryTransport } from "./query";
 import { SourceFallback } from "./Fallback";
-import { check, hasQueryStatements, recover, rewriteForReply, streamingHasContent } from "./validate";
+import { check, hasQueryStatements, recover, streamingHasContent } from "./validate";
 import { holdUntilLive } from "./liveData";
 
 // The only module that imports the OpenUI runtime and its component library (native OpenUI: the
@@ -92,18 +92,13 @@ export default function RichBlock({ source, streaming = false }: { source: strin
   // (validate.ts). Only what could not be repaired is named in the note.
   const recovered = useMemo(() => (streaming ? null : recover(source, openuiChatLibrary)), [source, streaming]);
   const transport = useQueryTransport(replyCtx, streaming ? source : recovered?.program ?? source);
-  const base = useMemo(
-    () => (streaming ? source : rewriteForReply(recovered!.program, openuiChatLibrary)),
-    [streaming, source, recovered],
-  );
+  const base = useMemo(() => (streaming ? source : recovered!.program), [streaming, source, recovered]);
   const program = useMemo(() => {
-    const isLive = (url: string) => {
+    const liveData = (url: string) => {
       const key = canonicalHttps(url);
-      if (!key) return false;
-      const entry = transport.entries[key];
-      return !!entry && (entry.state === "live" || entry.fetchedAt !== undefined);
+      return key ? transport.entries[key]?.data : undefined;
     };
-    return holdUntilLive(base, isLive, openuiChatLibrary);
+    return holdUntilLive(base, liveData, openuiChatLibrary);
   }, [base, transport.entries]);
   const verdict = streaming ? check(source, true) : recovered!.verdict;
   const [approved, setApproved] = useState<ReadonlySet<string>>(() => new Set());
