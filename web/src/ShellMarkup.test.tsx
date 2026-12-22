@@ -109,8 +109,8 @@ describe("shell markup", () => {
     resolveSave({ ok: false, code: "BACKEND_UNAVAILABLE", status: 503 });
     await waitFor(() => expect(pill.disabled).toBe(false));
     expect(checkbox.disabled).toBe(false);
-    expect(pill.getAttribute("aria-pressed")).toBe("false");
-    expect(checkbox.checked).toBe(false);
+    expect(pill.getAttribute("aria-pressed")).toBe("true");
+    expect(checkbox.checked).toBe(true);
     expect(screen.getAllByRole("alert").length).toBeGreaterThanOrEqual(1);
   });
 });

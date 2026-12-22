@@ -978,6 +978,11 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
   const [draftVisualize, setDraftVisualize] = useState(DEFAULT_VISUALIZE); // the Visualize choice for a chat not created yet: saved with its first message
   // A Visualize choice from the empty screen still waiting to be saved into its newly created chat, so Send retries it there.
   const vizIntent = useRef<{ chatId: string; value: boolean } | null>(null);
+  const [vizPending, setVizPending] = useState<{ chatId: string; value: boolean } | null>(null);
+  const rememberViz = useCallback((next: { chatId: string; value: boolean } | null) => {
+    vizIntent.current = next;
+    setVizPending(next);
+  }, []);
   const [draftModel, setDraftModel] = useState<ModelChoice | null>(null);
   const [modelReloadTick, setModelReloadTick] = useState(0);
   useEffect(() => {
@@ -1356,7 +1361,7 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
         };
         const saveVisualize = async (chatId: string, stored: boolean, want: boolean): Promise<boolean> => {
           if (want === stored) {
-            if (vizIntent.current?.chatId === chatId) vizIntent.current = null;
+            if (vizIntent.current?.chatId === chatId) rememberViz(null);
             return true;
           }
           visualizeSaving.current++;
@@ -1369,11 +1374,11 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
             visualizeSaving.current--;
           }
           if (!v?.ok) {
-            vizIntent.current = { chatId, value: want };
+            rememberViz({ chatId, value: want });
             setBanner("The Visualize setting could not be saved. Nothing was sent; your message is still in the box.");
             return false;
           }
-          vizIntent.current = null;
+          rememberViz(null);
           const actual = v.value.visualize;
           setChats((l) => l.map((x) => (x.id === chatId ? { ...x, visualize: actual } : x)));
           setOpenSummary((u) => (u?.id === chatId ? { ...u, visualize: actual } : u));
@@ -1480,7 +1485,7 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
         hold.release(false); // a path that left without an answer (no-op if already released)
       }
     },
-    [attach, current, detach, newChat, email, releaseImages, draftModel, draftVisualize, onDraft],
+    [attach, current, detach, newChat, email, releaseImages, draftModel, draftVisualize, onDraft, rememberViz],
   );
 
   // A disconnected run still occupies the chat: reconnect or cancel it first.
@@ -1810,6 +1815,8 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
   // Nothing to read yet: the conversation area shows the starting card instead of an empty list.
   const empty = turns.length === 0 && !pending && !run && !turnsError && current === null;
   const activeChatSummary = current ? chats.find((c) => c.id === current) ?? (openSummary?.id === current ? openSummary : undefined) : undefined;
+  const vizPendingHere = current && vizPending?.chatId === current ? vizPending : null;
+  const activeVisualize = vizPendingHere ? vizPendingHere.value : activeChatSummary?.visualize;
   const currentTitle = current !== null ? activeChatSummary?.title || openTitle.current || "Conversation" : "New conversation";
   const toggleVisualize = (next: boolean) => {
     if (!current) {
@@ -1819,6 +1826,7 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
     if (!activeChatSummary || vizBusy) return;
     setVizBusy(true);
     setVizError("");
+    rememberViz({ chatId: activeChatSummary.id, value: next });
     const pendingSave = changeChat(activeChatSummary.id, { visualize: next });
     visualizeSaving.current++;
     void pendingSave
@@ -1828,7 +1836,7 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
       })
       .then((r) => {
         if (r.ok) {
-          if (vizIntent.current?.chatId === r.value.id) vizIntent.current = null;
+          if (vizIntent.current?.chatId === r.value.id) rememberViz(null);
           setChats((l) => l.map((x) => (x.id === r.value.id ? { ...x, visualize: r.value.visualize } : x)));
           setOpenSummary((u) => (u?.id === r.value.id ? { ...u, visualize: r.value.visualize } : u));
         } else {
@@ -1838,7 +1846,7 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
         }
       });
   };
-  const toggleQuickVisualize = () => toggleVisualize(current ? !activeChatSummary?.visualize : !draftVisualize);
+  const toggleQuickVisualize = () => toggleVisualize(current ? !activeVisualize : !draftVisualize);
   const hardText = usage ? describeHardLimits(usage) : "";
   const usageSummary = hardText || (usage?.spending?.warnings.length ? `Spending warning: ${usage.spending.warnings.join(" and ")} limit reached` : "Usage details and limits");
   const limitNotice = usage ? describeLimitNotice(usage) : "";
@@ -1886,7 +1894,7 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
             {/* A new, still blank chat is real and listed: its toggle shows, so the first message can ask for visuals. */}
             {current ? (
               <OpenChatVisualize
-                chat={activeChatSummary}
+                chat={activeChatSummary && activeVisualize !== undefined ? { ...activeChatSummary, visualize: activeVisualize } : activeChatSummary}
                 busy={vizBusy}
                 error={moreOpen ? vizError : ""}
                 onToggle={toggleVisualize}
@@ -1920,7 +1928,7 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
             visualize={
               current
                 ? activeChatSummary
-                  ? { on: activeChatSummary.visualize, busy: vizBusy, onToggle: toggleQuickVisualize }
+                  ? { on: activeVisualize ?? activeChatSummary.visualize, busy: vizBusy, onToggle: toggleQuickVisualize }
                   : undefined
                 : { on: draftVisualize, onToggle: toggleQuickVisualize }
             }

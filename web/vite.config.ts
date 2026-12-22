@@ -237,23 +237,51 @@ function stripOpenUIInlineStyles(): Plugin {
 // library uses, instead of the package index that bundles every theme. Each rewrite must match exactly
 // once or the build fails, so a library upgrade cannot silently bring the static import back.
 function lazyCodeHighlighter(): Plugin {
-  const rewrites: [string, string][] = [
-    ['import { oneLight, vscDarkPlus } from "react-syntax-highlighter/dist/cjs/styles/prism/index.js";',
-      'import oneLight from "react-syntax-highlighter/dist/esm/styles/prism/one-light.js";\nimport vscDarkPlus from "react-syntax-highlighter/dist/esm/styles/prism/vsc-dark-plus.js";'],
-    ['import { Prism } from "react-syntax-highlighter";', 'import { LazyPrism as Prism } from "antares-lazy-prism";'],
-  ];
+  const themes = 'import oneLight from "react-syntax-highlighter/dist/esm/styles/prism/one-light.js";\nimport vscDarkPlus from "react-syntax-highlighter/dist/esm/styles/prism/vsc-dark-plus.js";';
+  const rewritesFor = (path: string): [string, string][] => {
+    if (path.includes("react-ui/dist/genui-lib/index.mjs")) return [
+      ['import { oneLight, vscDarkPlus } from "react-syntax-highlighter/dist/cjs/styles/prism/index.js";', themes],
+      ['import { Prism } from "react-syntax-highlighter";', 'import { LazyPrism as Prism } from "antares-lazy-prism";'],
+    ];
+    if (path.endsWith("react-ui/dist/components/MarkDownRenderer/MarkDownRenderer.js")) return [
+      ['import { oneLight, vscDarkPlus } from "react-syntax-highlighter/dist/cjs/styles/prism";', themes],
+    ];
+    if (path.endsWith("react-ui/dist/components/CodeBlock/CodeBlock.js")) return [
+      ['import { Prism as SyntaxHighlighter } from "react-syntax-highlighter";', 'import { LazyPrism as SyntaxHighlighter } from "antares-lazy-prism";'],
+      ['import { vscDarkPlus } from "react-syntax-highlighter/dist/cjs/styles/prism";', 'import vscDarkPlus from "react-syntax-highlighter/dist/esm/styles/prism/vsc-dark-plus.js";'],
+    ];
+    return [];
+  };
   return {
     name: "lazy-code-highlighter",
     enforce: "pre",
     transform(code, id) {
       const path = id.replace(/\\/g, "/");
-      if (!path.includes("react-ui/dist/genui-lib/index.mjs")) return null;
+      const rewrites = rewritesFor(path);
+      if (rewrites.length === 0) return null;
       let out = code;
       for (const [from, to] of rewrites) {
         if (out.split(from).length !== 2) this.error(`lazy-code-highlighter: expected exactly one "${from}" in ${path}; the library changed, review its code highlighting again`);
         out = out.replace(from, () => to);
       }
       return { code: out, map: null };
+    },
+  };
+}
+
+// The radar's auto-wrapped category labels break words in half on a phone because the square chart eats the
+// whole container, leaving no label width. Reserve side room below 480px so words stay whole (the svg already
+// paints labels outside its square); wider screens keep their sizing.
+function reserveRadarLabelWidth(): Plugin {
+  const from = "const chartSize = Math.max(minChartSize, Math.min(maxChartSize, containerWidth || 300, availableHeight));";
+  const to = "const __cw = containerWidth || 300;\n\tconst chartSize = Math.max(minChartSize, Math.min(maxChartSize, __cw < 480 ? __cw * 0.58 : __cw, availableHeight));";
+  return {
+    name: "reserve-radar-label-width",
+    enforce: "pre",
+    transform(code, id) {
+      if (!id.replace(/\\/g, "/").includes("react-ui/dist/genui-lib/index.mjs")) return null;
+      if (code.split(from).length !== 2) this.error("reserve-radar-label-width: the radar chart sizing changed; review it");
+      return { code: code.replace(from, () => to), map: null };
     },
   };
 }
@@ -272,6 +300,7 @@ function lucideIconChunk(): Plugin {
     enforce: "pre",
     resolveId(id) {
       if (id.endsWith("lucide-react/dynamicIconImports.mjs")) return ICON_MAP;
+      if (id.replace(/\\/g, "/").endsWith("lucideDynamicImports.mjs")) return ICON_MAP;
       if (id === ICON_ALL) return ICON_ALL;
       return null;
     },
@@ -295,7 +324,7 @@ function lucideIconChunk(): Plugin {
 // The bundle is built into the directory the Go binary embeds (internal/webui),
 // so `go build` needs no Node. Production never runs Node: this is build-time only.
 export default defineConfig({
-  plugins: [react(), stripOpenUITelemetry(), stripOpenUIInlineStyles(), stripThirdPartyFavicons(), labelSourceCarousel(), loadKatexOnlyForMath(), lazyCodeHighlighter(), lucideIconChunk()],
+  plugins: [react(), stripOpenUITelemetry(), stripOpenUIInlineStyles(), stripThirdPartyFavicons(), labelSourceCarousel(), loadKatexOnlyForMath(), lazyCodeHighlighter(), reserveRadarLabelWidth(), lucideIconChunk()],
   resolve: { alias: { "antares-lazy-prism": fileURLToPath(new URL("./src/openui/LazyPrism.tsx", import.meta.url)) } },
   build: {
     outDir: "../internal/webui/dist",

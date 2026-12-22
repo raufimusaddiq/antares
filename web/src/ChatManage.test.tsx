@@ -403,9 +403,11 @@ describe("Visualize and sending", () => {
       expect(box.value).toBe("chart it");
       saved(outcome === "stored" ? ok(chat("c1", "One", { visualize: true })) : { ok: false, code: "BACKEND_UNAVAILABLE", status: 503 });
       await waitFor(() => expect((screen.getByRole("checkbox", { name: /Visualize/ }) as HTMLInputElement).disabled).toBe(false));
-      expect((screen.getByRole("checkbox", { name: /Visualize/ }) as HTMLInputElement).checked).toBe(outcome === "stored");
+      expect((screen.getByRole("checkbox", { name: /Visualize/ }) as HTMLInputElement).checked).toBe(true);
+      if (outcome === "failed") api.changeChat.mockResolvedValueOnce(ok(chat("c1", "One", { visualize: true })));
       fireEvent.click(screen.getByRole("button", { name: /^Send/ }));
       await waitFor(() => expect(api.sendMessage).toHaveBeenCalledTimes(1));
+      if (outcome === "failed") expect(api.changeChat.mock.calls[1]).toEqual(["c1", { visualize: true }]);
     });
   }
 

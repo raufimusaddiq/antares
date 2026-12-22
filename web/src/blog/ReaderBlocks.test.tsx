@@ -39,7 +39,16 @@ describe("the reader renderer", () => {
   it("draws a valid block", async () => {
     render(<ReaderBlock markup={card('Table([Col("City", ["Jakarta"]), Col("People", [11000000], "number")])')} fallback={FALLBACK} />);
     await waitFor(() => expect(screen.getByText("Jakarta")).toBeTruthy());
+    expect(screen.getByText("11.000.000")).toBeTruthy();
     expect(screen.queryByText(FALLBACK)).toBeNull();
+  });
+
+  it("shows a card block's content without its action on a published post", async () => {
+    const markup = card('ContextCardBlock([h1, h2], "grid", true, @ToAssistant("More"))') + "\nh1 = ContextCardItem(\"a\", \"Alpha\", \"One\", \"gray\")\nh2 = ContextCardItem(\"b\", \"Beta\", \"Two\", \"gray\")";
+    const { container } = render(<ReaderBlock markup={markup} fallback={FALLBACK} />);
+    await waitFor(() => expect(screen.getByText("Alpha")).toBeTruthy());
+    expect(container.textContent).toContain("Beta");
+    expect(container.querySelectorAll('[role="button"], button, [tabindex="0"]').length).toBe(0);
   });
 
   // Everything a reader must not be able to do is refused before it is drawn, and the post shows the plain version. No request is

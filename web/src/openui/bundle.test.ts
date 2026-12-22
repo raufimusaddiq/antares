@@ -19,6 +19,13 @@ function entryChunk(): string {
   return entry!;
 }
 
+/** The shared OpenUI library chunk, whatever hash or name the bundler gave it. */
+function libraryChunk(): string {
+  const chunk = readdirSync(assets).find((f) => f.endsWith(".js") && readFileSync(join(assets, f), "utf8").includes("rehype-katex-"));
+  expect(chunk, "no OpenUI library chunk in the built bundle (run `npm run build` in web/)").toBeTruthy();
+  return chunk!;
+}
+
 /** Every chunk the entry fetches before any lazy import: its static import closure. */
 function staticClosure(entry: string): string[] {
   const seen = new Set<string>();
@@ -42,9 +49,8 @@ describe("the built bundle", () => {
   });
 
   it("fetches KaTeX only for a reply that holds math", () => {
-    const chunk = readdirSync(assets).find((f) => f.startsWith("validate-") && f.endsWith(".js"));
-    expect(chunk, "no validate chunk in the built bundle (run `npm run build` in web/)").toBeTruthy();
-    const src = readFileSync(join(assets, chunk!), "utf8");
+    const chunk = libraryChunk();
+    const src = readFileSync(join(assets, chunk), "utf8");
     const at = src.lastIndexOf("rehype-katex-");
     expect(at, "the library no longer imports rehype-katex dynamically").toBeGreaterThan(-1);
     expect(src.slice(Math.max(0, at - 300), at), "the KaTeX import is not guarded by a math check").toContain("textMarkdown");
@@ -52,11 +58,11 @@ describe("the built bundle", () => {
 
   it("fetches the code highlighter only for a reply that holds code", () => {
     const files = readdirSync(assets);
-    const validate = files.find((f) => f.startsWith("validate-") && f.endsWith(".js"))!;
+    const library = libraryChunk();
     const prism = files.find((f) => f.startsWith("prism-") && f.endsWith(".js"));
     expect(prism, "no prism chunk: the highlighter is no longer split out").toBeTruthy();
-    expect(staticClosure(validate), "a rich reply without code would fetch the highlighter").not.toContain(prism!);
-    expect(readFileSync(join(assets, validate), "utf8"), "nothing imports the highlighter lazily").toContain(`assets/${prism}`);
+    expect(staticClosure(library), "a rich reply without code would fetch the highlighter").not.toContain(prism!);
+    expect(readFileSync(join(assets, library), "utf8"), "nothing imports the highlighter lazily").toContain(`assets/${prism}`);
   });
 
   it("packs every lucide icon into one chunk that no page load fetches", async () => {
@@ -65,10 +71,10 @@ describe("the built bundle", () => {
     expect(icons, "the icons are no longer one chunk").toHaveLength(1);
     expect(files.length, "per-icon chunks are back").toBeLessThan(100);
     expect(staticClosure(entryChunk()), "every page load would fetch the icon chunk").not.toContain(icons[0]);
-    const validate = files.find((f) => f.startsWith("validate-"))!;
-    expect(staticClosure(validate), "a rich reply would fetch the icon chunk up front").not.toContain(icons[0]);
+    const library = libraryChunk();
+    expect(staticClosure(library), "a rich reply would fetch the icon chunk up front").not.toContain(icons[0]);
     // The assistant can name any lucide icon, and legacy aliases still resolve to the real icon file.
-    const map = readFileSync(join(assets, validate), "utf8");
+    const map = readFileSync(join(assets, library), "utf8");
     for (const [name, file] of [["home", "house.js"], ["check-circle", "circle-check-big.js"], ["alert-triangle", "triangle-alert.js"]]) {
       const at = map.search(new RegExp(String.raw`[{,]"?${name}"?:\(\)=>`));
       expect(at, `${name} is not in the icon map`).toBeGreaterThan(-1);

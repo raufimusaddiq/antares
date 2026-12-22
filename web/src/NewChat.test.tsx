@@ -141,7 +141,10 @@ describe("New chat", () => {
     fireEvent.click(checkbox);
     fireEvent.change(document.getElementById("composer-input")!, { target: { value: "plain text" } });
     fireEvent.submit(document.querySelector("form.composer")!);
-    await screen.findByRole("alert");
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("could not be saved");
+    expect((document.querySelector('input[type="checkbox"]') as HTMLInputElement).checked).toBe(false);
+    expect(document.querySelector(".viz-pill")?.getAttribute("aria-pressed")).toBe("false");
     expect(api.sendMessage).not.toHaveBeenCalled();
     expect(api.createChat).toHaveBeenCalledTimes(1);
     expect((document.getElementById("composer-input") as HTMLTextAreaElement).value).toBe("plain text");

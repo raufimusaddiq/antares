@@ -1,15 +1,9 @@
-import { createContext, createElement, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, createElement, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createLibrary, defineComponent, useIsStreaming } from "@openuidev/react-lang";
 import { openuiChatLibrary } from "@openuidev/react-ui/genui-lib";
-import {
-  Image as NativeImage,
-  ImageBlock as NativeImageBlock,
-  ImageGallery as NativeImageGallery,
-  ImageText as NativeImageText,
-  ImageTextLarge as NativeImageTextLarge,
-  MarkDownRenderer as OpenUIMarkDownRenderer,
-} from "@openuidev/react-ui";
+import { MarkDownRenderer as OpenUIMarkDownRenderer } from "@openuidev/react-ui/MarkDownRenderer";
 import remarkGfm from "remark-gfm";
+import { formatNumber } from "../format";
 import { canonicalHttps, isTrustedAddress, replyLive, ReplyContext, type ReplyContextValue } from "./reply";
 import { cleanReply } from "./actions";
 import { proxyImageUrl } from "./validate";
@@ -49,6 +43,40 @@ export function linkCitations(text: string, sources: readonly CardSourceProp[]):
   let fence = "";
   let i = 0;
   const lines = text.split("\n");
+  const bracketEnd = (line: string, start: number): number => {
+    let depth = 0;
+    for (let k = start; k < line.length; k++) {
+      if (line[k] === "\\") { k++; continue; }
+      if (line[k] === "[") depth++;
+      else if (line[k] === "]" && --depth === 0) return k + 1;
+    }
+    return -1;
+  };
+  const linkEnd = (line: string, start: number): number => {
+    const rb = bracketEnd(line, start);
+    if (rb < 0) return -1;
+    if (line[rb] === "(") {
+      let depth = 0;
+      for (let k = rb; k < line.length; k++) {
+        if (line[k] === "\\") { k++; continue; }
+        if (line[k] === "(") depth++;
+        else if (line[k] === ")" && --depth === 0) return k + 1;
+      }
+      return -1;
+    }
+    if (line[rb] === "[") {
+      const close = bracketEnd(line, rb);
+      return close;
+    }
+    return -1;
+  };
+  const afterWord = (line: string, at: number): boolean => {
+    if (at === 0 || !/[A-Za-z0-9_]/.test(line[at - 1])) return true;
+    let k = at - 1;
+    while (k >= 0 && /[A-Za-z0-9_]/.test(line[k])) k--;
+    const token = line.slice(k + 1, at);
+    return token.length !== 1 && !/[\d_]/.test(token);
+  };
   for (let li = 0; li < lines.length; li++) {
     const line = lines[li];
     const fm = /^\s{0,3}(`{3,}|~{3,})/.exec(line);
@@ -78,18 +106,33 @@ export function linkCitations(text: string, sources: readonly CardSourceProp[]):
       if (ch === "[") {
         const m = /^\[(\d+)\]/.exec(line.slice(i));
         if (m) {
-          const prev = i > 0 ? line[i - 1] : "";
-          const next = line[i + m[0].length] ?? "";
-          const isLinkOrRef = next === "(" || next === "[" || next === ":";
-          if (!/\w/.test(prev) && !isLinkOrRef) {
+          const end = i + m[0].length;
+          const next = line[end] ?? "";
+          const adjacent = next === "[" && /^\[\d+\]/.test(line.slice(end));
+          const linkOrRef = next === "(" || next === ":" || (next === "[" && !adjacent);
+          if (linkOrRef) {
+            const span = linkEnd(line, i);
+            if (span > i) {
+              out += line.slice(i, span);
+              i = span;
+              continue;
+            }
+          } else if (afterWord(line, i)) {
             const n = Number(m[1]);
             const src = Number.isInteger(n) && n >= 1 && n <= sources.length ? sources[n - 1] : null;
             const url = src ? sourceUrl(src.url) : null;
             if (url) {
               out += "[\[" + m[1] + "\]](" + url + ")";
-              i += m[0].length;
+              i = end;
               continue;
             }
+          }
+        } else {
+          const span = linkEnd(line, i);
+          if (span > i) {
+            out += line.slice(i, span);
+            i = span;
+            continue;
           }
         }
       }
@@ -356,6 +399,17 @@ function GateNotes({ notes, approve }: { notes: Array<{ raw: string; alt: string
 
 const chatDefs = openuiChatLibrary.components as Record<string, any>;
 
+// The components already bundled in openuiChatLibrary, used with plain props instead of a second copy of the library.
+const NativeImage = (p: any) => createElement(chatDefs.Image.component, { props: { src: p.src, alt: p.alt } });
+const NativeImageBlock = (p: any) => createElement(chatDefs.ImageBlock.component, { props: { src: p.src, alt: p.alt } });
+const NativeImageGallery = (p: any) => createElement(chatDefs.ImageGallery.component, { props: { images: p.images } });
+const NativeImageText = (p: any) =>
+  createElement(chatDefs.ImageText.component, {
+    props: { src: p.src, alt: p.alt, title: p.title, subtitle: p.subtitle, bold: p.bold, layout: p.layout, imageSize: p.imageSize },
+  });
+const NativeImageTextLarge = (p: any) =>
+  createElement(chatDefs.ImageTextLarge.component, { props: { src: p.src, alt: p.alt, title: p.title, subtitle: p.subtitle } });
+
 function overrideDef(name: string, component: (ctx: any) => ReactNode) {
   const def = chatDefs[name];
   return defineComponent({
@@ -570,24 +624,50 @@ function ReplyListBlock({ props, renderNode, bindSource, statementId }: any) {
   );
 }
 
-function backgroundDef(name: string, field: "bgImageSrc") {
+function backgroundDef(name: string, field: "bgImageSrc", readOnly = false) {
   return function BackgroundBlock({ props, renderNode, bindSource, statementId }: any) {
     const env = useGateEnv();
+    const [failed, setFailed] = useState<ReadonlySet<string>>(() => new Set());
     const items = Array.isArray(props.items) ? props.items : [];
     const notes: Array<{ raw: string; alt: string; host: string; key: string; mode: MediaMode }> = [];
+    const live: string[] = [];
     const mapped = items.map((item: any) => {
       const image = item?.props?.[field];
       if (image == null) return item;
       const d = mediaDecision(image, item?.props?.bgImageAlt ?? item?.props?.title, env);
-      if (d.mode === "image") return { ...item, props: { ...item.props, [field]: proxyImageUrl(d.raw!) } };
+      if (d.mode === "image") {
+        const proxy = proxyImageUrl(d.raw!);
+        if (failed.has(proxy)) return { ...item, props: { ...item.props, [field]: undefined } };
+        live.push(proxy);
+        return { ...item, props: { ...item.props, [field]: proxy } };
+      }
       if (d.mode === "gate" || d.mode === "quiet" || d.mode === "placeholder")
         notes.push({ raw: d.raw ?? "", alt: d.alt, host: d.host, key: d.key, mode: d.mode });
       return { ...item, props: { ...item.props, [field]: undefined } };
     });
+    const liveKey = live.join("\n");
+    useEffect(() => {
+      if (!liveKey || typeof window === "undefined" || typeof window.Image !== "function") return;
+      let cancelled = false;
+      const probes: HTMLImageElement[] = [];
+      for (const url of liveKey.split("\n")) {
+        const img = new window.Image();
+        img.onerror = () => {
+          if (!cancelled) setFailed((prev) => (prev.has(url) ? prev : new Set(prev).add(url)));
+        };
+        probes.push(img);
+        img.src = url;
+      }
+      return () => {
+        cancelled = true;
+        for (const img of probes) img.onerror = null;
+      };
+    }, [liveKey]);
     const orig = chatDefs[name].component;
+    const baseProps = readOnly ? { ...props, action: undefined } : props;
     const inner =
       typeof orig === "function"
-        ? createElement(orig, { ...props, props: { ...props, items: mapped }, renderNode, bindSource, statementId })
+        ? createElement(orig, { ...baseProps, props: { ...baseProps, items: mapped }, renderNode, bindSource, statementId })
         : null;
     return (
       <>
@@ -674,6 +754,44 @@ function ChartOverride(name: string, kind: string) {
   };
 }
 
+function TableFit({ columns, children }: { columns: number; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [stacked, setStacked] = useState(false);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const measure = () => {
+      const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+      const need = columns * 7 * rem;
+      const next = el.clientWidth > 0 && el.clientWidth + 0.5 < need;
+      setStacked((was) => (was === next ? was : next));
+    };
+    measure();
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : null;
+    ro?.observe(el);
+    return () => ro?.disconnect();
+  }, [columns]);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const labelRows = () => {
+      const labels = [...el.querySelectorAll("thead th")].map((th) => th.textContent?.trim() ?? "");
+      el.querySelectorAll("tbody tr").forEach((tr) => {
+        [...tr.children].forEach((cell, i) => cell.setAttribute("data-label", labels[i] ?? ""));
+      });
+    };
+    labelRows();
+    const mo = typeof MutationObserver !== "undefined" ? new MutationObserver(labelRows) : null;
+    mo?.observe(el, { childList: true, subtree: true, characterData: true });
+    return () => mo?.disconnect();
+  });
+  return (
+    <div ref={ref} className={stacked ? "ou-table-stack stacked" : "ou-table-stack"}>
+      {children}
+    </div>
+  );
+}
+
 function ReplyTable(ctx: any) {
   const cols = Array.isArray(ctx.props?.columns) ? ctx.props.columns : [];
   const defs: Array<{ label: string; values: unknown[]; array: boolean }> = cols.map((c: any) => {
@@ -686,7 +804,22 @@ function ReplyTable(ctx: any) {
     };
   });
   const lengths = new Set(defs.map((d) => d.values.length));
-  if (defs.every((d) => d.array) && lengths.size <= 1) return createElement(chatDefs.Table.component, ctx);
+  if (defs.every((d) => d.array) && lengths.size <= 1) {
+    const columns = cols.map((c: any) => {
+      const p = c?.props ?? c ?? {};
+      if (!Array.isArray(p.data) || !p.data.some((v: unknown) => typeof v === "number")) return c;
+      const label = String(p.label ?? "");
+      const data = p.data.map((v: unknown) => (typeof v === "number" ? formatNumber(v, label) : v));
+      return c?.props ? { ...c, props: { ...p, data } } : { ...p, data };
+    });
+    return <TableFit columns={defs.length}>{createElement(chatDefs.Table.component, { ...ctx, props: { ...ctx.props, columns } })}</TableFit>;
+  }
+  const cellText = (v: unknown, label: string) =>
+    typeof v === "number"
+      ? formatNumber(v, label)
+      : typeof v === "object" && v !== null
+        ? String((v as any).props?.label ?? (v as any).props?.title ?? "")
+        : String(v ?? "");
   const sections = defs.map((d) => ({
     type: "element",
     typeName: "SectionItem",
@@ -701,11 +834,7 @@ function ReplyTable(ctx: any) {
               items: d.values.map((v: unknown) => ({
                 type: "element",
                 typeName: "ListItem",
-                props: {
-                  title: typeof v === "object" && v !== null
-                    ? String((v as any).props?.label ?? (v as any).props?.title ?? "")
-                    : String(v ?? ""),
-                },
+                props: { title: cellText(v, d.label) },
               })),
             },
           }]
@@ -826,9 +955,14 @@ function ReadOnlyEditableTable({ props }: any) {
       <tbody>
         {data.map((row: any, ri: number) => (
           <tr key={String(row?.id ?? ri)} className="openui-table-row">
-            {columns.map((_c: any, ci: number) => (
-              <td key={ci} className="openui-table-cell">{String(row?.values?.[ci] ?? "")}</td>
-            ))}
+            {columns.map((c: any, ci: number) => {
+              const raw = row?.values?.[ci];
+              return (
+                <td key={ci} className="openui-table-cell">
+                  {typeof raw === "number" ? formatNumber(raw, String(c?.header ?? "")) : String(raw ?? "")}
+                </td>
+              );
+            })}
           </tr>
         ))}
       </tbody>
@@ -891,6 +1025,13 @@ function ReadOnlyButton({ props }: any) {
   return typeof props?.label === "string" && props.label.trim() ? <span className="ou-readonly-text">{props.label.trim()}</span> : null;
 }
 
+function WithoutCardAction(name: string) {
+  return function ReadOnlyCardBlock(ctx: any) {
+    const orig = chatDefs[name].component;
+    return typeof orig === "function" ? createElement(orig, { ...ctx, props: { ...ctx.props, action: undefined } }) : null;
+  };
+}
+
 const READ_ONLY_COMPONENTS: Record<string, (ctx: any) => ReactNode> = {
   FollowUpBlock: ReadOnlyFollowUps,
   FollowUpItem: ReadOnlyFollowUpItem,
@@ -902,6 +1043,11 @@ const READ_ONLY_COMPONENTS: Record<string, (ctx: any) => ReactNode> = {
   OptionCards: ReadOnlyOptions,
   EditableTable: ReadOnlyEditableTable,
   ListBlock: ReadOnlyListBlock,
+  SnippetCardBlock: WithoutCardAction("SnippetCardBlock"),
+  OverviewCardBlock: WithoutCardAction("OverviewCardBlock"),
+  CompositeCardBlock: WithoutCardAction("CompositeCardBlock"),
+  ContextCardBlock: backgroundDef("ContextCardBlock", "bgImageSrc", true),
+  VisualCardBlock: backgroundDef("VisualCardBlock", "bgImageSrc", true),
 };
 for (const name of READ_ONLY_NULL) READ_ONLY_COMPONENTS[name] = () => null;
 
@@ -972,7 +1118,7 @@ export function libraryWith(names: readonly string[], extra: readonly string[] =
     .filter((def) => wanted.has(def.name))
     .map((def) => {
       if (def.name === "Card") return overrideDef("Card", (ctx: any) => ReadOnlyCard({ ...ctx, props: { ...ctx.props, sources: ctx.props?.sources } }));
-      if (def.name === "ListBlock") return overrideDef("ListBlock", ReadOnlyListBlock);
+      if (READ_ONLY_COMPONENTS[def.name]) return overrideDef(def.name, READ_ONLY_COMPONENTS[def.name]);
       return OVERRIDES[def.name] ? overrideDef(def.name, OVERRIDES[def.name]) : def;
     });
   return createLibrary({ root: "Card", components } as never);

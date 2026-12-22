@@ -67,15 +67,25 @@ describe("whole-reply detection", () => {
 });
 
 describe("citation links", () => {
-  const sources = [{ title: "One", sourceName: "one.example", url: "https://one.example/a" }];
+  const sources = [
+    { title: "One", sourceName: "one.example", url: "https://one.example/a" },
+    { title: "Two", sourceName: "two.example", url: "https://two.example/b" },
+  ];
   it("links a plain [n] citation to its listed source", () => {
     expect(linkCitations("see [1]", sources)).toContain("[[1]](https://one.example/a)");
+  });
+  it("links adjacent runs and citations directly after a word", () => {
+    expect(linkCitations("Text[1] and more [1][2]. See [2].", sources)).toBe(
+      "Text[[1]](https://one.example/a) and more [[1]](https://one.example/a)[[2]](https://two.example/b). See [[2]](https://two.example/b).",
+    );
   });
   it.each([
     ["an inline link", "[1](https://x.example)"],
     ["a reference link", "[1][ref]"],
     ["a reference definition", "[1]: https://x.example"],
-    ["an index directly after a word", "array[1]"],
+    ["an index after a single letter", "a[1]"],
+    ["an index after an identifier with a digit or underscore", "v2[1] and arr_2[1]"],
+    ["an index inside an existing Markdown link", "[see [1]](https://x.example)"],
   ])("leaves %s as written", (_, text) => {
     expect(linkCitations(text, sources)).toBe(text);
   });
@@ -338,9 +348,14 @@ describe("rendering", () => {
     expect(document.body.textContent).toContain("Kept text");
     expect(check('root = Card([Bogus("x")])').ok).toBe(false); // structural errors still fall back
   });
-  it("shows an invalid finished program as its source, not a half-built view", () => {
-    render(<RichBlock source={'root = Card([Bogus("x")])'} />);
-    expect(document.body.textContent).toContain('Bogus("x")');
+  it("shows an invalid finished program as one plain sentence and a collapsed source, not a half-built view", () => {
+    const { container } = render(<RichBlock source={'root = Card([Bogus("x")])'} />);
+    const fallback = container.querySelector(".ou-fallback")!;
+    expect(fallback.querySelector("p")!.textContent).toBe("This reply could not be displayed.");
+    const details = fallback.querySelector("details") as HTMLDetailsElement;
+    expect(details.open).toBe(false);
+    expect(details.querySelector("code")!.textContent).toBe('root = Card([Bogus("x")])');
+    expect([...fallback.children].filter((c) => c.tagName === "PRE")).toEqual([]);
   });
   it("repairs 1-arg Text(\"label\") and BoldText(\"label\") inside OverviewCardItem while keeping valid 2-arg Text and literals intact", () => {
     const broken = 'root = Card([ov, note])\nov = OverviewCardBlock([OverviewCardItem("gpu", Text("RTX 4060"), MetricIndicatorInline("8 GB", "VRAM")), OverviewCardItem("cpu", BoldText("Ryzen 7")), OverviewCardItem("ok1", Text("text", "Ready")), OverviewCardItem("ok2", Text("number", "42"))])\n' +

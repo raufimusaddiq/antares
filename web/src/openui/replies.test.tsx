@@ -590,3 +590,109 @@ l = ListBlock([ListItem("Title", "Sub", {src: ${JSON.stringify(url)}, alt: "Thum
     expect(screen.getByRole("button", { name: /Load picture from img\.example\.com/ })).toBeTruthy();
   });
 });
+
+describe("readable tables and read-only cards", () => {
+  const visual = (url: string) => `root = Card([b])
+b = VisualCardBlock([v1, v2], "grid", true, @ToAssistant("More"))
+v1 = VisualCardItem(BoldText("text", "Eiffel Tower", "Open daily"), "eiffel", "${url}")
+v2 = VisualCardItem(BoldText("text", "The Louvre", "Largest museum"), "louvre")`;
+
+  it("formats numeric table cells with the header-aware formatter and keeps numeric strings, stacking narrow tables", () => {
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(300);
+    const source = `root = Card([t])
+t = Table([Col("Amount",[6000000,1234.5]),Col("Code",["6000000","42"]),Col("Year",[2024,2025])])`;
+    const { container } = withReply(<RichBlock source={source} />, [], false);
+    expect(container.querySelector(".ou-table-stack.stacked")).not.toBeNull();
+    const cells = [...container.querySelectorAll(".openui-table-cell")].map((td) => [td.getAttribute("data-label"), td.textContent]);
+    expect(cells).toContainEqual(["Amount", "6.000.000"]);
+    expect(cells).toContainEqual(["Amount", "1.234,5"]);
+    expect(cells).toContainEqual(["Code", "6000000"]);
+    expect(cells).toContainEqual(["Code", "42"]);
+    expect(cells).toContainEqual(["Year", "2024"]);
+    expect(container.querySelector(".ou-table-stack.stacked .openui-table-header")).not.toBeNull();
+  });
+
+  it("collapses a failed or absent VisualCard picture, keeps the text, and keeps the approval button", async () => {
+    const url = "https://img.example.com/missing.png";
+    class Probe {
+      onerror: (() => void) | null = null;
+      onload: (() => void) | null = null;
+      set src(_: string) { queueMicrotask(() => this.onerror?.()); }
+      get src() { return ""; }
+    }
+    vi.stubGlobal("Image", Probe);
+    const { container, unmount } = withReply(<RichBlock source={visual(url)} />, [url]);
+    expect(container.querySelector('[style*="--openui-visual-card-image"]')).not.toBeNull();
+    await waitFor(() => expect(container.querySelector('[style*="--openui-visual-card-image"]')).toBeNull());
+    expect(container.textContent).toContain("Eiffel Tower");
+    expect(container.textContent).toContain("The Louvre");
+    unmount();
+    const context = `root = Card([b])
+b = ContextCardBlock([c1, c2], "grid", true, @ToAssistant("More"))
+c1 = ContextCardItem("a", "Alpha", "One", "gray", "${url}")
+c2 = ContextCardItem("b", "Beta", "Two", "gray")`;
+    const ctx = withReply(<RichBlock source={context} />, [url]);
+    expect(ctx.container.querySelector('[style*="background-image"]')).not.toBeNull();
+    await waitFor(() => expect(ctx.container.querySelector('[style*="background-image"]')).toBeNull());
+    expect(ctx.container.textContent).toContain("Alpha");
+    expect(ctx.container.textContent).toContain("Beta");
+    ctx.unmount();
+    const gated = "https://img.example.com/gated.png";
+    const gate = withReply(<RichBlock source={visual(gated)} />, []);
+    expect(gate.container.querySelector('[style*="--openui-visual-card-image"]')).toBeNull();
+    expect(screen.getByRole("button", { name: /Load picture/ })).toBeTruthy();
+    expect(gate.container.textContent).toContain("Eiffel Tower");
+  });
+
+  it.each([
+    ["SnippetCardBlock", `root = Card([b])
+b = SnippetCardBlock([i1, i2], "grid", true, @ToAssistant("More"))
+i1 = SnippetCardItem("rev", l1, r1)
+l1 = IconText(ic1, "neutral", "m", "Revenue", "Month to date", false, "horizontal")
+ic1 = Icon("circle-dollar-sign", "finance")
+r1 = BoldText("number", "$48,200", "+8.1%", "metric")
+i2 = SnippetCardItem("users", l2, r2)
+l2 = IconText(ic2, "neutral", "m", "Active Users", "This month", false, "horizontal")
+ic2 = Icon("users", "people")
+r2 = BoldText("number", "1,204", "+3.4%", "metric")`, "Revenue"],
+    ["OverviewCardBlock", `root = Card([b])
+b = OverviewCardBlock([o1, o2], "grid", true, @ToAssistant("More"))
+o1 = OverviewCardItem("visitors", t1, m1)
+t1 = IconText(ic1, "neutral", "m", "Annual Visitors", "2024 arrivals", false, "vertical")
+ic1 = Icon("users", "people")
+m1 = MetricIndicatorInline("48.7M", "tourists")
+o2 = OverviewCardItem("museums", t2, m2)
+t2 = IconText(ic2, "neutral", "m", "Museums", "Cultural sites", false, "vertical")
+ic2 = Icon("landmark", "buildings")
+m2 = MetricIndicatorInline("2,370+", "across the city")`, "Annual Visitors"],
+    ["ContextCardBlock", `root = Card([b])
+b = ContextCardBlock([c1, c2], "grid", true, @ToAssistant("More"))
+c1 = ContextCardItem("museums", "Art & Museums", "143 museums.", "gray")
+c2 = ContextCardItem("food", "Gastronomy", "9,000 restaurants.", "gray")`, "Art & Museums"],
+    ["CompositeCardBlock", `root = Card([b])
+b = CompositeCardBlock([c1, c2], "grid", true, @ToAssistant("More"))
+c1 = CompositeCardItem("widget-pro", h1, [t1], f1)
+h1 = IconText(ic1, "neutral", "m", "Widget Pro", "Best seller", true, "horizontal")
+ic1 = Icon("package", "shopping")
+t1 = Text("text", "Compact desk widget.", "Hardware")
+f1 = { price: p1, button: b1 }
+p1 = BoldText("number", "$29.00")
+b1 = Button("View details", @ToAssistant("Show details"), "secondary")
+c2 = CompositeCardItem("widget-mini", h2, [t2], f2)
+h2 = IconText(ic2, "neutral", "m", "Widget Mini", "New arrival", true, "horizontal")
+ic2 = Icon("box", "shopping")
+t2 = Text("text", "Pocket sized widget.", "Hardware")
+f2 = { price: p2, button: b2 }
+p2 = BoldText("number", "$14.00")
+b2 = Button("View details", @ToAssistant("Show details"), "secondary")`, "Widget Pro"],
+    ["VisualCardBlock", visual(""), "Eiffel Tower"],
+  ])("%s is inert on a shared page: no button role, tab stop, chevron or click", async (_name, source, text) => {
+    const { container } = render(<RichBlock source={source} />);
+    const block = container.querySelector(".ou-block");
+    expect(block).not.toBeNull();
+    expect(block!.textContent).toContain(text);
+    expect(block!.querySelectorAll('[role="button"], button, [tabindex="0"]').length).toBe(0);
+    expect(block!.querySelectorAll(".openui-value-card__chevron, .openui-overview-card__chevron, .openui-context-card__chevron, .openui-visual-first-card__action").length).toBe(0);
+    expect(block!.querySelectorAll('[class*="--clickable"]').length).toBe(0);
+  });
+});

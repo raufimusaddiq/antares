@@ -1328,7 +1328,21 @@ details[open] > summary:where(:not(.openui-root *))::after { transform: none; }
   .openui-root :is(.openui-checkbox-item-container, .openui-radio-item-container, .openui-switch-item-container) { min-height: var(--ctl-lg); }
   .openui-root .openui-slider-thumb { min-width: var(--ctl-lg); min-height: var(--ctl-lg); display: flex; align-items: center; justify-content: center; }
 }
-.openui-root .openui-table-cell, .openui-root .openui-table-head { white-space: normal !important; overflow-wrap: anywhere; word-break: break-word; }
+.openui-root .openui-table-cell, .openui-root .openui-table-head { white-space: normal !important; overflow-wrap: normal; word-break: normal; }
+.ou-table-stack { min-width: 0; max-width: 100%; }
+.ou-table-stack.stacked .openui-scrollable-table-wrapper { overflow: visible; }
+.ou-table-stack.stacked .openui-scrollable-table-control { display: none; }
+.ou-table-stack.stacked .openui-table-container { border: 1px solid var(--hair); border-radius: var(--r-md); background: var(--card); }
+.ou-table-stack.stacked .openui-table, .ou-table-stack.stacked .openui-table-body { display: block; width: 100%; }
+.ou-table-stack.stacked .openui-table-header { display: block; position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.ou-table-stack.stacked .openui-table-header .openui-table-row,
+.ou-table-stack.stacked .openui-table-header .openui-table-head,
+.ou-table-stack.stacked .openui-table-header .openui-table-head-content,
+.ou-table-stack.stacked .openui-table-header .openui-table-head-label { display: block; width: 1px; height: 1px; min-width: 0; margin: 0; padding: 0; overflow: hidden; border: 0; }
+.ou-table-stack.stacked .openui-table-row { display: block; }
+.ou-table-stack.stacked .openui-table-cell { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 12px; padding: 8px 12px; align-items: start; text-align: left; border-bottom: 1px solid var(--hair); overflow-wrap: normal; word-break: normal; }
+.ou-table-stack.stacked .openui-table-cell::before { content: attr(data-label); display: block; min-width: 0; font-family: var(--font-ui); font-size: var(--fs-small); font-weight: 600; color: var(--ink-2); }
+.ou-table-stack.stacked .openui-table-row:last-child .openui-table-cell { border-bottom: 0; }
 .openui-root .openui-scrollable-table-wrapper, .openui-root .openui-scrollable-table-scroll-container, .openui-root .openui-table-container { max-width: 100%; overflow-x: visible !important; }
 .openui-root .openui-tabs-list { flex-wrap: wrap; overflow-x: visible; max-width: 100%; }
 .openui-root .openui-tabs-list-container { overflow: visible; max-width: 100%; }
@@ -1355,6 +1369,12 @@ details[open] > summary:where(:not(.openui-root *))::after { transform: none; }
 .openui-root :is(.openui-overview-card, .openui-value-card, .openui-context-card, .openui-composite-card) {
   background: var(--canvas); border: 1px solid var(--hair); border-radius: var(--r-md); box-shadow: none;
 }
+.openui-root .openui-visual-first-card:not([style*="--openui-visual-card-image"]) {
+  min-height: 0; background: var(--canvas); border-color: var(--hair); color: var(--ink);
+}
+.openui-root .openui-visual-first-card:not([style*="--openui-visual-card-image"])::before,
+.openui-root .openui-visual-first-card:not([style*="--openui-visual-card-image"])::after { display: none; }
+.openui-root .openui-visual-first-card:not([style*="--openui-visual-card-image"]) .openui-tag { background: var(--rail); color: var(--ink); }
 .openui-root .openui-context-card--variant-gray { background: var(--rail); }
 .openui-root .openui-metric-indicator { font-variant-numeric: tabular-nums; }
 .openui-root .openui-metric-indicator__main-value { font: 700 1.25rem/1.2 var(--font-ui); letter-spacing: -0.02em; }
@@ -1370,7 +1390,7 @@ details[open] > summary:where(:not(.openui-root *))::after { transform: none; }
 .openui-root .openui-table-head { background: var(--rail); border-bottom: 1px solid var(--hair); }
 .openui-root .openui-table-head-label { font: 600 0.72rem/1.4 var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink-2); }
 .openui-root .openui-table-row:nth-child(even) { background: transparent; }
-.openui-root .openui-table-cell { font-variant-numeric: tabular-nums; white-space: normal; overflow-wrap: anywhere; }
+.openui-root .openui-table-cell { font-variant-numeric: tabular-nums; white-space: normal; overflow-wrap: normal; word-break: normal; }
 /* Tags: soft semantic editorial pills. */
 .openui-root .openui-tag { border: 1px solid var(--hair); border-radius: var(--r-pill); font-weight: 600; color: var(--ink); }
 .openui-root .openui-tag-block > :nth-child(3n + 1) .openui-tag, .openui-root .openui-tag-block > .openui-tag:nth-child(3n + 1) { background: var(--mint); }
