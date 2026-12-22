@@ -177,7 +177,7 @@ export function UsageDashboard({ page = false }: { page?: boolean } = {}) {
                 <p className="label">No replies in this range.</p>
               ) : (
                 <div className="table-wrap">
-                  <table className="usage-table">
+                  <table className="usage-table usage-chat">
                     <thead>
                       <tr>
                         <th scope="col">Chat</th>

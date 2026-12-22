@@ -74,7 +74,7 @@ function Defaults({ view, onSaved }: { view: ModelsView; onSaved: () => void }) 
         Images and videos have no setting here: each one uses the cheapest model Kenari offers at that moment, and the result shows the model and its
         estimated cost.
       </p>
-      <div className="actions">
+      <div className="actions models-actions">
         <button type="button" disabled={busy || changed.length === 0 || view.catalogue === "unavailable"} onClick={() => void save()}>
           {busy ? "Saving…" : "Save defaults"}
         </button>
