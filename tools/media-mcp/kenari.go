@@ -404,9 +404,10 @@ func (k *KenariClient) doJSON(ctx context.Context, method, path string, body any
 
 // jobHooks tie a job to the tenant's limits. Any of them may be nil.
 type jobHooks struct {
-	Reserve  func(cost int64, known bool) error // before the provider is called; an error stops the job
-	Accepted func()                             // the provider took the job
-	Refunded func()                             // the provider reported a failure it does not charge for
+	MustPrice bool                               // a rupiah limit is set, so a video whose cost is unknown must not start
+	Reserve   func(cost int64, known bool) error // before the provider is called; an error stops the job
+	Accepted  func()                             // the provider took the job
+	Refunded  func()                             // the provider reported a failure it does not charge for
 }
 
 func (h jobHooks) reserve(cost int64, known bool) error {
@@ -512,7 +513,7 @@ func (k *KenariClient) GenerateVideoJob(ctx context.Context, model, prompt, aspe
 	res := normalizeResolution(resolution)
 
 	info, read := k.mediaModel(callCtx, model)
-	if !read { // without the list neither the length nor the price is known, so the rupiah limit could not be applied
+	if !read && hooks.MustPrice { // without the list neither the length nor the price is known, so the rupiah limit could not be applied
 		return nil, "", "", &mediaError{code: reasonProviderError, msg: "Video prices can't be read right now, so the video was not started. Nothing was charged. Try again in a minute."}
 	}
 	resolutions := info.resolutions
@@ -539,7 +540,7 @@ func (k *KenariClient) GenerateVideoJob(ctx context.Context, model, prompt, aspe
 	seconds, _ := body["duration"].(int)
 	tier, _ := body["resolution"].(string)
 	cost, known := info.videoCost(tier, seconds)
-	if !known && info.pricesVideo() { // it has a price, just not one for this clip: never run it past the rupiah limit
+	if !known && hooks.MustPrice && info.pricesVideo() { // it has a price, just not one for this clip: never run it past the rupiah limit
 		return nil, "", "", &mediaError{code: reasonBadRequest, msg: "The cost of this video can't be worked out, so it was not started. Give a duration in seconds and a resolution the model supports."}
 	}
 	if err := hooks.reserve(cost, known); err != nil {

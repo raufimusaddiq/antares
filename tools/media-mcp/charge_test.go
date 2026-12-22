@@ -173,3 +173,46 @@ func TestVideoWithUnknownCostIsNotStarted(t *testing.T) {
 		t.Errorf("body = %s", b)
 	}
 }
+
+// With no settings there is no daily limit, and an unreadable price list does not stop a video.
+func TestNoDailyLimitsByDefault(t *testing.T) {
+	for _, k := range []string{"MEDIA_MCP_DAILY_IMAGES", "MEDIA_MCP_DAILY_VIDEOS", "MEDIA_MCP_DAILY_IDR"} {
+		t.Setenv(k, "")
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /models", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusBadGateway) })
+	mux.HandleFunc("POST /videos/generations", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]any{"id": "vid_1"})
+	})
+	mux.HandleFunc("GET /videos/{id}", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]any{"status": "done"})
+	})
+	mux.HandleFunc("GET /videos/{id}/content", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "video/mp4")
+		_, _ = w.Write(sampleMP4)
+	})
+	h := newHarnessWithOptions(t, mux, KenariOptions{})
+	tok, err := MintTenantToken(testTokenSecret, alice)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range 5 {
+		if text, isErr, _ := callTool(t, h.ts.URL, tok, "video_generate", map[string]any{"prompt": "a cat"}); isErr {
+			t.Fatalf("video %d: %q", i+1, text)
+		}
+	}
+	if u := spent(t, h.store, alice); u.Videos != 5 {
+		t.Fatalf("still counted: %+v", u)
+	}
+	if err := h.store.writeUsage(alice, tenantUsage{Day: utcDay(), Images: 5000, Videos: 5000, SpentMicroIDR: 1 << 50}); err != nil {
+		t.Fatal(err)
+	}
+	for _, kind := range []string{"image", "video"} {
+		if err := h.store.CheckDailyLimit(alice, kind); err != nil {
+			t.Errorf("%s: %v", kind, err)
+		}
+		if _, err := h.store.ReserveCharge(alice, kind, 27_000_000_000, true); err != nil {
+			t.Errorf("%s charge: %v", kind, err)
+		}
+	}
+}
