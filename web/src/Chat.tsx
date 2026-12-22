@@ -52,6 +52,7 @@ import { ChatNotesPanel } from "./ChatNotes";
 import { ExportChat } from "./ExportChat";
 import { ShareChat, ShareImageDialog } from "./ShareChat";
 import { SettingsDialog, SETTINGS_TABS, type SettingsTab } from "./SettingsDialog";
+import { useDrawerFocus, restoreDialogFocus, isVisible } from "./focus";
 import { OpenChatVisualize } from "./VisualizeToggle";
 import { fenceSelection, inFence, indentInFence, toggleList, wrapSelection, type Edit } from "./composerEdit";
 import { ImageStrip, useImageAttachments, type Attachment } from "./ImageAttachments";
@@ -738,7 +739,7 @@ export function Composer(props: { value: string; busy: boolean; onChange: (v: st
 
 // ---- the app --------------------------------------------------------------------
 
-export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onReadBlog, initialChatId = null, signOutError = "" }: { email: string; onSignOut: (everywhere?: boolean) => void; canAdmin?: boolean; onAdmin?: () => void; onBlog?: () => void; onReadBlog?: () => void; initialChatId?: string | null; signOutError?: string }) {
+export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onReadBlog, initialChatId = null, signOutBusy = false, signOutError = "" }: { email: string; onSignOut: (everywhere?: boolean) => void; canAdmin?: boolean; onAdmin?: () => void; onBlog?: () => void; onReadBlog?: () => void; initialChatId?: string | null; signOutBusy?: boolean; signOutError?: string }) {
   const quota = useSharedQuota(); // the plan quota every account shares (QuotaBar.tsx)
   const [chats, setChats] = useState<ChatSummary[]>([]);
   const [listState, setListState] = useState<"loading" | "ready" | "error">("loading");
@@ -802,33 +803,54 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
     }
   };
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const appRef = useRef<HTMLDivElement>(null);
   const drawerTriggerRef = useRef<HTMLButtonElement>(null);
+  const drawerCloseRef = useRef<HTMLButtonElement>(null);
+  const drawerReturnRef = useRef(false);
+  const focusComposerAfterDrawer = useRef(false);
   const closeDrawer = useCallback((refocus = false) => {
+    drawerReturnRef.current = refocus;
     setDrawerOpen(false);
-    if (refocus) drawerTriggerRef.current?.focus();
   }, []);
+  useDrawerFocus({ open: drawerOpen, root: appRef, close: drawerCloseRef, onClose: () => closeDrawer(true) });
   useEffect(() => {
-    if (!drawerOpen) return;
-    const onKey = (e: globalThis.KeyboardEvent) => {
-      if (e.key !== "Escape" || e.defaultPrevented) return;
-      closeDrawer(true);
-    };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [drawerOpen, closeDrawer]);
+    if (drawerOpen || !drawerReturnRef.current) return;
+    drawerReturnRef.current = false;
+    const opener = drawerTriggerRef.current;
+    if (opener && isVisible(opener)) opener.focus();
+  }, [drawerOpen]);
+  useEffect(() => {
+    if (drawerOpen || !focusComposerAfterDrawer.current) return;
+    focusComposerAfterDrawer.current = false;
+    document.getElementById("composer-input")?.focus();
+  }, [drawerOpen]);
   const [vizBusy, setVizBusy] = useState(false);
   const [vizError, setVizError] = useState("");
   useEffect(() => setVizError(""), [current]);
-  // Phone layout: keep the open conversation's chip in view in the sideways-scrolling strip.
+  // Phone drawer: reveal the open chat's link when the drawer opens or the chat changes, never on unrelated list updates.
   useEffect(() => {
-    document.querySelector<HTMLElement>(".side button.item.current")?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
-  }, [current, chats]);
+    document.querySelector<HTMLElement>(".side a.item[aria-current=\"page\"]")?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  }, [current, drawerOpen]);
   // The account actions live behind the Menu toggle at every width (rail footer on a wide screen, header on a phone); the
   // per-chat options are behind their toggle on a phone only. Both stay one tap away.
   const [menuOpen, setMenuOpen] = useState(false);
+  const menuToggleRef = useRef<HTMLButtonElement>(null);
   const [settings, setSettings] = useState<SettingsTab | null>(() => settingsFromSearch(window.location.search));
   const settingsRef = useRef<SettingsTab | null>(settings);
   settingsRef.current = settings;
+  const settingsReturnRef = useRef<HTMLElement | null>(null);
+  const settingsWasOpen = useRef(settings !== null);
+  useEffect(() => {
+    if (settings !== null) {
+      settingsWasOpen.current = true;
+      return;
+    }
+    if (!settingsWasOpen.current) return;
+    settingsWasOpen.current = false;
+    const target = settingsReturnRef.current;
+    settingsReturnRef.current = null;
+    restoreDialogFocus(target, appRef.current);
+  }, [settings]);
   const [moreOpen, setMoreOpen] = useState(false);
   const [jumpSlot, setJumpSlot] = useState<HTMLElement | null>(null);
   useEffect(() => {
@@ -1207,9 +1229,10 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
     }
     setDraftModel(null);
     setBanner("");
+    if (drawerOpen) focusComposerAfterDrawer.current = true;
     setDrawerOpen(false);
-    focusComposer();
-  }, [detach, discardImages, writeUrl]);
+    if (!drawerOpen) focusComposer();
+  }, [detach, discardImages, writeUrl, drawerOpen]);
 
   const submit = useCallback(
     async (input: string, key: string, hold: SendHold, images: AttachmentRef[] = []) => {
@@ -1414,13 +1437,13 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
   // Settings is a place in the address, so a section can be linked; closing returns to the chat's own address.
   // The dialog is an overlay, not a page: it takes over the current entry instead of adding one to history.
   const openSettings = (tab: SettingsTab) => {
+    settingsReturnRef.current = menuToggleRef.current;
     setSettings(tab);
     writeUrl(window.location.pathname, "replace", tab);
   };
   const closeSettings = () => {
     setSettings(null);
     writeUrl(window.location.pathname, "replace", null);
-    document.querySelector<HTMLElement>(".bar-toggle")?.focus();
   };
   const chooseSettingsTab = (tab: SettingsTab) => {
     setSettings(tab);
@@ -1634,11 +1657,12 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
   const toggleQuickVisualize = () => toggleVisualize(current ? !activeChatSummary?.visualize : !draftVisualize);
   return (
     <div
+      ref={appRef}
       className="chat-app"
       data-sidebar={sidebarCollapsed ? "collapsed" : undefined}
       data-drawer={drawerOpen ? "open" : undefined}
     >
-      <div className="drawer-scrim" aria-hidden="true" onClick={() => closeDrawer(false)} />
+      <div className="drawer-scrim" aria-hidden="true" onClick={() => closeDrawer(true)} />
       <header
         className="bar"
         onKeyDown={(e) => {
@@ -1646,6 +1670,7 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
             e.preventDefault();
             e.stopPropagation();
             setMenuOpen(false);
+            menuToggleRef.current?.focus();
           }
         }}
       >
@@ -1667,6 +1692,7 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
             </svg>
           </button>
           <button
+            ref={drawerCloseRef}
             type="button"
             className="quiet mobile-drawer-close"
             aria-label="Close sidebar"
@@ -1684,7 +1710,7 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
           {/* Desktop: above the account line. On a phone it moves into the menu (only one is ever displayed). */}
           <SharedQuotaMeter quota={quota} className="quota-side" />
           <span className="who-am-i">{email}</span>
-          <button type="button" className="quiet bar-toggle" data-icon="chevron" aria-expanded={menuOpen} aria-controls="bar-actions" onClick={() => setMenuOpen((o) => !o)}>
+          <button ref={menuToggleRef} type="button" className="quiet bar-toggle" data-icon="chevron" aria-expanded={menuOpen} aria-controls="bar-actions" onClick={() => setMenuOpen((o) => !o)}>
             Menu
           </button>
           <div id="bar-actions" className={menuOpen ? "bar-actions open" : "bar-actions"}>
@@ -1707,14 +1733,14 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
                 Admin
               </button>
             )}
-            <button type="button" className="quiet" data-icon="logout" onClick={() => onSignOut()}>
-              Sign out
+            <button type="button" className="quiet" data-icon="logout" disabled={signOutBusy} onClick={() => onSignOut()}>
+              {signOutBusy ? "Signing out…" : "Sign out"}
             </button>
             {signOutError && <p role="alert">{signOutError}</p>}
           </div>
         </div>
       </header>
-      {settingsTab && <SettingsDialog tab={settingsTab} jobs={jobsTab} onClose={closeSettings} onTab={chooseSettingsTab} onSignOutEverywhere={() => onSignOut(true)} signOutError={signOutError} />}
+      {settingsTab && <SettingsDialog tab={settingsTab} jobs={jobsTab} onClose={closeSettings} onTab={chooseSettingsTab} onSignOutEverywhere={() => onSignOut(true)} signOutBusy={signOutBusy} signOutError={signOutError} />}
       <nav id="chat-rail" className="side" aria-label="Conversations">
         <button type="button" data-icon="plus" onClick={() => void startChat()}>
           New chat
@@ -1766,7 +1792,7 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
           }
         />
       </nav>
-      <main className={empty ? "pane empty" : "pane"}>
+      <main className={empty ? "pane empty" : "pane"} inert={drawerOpen}>
         <div className="chat-topbar">
           <div className="chat-topbar-left">
             <button

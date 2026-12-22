@@ -86,6 +86,14 @@ describe("search says what it knows", () => {
     expect(render(state(page({ nextCursor: "c" })))).toContain("More results");
     expect(render(state(page()))).not.toContain("More results");
   });
+
+  it("keeps loaded matches and offers an inline retry when a continuation fails", () => {
+    const html = render(state(page({ results: [hit as never], nextCursor: "c" }), { moreError: "NETWORK" }));
+    expect(html).toContain("Plan");
+    expect(html).toContain("More results unavailable");
+    expect(html).toContain("Try again");
+    expect(html).not.toContain("More results</button>");
+  });
 });
 
 describe("parseSearch refuses what it cannot place", () => {

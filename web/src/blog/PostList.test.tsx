@@ -2,6 +2,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PostList } from "./PostList";
+import { BlogShell } from "./BlogShell";
 
 afterEach(() => {
   cleanup();
@@ -115,7 +116,7 @@ describe("My posts: the shell", () => {
     expect(signOut).toHaveBeenCalledTimes(1);
   });
 
-  it("opens the phone drawer from the top bar, and Escape returns focus to its button", async () => {
+  it("opens the phone drawer, focuses Close, makes the page inert, and Escape returns focus to its button", async () => {
     serve(() => FIVE);
     mount();
     await screen.findByText("Draft one");
@@ -127,9 +128,42 @@ describe("My posts: the shell", () => {
     fireEvent.click(openBtn);
     expect(app.getAttribute("data-drawer")).toBe("open");
     expect(openBtn.getAttribute("aria-expanded")).toBe("true");
+    const closeBtn = screen.getByRole("button", { name: "Close sidebar" });
+    expect(document.activeElement).toBe(closeBtn);
+    expect(document.querySelector(".blog-list")?.hasAttribute("inert")).toBe(true);
+    expect(document.querySelector(".blog-topbar")?.hasAttribute("inert")).toBe(true);
     fireEvent.keyDown(document.body, { key: "Escape" });
     expect(app.getAttribute("data-drawer")).toBeNull();
+    expect(document.querySelector(".blog-list")?.hasAttribute("inert")).toBe(false);
     expect(document.activeElement).toBe(openBtn);
+  });
+
+  it("closes only the account Menu on Escape and returns focus to Menu", async () => {
+    serve(() => FIVE);
+    mount();
+    await screen.findByText("Draft one");
+    const menu = screen.getByRole("button", { name: "Menu" });
+    fireEvent.click(menu);
+    const signOut = screen.getByRole("button", { name: "Sign out" });
+    signOut.focus();
+    fireEvent.keyDown(signOut, { key: "Escape" });
+    expect(menu.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(menu);
+  });
+
+  it("returns focus to Menu after Settings unmounts and shows sign-out feedback next to Sign out", async () => {
+    render(
+      <BlogShell email="writer@example.test" onNewPost={() => {}} onChats={() => {}} onReadBlog={() => {}} onSignOut={() => {}} signOutError="Could not sign out. Try again.">
+        <main className="blog-list"><p>body</p></main>
+      </BlogShell>,
+    );
+    const menu = screen.getByRole("button", { name: "Menu" });
+    fireEvent.click(menu);
+    expect(screen.getByRole("alert").textContent).toBe("Could not sign out. Try again.");
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    fireEvent.click(screen.getByRole("button", { name: "Close settings" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Close settings" })).toBeNull());
+    expect(document.activeElement).toBe(menu);
   });
 
   it("goes back to the chats, and starts a post from the rail", async () => {

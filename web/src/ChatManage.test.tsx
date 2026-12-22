@@ -117,6 +117,23 @@ describe("the actions menu", () => {
     const menu = openMenu("Talk");
     expect(within(menu).getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["Rename…", "Restore from archive", "Delete…"]);
   });
+
+  it("draws the row actions as an inline currentColor icon, not a text glyph", async () => {
+    await mount([chat("c1", "Talk")]);
+    const btn = trigger("Talk");
+    expect(btn.textContent?.trim()).toBe("");
+    expect(btn.querySelector("svg circle")).toBeTruthy();
+  });
+
+  it("keeps the pinned and delete-failed status apart from the truncating title", async () => {
+    const long = "A very long conversation title that must truncate";
+    await mount([chat("c1", long, { pinned: true, deleteFailed: true })]);
+    const link = document.querySelector("nav.side a.item")!;
+    expect(link.querySelector(".item-title")?.textContent).toBe(long);
+    const tags = link.querySelector(".item-tags");
+    expect(tags?.textContent).toContain("Pinned");
+    expect(tags?.textContent).toContain("Delete failed");
+  });
 });
 
 describe("rename", () => {
