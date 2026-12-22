@@ -826,7 +826,6 @@ export function check(source: string, partial = false, lib: GateLibrary = openui
 }
 
 
-/** Whether a finished program holds a Query() (used to hide projected data on read-only pages). */
 /** True once a streaming program has at least one visible value to show; until then the app status stands in. */
 export function streamingHasContent(source: string, lib: GateLibrary = openuiChatLibrary): boolean {
   try {
@@ -837,6 +836,7 @@ export function streamingHasContent(source: string, lib: GateLibrary = openuiCha
   }
 }
 
+/** Whether a finished program holds a Query() (used to hide projected data on read-only pages). */
 export function hasQueryStatements(source: string, lib: GateLibrary = openuiChatLibrary): boolean {
   try {
     return parserFor(lib).parse(source).queryStatements.length > 0;
@@ -935,81 +935,6 @@ export function rewriteForReply(source: string, lib: GateLibrary = openuiChatLib
     if (n > 0 && n < 60) edits.push({ start: args[3].start, end: args[3].end, text: "60" });
   }
   edits.sort((a, b) => b.start - a.start);
-  for (const e of edits) out = out.slice(0, e.start) + e.text + out.slice(e.end);
-  return convertIndependentPercentCharts(out, lib);
-}
-
-function chartNumbers(expr: string, stmts: Map<string, string>): number[] | null {
-  let raw = expr.trim();
-  for (let depth = 0; depth < 4; depth++) {
-    if (raw.startsWith("(") && matchBracket(raw, 0) === raw.length - 1) raw = raw.slice(1, -1).trim();
-    else break;
-  }
-  if (/^[A-Za-z_]\w*$/.test(raw) && stmts.has(raw)) raw = stmts.get(raw)!.trim();
-  if (raw.startsWith("(") && matchBracket(raw, 0) === raw.length - 1) raw = raw.slice(1, -1).trim();
-  if (!raw.startsWith("[") || matchBracket(raw, 0) !== raw.length - 1) return null;
-  const parts = splitTop(raw, 1, raw.length - 1);
-  if (parts.length === 0) return null;
-  const values: number[] = [];
-  for (const p of parts) {
-    if (!/^[-+]?(?:\d+(?:\.\d+)?|\.\d+)$/.test(p.text)) return null;
-    const n = Number(p.text);
-    if (!Number.isFinite(n)) return null;
-    values.push(n);
-  }
-  return values;
-}
-
-function chartLabels(expr: string, stmts: Map<string, string>): string[] | null {
-  let raw = expr.trim();
-  for (let depth = 0; depth < 4; depth++) {
-    if (raw.startsWith("(") && matchBracket(raw, 0) === raw.length - 1) raw = raw.slice(1, -1).trim();
-    else break;
-  }
-  if (/^[A-Za-z_]\w*$/.test(raw) && stmts.has(raw)) raw = stmts.get(raw)!.trim();
-  if (raw.startsWith("(") && matchBracket(raw, 0) === raw.length - 1) raw = raw.slice(1, -1).trim();
-  if (!raw.startsWith("[") || matchBracket(raw, 0) !== raw.length - 1) return null;
-  const parts = splitTop(raw, 1, raw.length - 1);
-  const labels: string[] = [];
-  for (const p of parts) {
-    const s = stringLiteral(p.text);
-    if (s === null) return null;
-    labels.push(s);
-  }
-  return labels;
-}
-
-/**
- * A RadialChart/PieChart says each value is a share of one total. Values that are clearly
- * independent percentages (their sum exceeds 100 with a %/percent label, or every value is
- * 0..100 and their sum exceeds 101) would print wrong shares, so render the same values and
- * labels natively as a horizontal bar chart instead.
- */
-export function convertIndependentPercentCharts(source: string, _lib: GateLibrary = openuiChatLibrary): string {
-  const stmts = new Map<string, string>();
-  for (const s of topStatements(source)) stmts.set(s.name, rhsOf(s.text));
-  const edits: Array<{ start: number; end: number; text: string }> = [];
-  for (const call of findCalls(source, new Set(["RadialChart", "PieChart"]))) {
-    const args = splitTop(source, call.open + 1, call.end);
-    if (args.length < 2) continue;
-    const values = chartNumbers(args[1].text, stmts);
-    if (!values) continue;
-    const labels = chartLabels(args[0].text, stmts);
-    const sum = values.reduce((a, b) => a + b, 0);
-    const percentCue = labels?.some((l) => /%|percent/i.test(l)) ?? false;
-    const independent = (percentCue && sum > 100) || (values.every((v) => v >= 0 && v <= 100) && sum > 101);
-    if (!independent) continue;
-    const labelsArg = source.slice(args[0].start, args[0].end);
-    const valuesArg = source.slice(args[1].start, args[1].end);
-    edits.push({
-      start: call.start,
-      end: call.end + 1,
-      text: `HorizontalBarChart(${labelsArg}, [Series("Value", ${valuesArg})], "grouped")`,
-    });
-  }
-  if (edits.length === 0) return source;
-  edits.sort((a, b) => b.start - a.start);
-  let out = source;
   for (const e of edits) out = out.slice(0, e.start) + e.text + out.slice(e.end);
   return out;
 }
@@ -1618,7 +1543,7 @@ function skipString(src: string, i: number): number {
 const PAIR: Record<string, string> = { "(": ")", "[": "]", "{": "}" };
 const CLOSERS = new Set([")", "]", "}"]);
 
-function matchBracket(src: string, open: number): number {
+export function matchBracket(src: string, open: number): number {
   if (!(src[open] in PAIR)) return -1;
   const stack: string[] = [];
   for (let i = open; i < src.length; i++) {
@@ -1638,7 +1563,7 @@ function matchBracket(src: string, open: number): number {
   return -1;
 }
 
-function splitTop(src: string, start: number, end: number): Seg[] {
+export function splitTop(src: string, start: number, end: number): Seg[] {
   const out: Seg[] = [];
   let depth = 0;
   let segStart = start;
@@ -1666,7 +1591,7 @@ function splitTop(src: string, start: number, end: number): Seg[] {
   return out;
 }
 
-function findCalls(src: string, names?: Set<string>): Array<{ name: string; start: number; open: number; end: number }> {
+export function findCalls(src: string, names?: Set<string>): Array<{ name: string; start: number; open: number; end: number }> {
   const calls: Array<{ name: string; start: number; open: number; end: number }> = [];
   for (let i = 0; i < src.length; ) {
     const c = src[i];
@@ -1697,7 +1622,7 @@ function blankRange(chars: string[], from: number, to: number) {
   for (let i = Math.max(0, from); i < Math.min(chars.length, to); i++) if (chars[i] !== "\n") chars[i] = " ";
 }
 
-function blankedSource(src: string, ranges: Array<[number, number]> = []): string {
+export function blankedSource(src: string, ranges: Array<[number, number]> = []): string {
   const chars = src.split("");
   for (let i = 0; i < src.length; i++) {
     const c = src[i];
@@ -1716,7 +1641,7 @@ function countName(src: string, name: string, ranges: Array<[number, number]> = 
   return code.match(new RegExp("\\b" + name + "\\b", "g"))?.length ?? 0;
 }
 
-function topStatements(src: string): TopStmt[] {
+export function topStatements(src: string): TopStmt[] {
   const out: TopStmt[] = [];
   const push = (rawStart: number, rawEnd: number) => {
     let a = rawStart;
@@ -1748,12 +1673,12 @@ function topStatements(src: string): TopStmt[] {
   return out;
 }
 
-function rhsOf(text: string): string {
+export function rhsOf(text: string): string {
   const eq = text.indexOf("=");
   return eq < 0 ? "" : text.slice(eq + 1).trim();
 }
 
-function stringLiteral(text: string): string | null {
+export function stringLiteral(text: string): string | null {
   const t = text.trim();
   if (t.length >= 2 && t[0] === '"' && t[t.length - 1] === '"') {
     try {

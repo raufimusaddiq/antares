@@ -173,7 +173,7 @@ const OU_EXTRA = [
   { component: "Image", kind: "untrusted-gate", program: 'root = Card([i])\ni = Image("Secret picture", "https://untrusted.example.org/secret.png")', expectText: [], expectValues: [], safe: true, mode: "gate", url: "https://untrusted.example.org/secret.png" },
   { component: "Image", kind: "markdown", program: 'root = Card([t])\nt = TextContent("See ![Inline diagram](https://cdn.example.org/inline.png)")', expectText: ["See", "Inline diagram"], expectValues: [], safe: true, mode: "markdown-image", url: "https://cdn.example.org/inline.png" },
   { component: "Query", kind: "trusted", program: 'root = Card([t])\nq = Query("public_json", {url: "https://api.example.org/data.json"}, {title: "Default title"})\nt = TextContent(q.title)', expectText: ["Live data title"], expectValues: [], safe: true, mode: "query", url: "https://api.example.org/data.json" },
-  { component: "Query", kind: "untrusted-gate", program: 'root = Card([t])\nq = Query("public_json", {url: "https://untrusted-query.example.org/data.json"}, {title: "Default title"})\nt = TextContent("Untrusted query: " + q.title)', expectText: ["Untrusted query:"], expectValues: [], safe: true, mode: "query-gate", url: "https://untrusted-query.example.org/data.json" },
+  { component: "Query", kind: "untrusted-gate", program: 'root = Card([t])\nq = Query("public_json", {url: "https://untrusted-query.example.org/data.json"}, {title: "Default title"})\nt = TextContent("Untrusted query: " + q.title)', expectText: ["—"], expectValues: [], safe: true, mode: "query-gate", url: "https://untrusted-query.example.org/data.json" },
 ];
 const OU_GROUPS = OU_GROUP_IDS.map((id) => ({ id, cases: [] }));
 OU_GALLERY.forEach((c, i) => OU_GROUPS[Math.min(4, Math.floor(i / 49))].cases.push({ ...c, seq: OU_GROUPS[Math.min(4, Math.floor(i / 49))].cases.length + 1 }));
@@ -272,16 +272,7 @@ function ouChartSpec(c) {
     return { component: "ScatterChart", labels: [], series: [], datasets };
   }
   if (["PieChart", "RadialChart", "SingleStackedBarChart"].includes(cl.name)) {
-    const values = arr(cl.args[1]) ?? [];
-    let component = cl.name;
-    if (cl.name === "PieChart" || cl.name === "RadialChart") {
-      const sum = values.reduce((a, b) => a + b, 0);
-      const percentCue = labels.some((l) => /%|percent/i.test(String(l)));
-      if ((percentCue && sum > 100) || (values.every((v) => v >= 0 && v <= 100) && sum > 101)) {
-        return { component: "HorizontalBarChart", variant: "grouped", labels, series: [{ name: "Value", values }], convertedFrom: cl.name };
-      }
-    }
-    return { component, labels, values, series: [] };
+    return { component: cl.name, labels, values: arr(cl.args[1]) ?? [], series: [] };
   }
   if (cl.name === "RadarChart") {
     return { component: "RadarChart", labels, series: parseSeries(cl.args[1]), variant: "line" };
@@ -3742,7 +3733,10 @@ async function openuiInteract(browser) {
   await failCtx.page.waitForSelector(".turn.assistant .ou-block", { timeout: 15000 });
   await until(failCtx.page, () => document.querySelectorAll(".ou-media-fallback").length > 0 && document.querySelectorAll(".ou-query-state").length > 0 && !/Loading live data/.test(document.body.innerText || ""), 8000).catch(() => {});
   const failText = await failCtx.page.evaluate(() => document.body.innerText);
-  check("openui-interact: failure cases keep the reply visible and say unavailable", /Picture unavailable[\s\S]*Broken picture/.test(failText) && /Live data unavailable\./.test(failText) && /Query failure:/.test(failText), failText.slice(0, 220));
+  const failQueryOk = await failCtx.page.evaluate(() =>
+    [...document.querySelectorAll(".turn.assistant .ou-block")].some((b) => /Live data unavailable\./.test(b.innerText) && /—/.test(b.innerText)),
+  );
+  check("openui-interact: failure cases keep the reply visible and say unavailable", /Picture unavailable[\s\S]*Broken picture/.test(failText) && /Live data unavailable\./.test(failText) && failQueryOk, failText.slice(0, 220));
   const failUnexpected = unexpectedMessages(failCtx.consoleErrors, await failCtx.page.evaluate(() => window.__csp || []));
   const failAllowed = failUnexpected.every((m) => /Failed to load resource|Query "public_json" failed|\[openui\] Rendered with 1 error/.test(m));
   check("openui-interact: failure cases have no unexpected console error beyond the intended failed picture/query, CSP or off-origin request", failAllowed && failCtx.external.length === 0, JSON.stringify({ console: failCtx.consoleErrors.slice(0, 4), external: failCtx.external.slice(0, 4) }));

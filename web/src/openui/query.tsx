@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useRendererQuery } from "@openuidev/react-lang";
 import { describeCode, queryReply } from "../chatApi";
 import { formatDay } from "../format";
 import { canonicalHttps, isTrustedAddress, replyLive, type ReplyContextValue } from "./reply";
 import { sanitizeQueryData } from "./validate";
+import { missingDefaultKeys, queryDefaultsShapes } from "./liveData";
 
 export type QueryStateName = "blocked" | "loading" | "live" | "empty" | "error";
 
@@ -41,87 +42,10 @@ export interface QueryTransport {
 }
 
 /**
- * Replaces every Query default literal with null: while a query has no live data its
- * values stay neutral (the native query manager returns its defaults until data arrives).
- * The text, links and structure of the program are untouched.
- */
-export function neutralizeQueryDefaults(source: string): string {
-  const edits: Array<{ start: number; end: number; text: string }> = [];
-  const isIdent = (c: string | undefined) => !!c && /[A-Za-z0-9_$]/.test(c);
-  const skipString = (at: number) => {
-    const q = source[at];
-    let i = at + 1;
-    while (i < source.length) {
-      if (source[i] === "\\") {
-        i += 2;
-        continue;
-      }
-      if (source[i] === q) return i + 1;
-      i++;
-    }
-    return source.length;
-  };
-  let i = 0;
-  while (i < source.length) {
-    const ch = source[i];
-    if (ch === '"' || ch === "'" || ch === "`") {
-      i = skipString(i);
-      continue;
-    }
-    if (source.startsWith("Query", i) && !isIdent(source[i - 1]) && !isIdent(source[i + 5])) {
-      let j = i + 5;
-      while (j < source.length && /\s/.test(source[j])) j++;
-      if (source[j] === "(") {
-        const args: Array<{ start: number; end: number }> = [];
-        let depth = 0;
-        let start = j + 1;
-        let k = j + 1;
-        let closed = -1;
-        while (k < source.length) {
-          const c = source[k];
-          if (c === '"' || c === "'" || c === "`") {
-            k = skipString(k);
-            continue;
-          }
-          if (c === "(" || c === "[" || c === "{") depth++;
-          else if (c === ")" || c === "]" || c === "}") {
-            if (depth === 0 && c === ")") {
-              args.push({ start, end: k });
-              closed = k;
-              break;
-            }
-            depth--;
-          } else if (c === "," && depth === 0) {
-            args.push({ start, end: k });
-            start = k + 1;
-          }
-          k++;
-        }
-        if (closed >= 0 && args.length >= 3) {
-          const third = args[2];
-          const raw = source.slice(third.start, third.end);
-          if (raw.trim() !== "null") {
-            const lead = raw.match(/^\s*/)?.[0] ?? "";
-            const trail = raw.match(/\s*$/)?.[0] ?? "";
-            edits.push({ start: third.start, end: third.end, text: `${lead}null${trail}` });
-          }
-        }
-        i = closed >= 0 ? closed + 1 : source.length;
-        continue;
-      }
-    }
-    i++;
-  }
-  let out = source;
-  for (const e of edits.sort((a, b) => b.start - a.start)) out = out.slice(0, e.start) + e.text + out.slice(e.end);
-  return out;
-}
-
-/**
  * The only transport Query() gets: POST /api/reply-query through the same-origin API helper. It never fetches
  * an address the reader has not supplied or received in a finished tool result until the reader taps Load data.
  */
-export function useQueryTransport(reply: ReplyContextValue): QueryTransport {
+export function useQueryTransport(reply: ReplyContextValue, source = ""): QueryTransport {
   const live = replyLive(reply);
   const replyRef = useRef(reply);
   replyRef.current = reply;
@@ -134,6 +58,7 @@ export function useQueryTransport(reply: ReplyContextValue): QueryTransport {
   const controllersRef = useRef(new Set<AbortController>());
   const cacheRef = useRef(new Map<string, { data: unknown; fetchedAt: string }>());
   const lastOkRef = useRef(new Map<string, number>());
+  const shapes = useMemo(() => queryDefaultsShapes(source), [source]);
   const visibilityRef = useRef(new Set<() => void>());
 
   useEffect(
@@ -213,22 +138,9 @@ export function useQueryTransport(reply: ReplyContextValue): QueryTransport {
     try {
       // A refresh (including a @Run(query) button) really reloads, but not faster than once per 10 s.
       const lastOk = lastOkRef.current.get(key);
-      if (cached && lastOk !== undefined) {
-        const wait = 10_000 - (Date.now() - lastOk);
-        if (wait > 0) {
-          await new Promise<void>((resolve, reject) => {
-            const timer = setTimeout(() => {
-              ctl.signal.removeEventListener("abort", onAbort);
-              resolve();
-            }, wait);
-            const onAbort = () => {
-              clearTimeout(timer);
-              reject(new Error("cancelled"));
-            };
-            ctl.signal.addEventListener("abort", onAbort, { once: true });
-          });
-          if (disposedRef.current) throw new Error("cancelled");
-        }
+      if (cached && lastOk !== undefined && Date.now() - lastOk < 10_000) {
+        put(key, raw, "live", cached.fetchedAt);
+        return cached.data;
       }
       put(key, raw, "loading");
       const r = await queryReply(raw, ctl.signal);
@@ -245,6 +157,17 @@ export function useQueryTransport(reply: ReplyContextValue): QueryTransport {
         marked = true;
         put(key, raw, "error");
         throw err;
+      }
+      const emptyList = data === null || data === undefined || data === "" || (Array.isArray(data) && data.length === 0);
+      if (emptyList) {
+        marked = true;
+        put(key, raw, "empty");
+        throw new Error("No live data");
+      }
+      if (missingDefaultKeys(shapes.get(key), data)) {
+        marked = true;
+        put(key, raw, "error");
+        throw new Error("Live data did not match the Query defaults");
       }
       if (isEmptyData(data)) {
         marked = true;

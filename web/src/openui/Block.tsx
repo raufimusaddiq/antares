@@ -7,10 +7,10 @@ import { openuiChatLibrary } from "@openuidev/react-ui/genui-lib";
 import { runAction, type Sinks } from "./actions";
 import { canonicalHttps, replyCallback, replyLive, ReplyContext } from "./reply";
 import { MediaApprovalContext, readOnlyLibrary, replyLibrary } from "./media";
-import { neutralizeQueryDefaults, QueryChrome, useQueryTransport } from "./query";
+import { QueryChrome, useQueryTransport } from "./query";
 import { SourceFallback } from "./Fallback";
 import { check, hasQueryStatements, recover, rewriteForReply, streamingHasContent } from "./validate";
-import { guardQueryValues } from "./queryGuard";
+import { holdUntilLive } from "./liveData";
 
 // The only module that imports the OpenUI runtime and its component library (native OpenUI: the
 // openuiChatLibrary of @openuidev/react-ui). It is loaded on demand (MessageBody.tsx), so a chat with no
@@ -91,11 +91,20 @@ export default function RichBlock({ source, streaming = false }: { source: strin
   // A finished program is first repaired: stray sources attached to its Card, misnamed or misplaced parts re-linked
   // (validate.ts). Only what could not be repaired is named in the note.
   const recovered = useMemo(() => (streaming ? null : recover(source, openuiChatLibrary)), [source, streaming]);
+  const transport = useQueryTransport(replyCtx, streaming ? source : recovered?.program ?? source);
+  const base = useMemo(
+    () => (streaming ? source : rewriteForReply(recovered!.program, openuiChatLibrary)),
+    [streaming, source, recovered],
+  );
   const program = useMemo(() => {
-    if (streaming) return neutralizeQueryDefaults(source);
-    const safe = neutralizeQueryDefaults(rewriteForReply(recovered!.program, openuiChatLibrary));
-    return guardQueryValues(safe, openuiChatLibrary);
-  }, [streaming, source, recovered]);
+    const isLive = (url: string) => {
+      const key = canonicalHttps(url);
+      if (!key) return false;
+      const entry = transport.entries[key];
+      return !!entry && (entry.state === "live" || entry.fetchedAt !== undefined);
+    };
+    return holdUntilLive(base, isLive, openuiChatLibrary);
+  }, [base, transport.entries]);
   const verdict = streaming ? check(source, true) : recovered!.verdict;
   const [approved, setApproved] = useState<ReadonlySet<string>>(() => new Set());
   const approveImage = useCallback((raw: string) => {
@@ -108,7 +117,6 @@ export default function RichBlock({ source, streaming = false }: { source: strin
     });
   }, []);
   const mediaApproval = useMemo(() => ({ approved, approve: approveImage }), [approved, approveImage]);
-  const transport = useQueryTransport(replyCtx);
   const readOnlyData = !live && !streaming && hasQueryStatements(program, openuiChatLibrary);
   if (!verdict.ok || recovered?.outcome === "rejected") {
     return <SourceFallback source={source} why={recovered?.reason ?? (verdict.ok ? "no readable content" : verdict.reason)} />;
