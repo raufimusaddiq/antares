@@ -1,0 +1,901 @@
+/* First-impression entry styles (audit package J). Import after styles.css.
+   Every rule is scoped under .entry (account frame) or .chat-home (empty chat).
+
+   Account frame (sign-in and waiting) — one main, one visible h1:
+   <div class="entry">
+     <header class="site-head">
+       <span class="brand"><span class="brandmark"><AntaresMark /></span>Antares</span>
+       <a class="blog-link" href="/b"><svg class="ic" aria-hidden="true">…</svg>Read the blog</a>
+     </header>
+     <main class="entry-main">
+       <div class="welcome [waiting]">
+         <AntaresSky className="sky" />
+         <h1>Sign in to Antares | Waiting for approval</h1>
+         <p class="intro">Private AI chat. <span>New accounts need approval.</span></p>
+         <!-- sign-in: sole primary anchor -->
+         <a class="signin-action" href={LOGIN_URL}><span class="g" aria-hidden="true">…Google G…</span>Sign in with Google</a>
+         <p class="privacy">Google shares your name, email and photo.</p>
+         <!-- waiting: primary Refresh, secondary Sign out; identity below when present -->
+         <div class="wait-actions">
+           <button class="signin-action" type="button">…Refresh</button>
+           <button class="blog-link" type="button">Sign out</button>
+         </div>
+         <p class="identity">Signed in as … · Requested …</p>
+         <!-- optional one error in the frame -->
+         <p class="entry-alert" role="alert">…</p>
+       </div>
+       <section class="edition" aria-label="From the blog" [data-pending]>
+         <a class="article" href="/b/{slug}">
+           <span class="article-copy">
+             <span class="by">Latest post · {formatDay(publishedAt)}</span>
+             <strong>{title}</strong>
+           </span>
+           <svg class="ic" aria-hidden="true">…↗…</svg>
+         </a>
+       </section>
+     </main>
+   </div>
+   While posts load, keep section.edition empty with data-pending; omit it on empty/error.
+
+   Empty chat — attach to the empty conversation pane (only while truly empty):
+   <main class="pane empty chat-home">
+     <header class="chat-home-mobile">
+       <button type="button" aria-label="Open chat history">…menu icon… Chats</button>
+       <span class="brand"><span class="brandmark"><AntaresMark /></span>Antares</span>
+       <button type="button" aria-label="New chat">…plus icon…</button>
+     </header>
+     <div class="write">
+       <AntaresSky className="sky" />
+       <h1>What can I help with?</h1>
+       <!-- existing Composer rendered as form.composer; inside .write, unchanged markup -->
+       <form class="composer">…textarea + .composer-bar…</form>
+       <!-- existing starter/template prompts as ul.starters; li > button.quiet -->
+       <ul class="starters" aria-label="Starter prompts"><li><button class="quiet">…</button></li></ul>
+     </div>
+   </main>
+   Remove .chat-home (and the art/headline) once a message exists. */
+
+.entry {
+  --entry-drop: #141311;
+  --entry-edge: var(--ink);
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-height: 100vh;
+  min-height: 100svh;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  box-sizing: border-box;
+  background: var(--canvas);
+  color: var(--ink);
+}
+
+.chat-home {
+  --chat-drop: #141311;
+  --chat-edge: var(--ink);
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  padding: 40px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  box-sizing: border-box;
+  background: var(--canvas);
+  color: var(--ink);
+}
+
+/* ---- shared Scorpius illustration colours (AntaresSky.tsx) -------------------- */
+.entry .sky,
+.chat-home .sky {
+  display: block;
+  width: 100%;
+  max-width: 620px;
+  height: auto;
+  margin: 0 auto 24px;
+  aspect-ratio: 680 / 244;
+  color: var(--ink);
+}
+.entry .sky-star,
+.chat-home .sky-star {
+  fill: color-mix(in srgb, var(--chart-4) 58%, var(--mark));
+}
+.entry .sky-blush,
+.chat-home .sky-blush {
+  stroke: var(--blush);
+}
+.entry .sky-disc,
+.chat-home .sky-disc {
+  fill: var(--canvas);
+}
+
+/* ---- account frame ----------------------------------------------------------- */
+.entry .site-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 28px clamp(24px, 4vw, 64px) 0;
+}
+.entry .brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0;
+  margin: 0;
+  position: static;
+  grid-area: auto;
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: 25px;
+  font-weight: 700;
+  line-height: 1.05;
+  letter-spacing: -0.054em;
+  text-decoration: none;
+}
+.entry .brandmark {
+  display: inline-flex;
+  flex: none;
+  width: 35px;
+  height: 35px;
+  padding: 5px;
+  box-sizing: border-box;
+  background: var(--cobalt);
+  color: var(--cobalt-ink);
+  border-radius: 9px;
+}
+.entry .brandmark svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.entry .blog-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  min-height: 44px;
+  padding: 0 16px;
+  box-sizing: border-box;
+  background: var(--card);
+  color: var(--ink);
+  border: 1px solid var(--hair);
+  border-radius: var(--r-sm);
+  font-family: var(--font-ui);
+  font-size: 14px;
+  font-weight: 550;
+  line-height: 1.2;
+  text-decoration: none;
+  white-space: normal;
+  cursor: pointer;
+}
+.entry .blog-link .ic,
+.entry .blog-link svg.ic {
+  width: 19px;
+  height: 19px;
+  flex: none;
+}
+.entry .entry-main {
+  flex: none;
+  width: min(640px, calc(100% - 32px));
+  min-width: 0;
+  margin: auto;
+  padding: 36px 0 70px;
+  box-sizing: border-box;
+}
+.entry .welcome {
+  text-align: center;
+}
+.entry .welcome h1 {
+  margin: 0;
+  color: inherit;
+  font-family: var(--font-display);
+  font-size: clamp(44px, 4.7vw, 68px);
+  font-weight: 690;
+  line-height: 1.08;
+  letter-spacing: -0.06em;
+  text-wrap: balance;
+}
+.entry .intro {
+  margin: 14px auto 0;
+  color: var(--ink-2);
+  font-size: 18px;
+  line-height: 1.45;
+  text-wrap: balance;
+}
+.entry .signin-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  min-width: 0;
+  min-height: 56px;
+  padding: 12px 24px;
+  box-sizing: border-box;
+  background: var(--cobalt);
+  color: var(--cobalt-ink);
+  border: 1.5px solid var(--entry-edge);
+  border-radius: 10px;
+  box-shadow: 3px 3px 0 var(--entry-drop);
+  font-family: var(--font-ui);
+  font-size: 17px;
+  font-weight: 650;
+  line-height: 1.45;
+  text-align: center;
+  text-decoration: none;
+  white-space: normal;
+  cursor: pointer;
+}
+.entry .signin-action .g {
+  display: block;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  padding: 4px;
+  box-sizing: border-box;
+  background: #fff;
+  border-radius: 50%;
+}
+.entry .welcome > .signin-action {
+  min-width: 276px;
+  margin-top: 30px;
+}
+.entry .privacy {
+  margin: 15px 0 0;
+  color: var(--ink-2);
+  font-size: 13px;
+  line-height: 1.5;
+  text-align: center;
+  text-wrap: balance;
+}
+.entry .wait-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  margin-top: 28px;
+}
+.entry .wait-actions .blog-link {
+  min-height: 54px;
+}
+.entry .identity {
+  margin: 14px auto 0;
+  color: var(--ink-2);
+  font-size: 14px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+.entry .entry-alert,
+.entry [role="alert"] {
+  margin: 14px auto 0;
+  max-width: 420px;
+  padding: 10px 14px;
+  box-sizing: border-box;
+  background: var(--blush);
+  color: var(--ink);
+  border: 1px solid var(--hair);
+  border-radius: var(--r-sm);
+  font-size: 14px;
+  line-height: 1.45;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.entry .edition {
+  max-width: 520px;
+  margin: 68px auto 0;
+}
+.entry .edition[data-pending] {
+  min-height: 88px;
+}
+.entry .article {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 44px;
+  padding: 18px 20px;
+  box-sizing: border-box;
+  background: var(--card);
+  color: var(--ink);
+  border: 1px solid var(--hair);
+  border-radius: 12px;
+  text-align: left;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+.entry .article-copy {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.entry .article .by {
+  color: var(--ink-2);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.4;
+}
+.entry .article strong {
+  font-size: 19px;
+  font-weight: 690;
+  line-height: 1.25;
+  letter-spacing: -0.03em;
+  text-wrap: pretty;
+  overflow-wrap: anywhere;
+}
+.entry .article .ic {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  padding: 6px;
+  box-sizing: border-box;
+  background: var(--rail);
+  border-radius: 50%;
+}
+
+/* ---- empty chat -------------------------------------------------------------- */
+.chat-home .chat-home-mobile {
+  display: none;
+}
+.chat-home .write {
+  width: 100%;
+  max-width: 760px;
+  min-width: 0;
+  margin: auto;
+  padding-bottom: 38px;
+  box-sizing: border-box;
+}
+.chat-home .write .sky {
+  width: min(78%, 430px);
+  max-width: 430px;
+  margin: 0 auto 16px;
+}
+.chat-home .write h1 {
+  margin: 0 0 34px;
+  color: var(--ink);
+  font-family: var(--font-display);
+  font-size: clamp(36px, 4vw, 52px);
+  font-weight: 690;
+  line-height: 1.1;
+  letter-spacing: -0.045em;
+  text-align: center;
+  text-wrap: balance;
+}
+.chat-home .write .composer {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  width: 100%;
+  max-width: 760px;
+  margin: 0 auto;
+  padding: 18px 16px 14px;
+  box-sizing: border-box;
+  background: var(--card);
+  color: var(--ink);
+  border: 1.5px solid var(--chat-edge);
+  border-radius: 16px;
+  box-shadow: 4px 4px 0 var(--chat-drop);
+}
+.chat-home .write .composer:focus-within {
+  outline: 2px solid var(--cobalt);
+  outline-offset: 3px;
+  border-color: var(--chat-edge);
+  box-shadow: 4px 4px 0 var(--chat-drop);
+}
+.chat-home .write .composer textarea {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  min-height: 74px;
+  padding: 0 6px;
+  box-sizing: border-box;
+  background: transparent;
+  color: var(--ink);
+  border: 0;
+  border-radius: 0;
+  font-family: var(--font-ui);
+  font-size: 18px;
+  line-height: 1.5;
+  resize: none;
+}
+.chat-home .write .composer textarea::placeholder {
+  color: var(--ink-2);
+  opacity: 1;
+}
+.chat-home .write .composer textarea:focus-visible {
+  outline: none;
+}
+.chat-home .write .composer .composer-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding-top: 0;
+}
+.chat-home .write .composer .composer-bar-left,
+.chat-home .write .composer .composer-bar-right {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.chat-home .write .composer .composer-bar-right {
+  margin-left: auto;
+}
+.chat-home .write .composer .composer-bar button,
+.chat-home .write .composer .composer-bar .model-picker > summary {
+  min-height: 44px;
+  padding-inline: 10px;
+  border-radius: 8px;
+  font-family: var(--font-ui);
+  font-size: 14px;
+  font-weight: 500;
+  gap: 7px;
+}
+.chat-home .write .composer .composer-bar button {
+  min-width: 44px;
+}
+.chat-home .write .composer .composer-bar button[type="submit"] {
+  min-width: 44px;
+  border-radius: 12px;
+}
+.chat-home .write .starters {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px 8px;
+  width: 100%;
+  margin: 22px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.chat-home .write .starters li {
+  display: flex;
+  min-width: 0;
+}
+.chat-home .write .starters button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  min-height: 44px;
+  padding: 0 10px;
+  background: none;
+  color: var(--ink-2);
+  border: 0;
+  border-radius: 8px;
+  font-family: var(--font-ui);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.3;
+  text-align: center;
+  cursor: pointer;
+}
+.chat-home .write .starters button .ic,
+.chat-home .write .starters button svg {
+  flex: none;
+  width: 17px;
+  height: 17px;
+}
+
+/* ---- phone ------------------------------------------------------------------- */
+@media (max-width: 1024px) {
+  .chat-home {
+    padding: 28px;
+  }
+  .chat-home .write .starters button {
+    padding-inline: 6px;
+  }
+}
+@media (max-width: 900px) {
+  .chat-home .write .starters {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .chat-home .write .starters button {
+    justify-content: flex-start;
+    width: 100%;
+    text-align: left;
+  }
+}
+@media (max-width: 640px) {
+  .chat-home {
+    padding: 0 16px max(24px, env(safe-area-inset-bottom));
+  }
+  .chat-home .chat-home-mobile {
+    display: grid;
+    flex: none;
+    align-items: center;
+    grid-template-columns: 1fr auto 1fr;
+    min-height: 64px;
+    padding: 10px 12px;
+    margin: 0 -16px;
+    box-sizing: border-box;
+    background: var(--canvas);
+    border-bottom: 1px solid var(--hair);
+  }
+  .chat-home .chat-home-mobile .brand {
+    display: inline-flex;
+    align-items: center;
+    justify-self: center;
+    gap: 6px;
+    margin: 0;
+    padding: 0;
+    color: var(--ink);
+    font-family: var(--font-ui);
+    font-size: 19px;
+    font-weight: 700;
+    line-height: 1.05;
+    letter-spacing: -0.054em;
+  }
+  .chat-home .chat-home-mobile .brandmark {
+    display: inline-flex;
+    flex: none;
+    width: 27px;
+    height: 27px;
+    padding: 4px;
+    box-sizing: border-box;
+    background: var(--cobalt);
+    color: var(--cobalt-ink);
+    border-radius: 7px;
+  }
+  .chat-home .chat-home-mobile .brandmark svg {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+  .chat-home .chat-home-mobile button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0 5px;
+    background: none;
+    color: inherit;
+    border: 0;
+    border-radius: 8px;
+    font: inherit;
+    font-size: 14px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+  .chat-home .chat-home-mobile button:first-child {
+    justify-self: start;
+  }
+  .chat-home .chat-home-mobile button:last-child {
+    justify-self: end;
+  }
+  .chat-home .chat-home-mobile svg {
+    flex: none;
+    width: 19px;
+    height: 19px;
+  }
+  .chat-home .chat-home-mobile .brandmark svg {
+    width: 100%;
+    height: 100%;
+  }
+  .chat-home .write {
+    padding: 28px 0 56px;
+  }
+  .chat-home .write .sky {
+    width: min(96%, 400px);
+    margin-bottom: 18px;
+  }
+  .chat-home .write h1 {
+    margin-bottom: 26px;
+    font-size: clamp(27px, 7.6vw, 36px);
+  }
+  .chat-home .write .composer {
+    padding: 14px 10px 10px;
+    box-shadow: 3px 3px 0 var(--chat-drop);
+  }
+  .chat-home .write .composer textarea {
+    min-height: 76px;
+    padding: 0 6px;
+    font-size: 16px;
+  }
+  .chat-home .write .composer .composer-bar {
+    gap: 4px;
+  }
+  .chat-home .write .starters {
+    gap: 4px;
+    margin: 18px 0 0;
+  }
+  .chat-home .write .starters button {
+    gap: 8px;
+    padding-inline: 7px;
+    font-size: 14px;
+  }
+
+  .entry .site-head {
+    padding: 16px 16px 0;
+  }
+  .entry .brand {
+    gap: 8px;
+    font-size: 22px;
+  }
+  .entry .brandmark {
+    width: 30px;
+    height: 30px;
+  }
+  .entry .blog-link {
+    gap: 7px;
+    padding-inline: 12px;
+  }
+  .entry .entry-main {
+    padding: 30px 0 62px;
+  }
+  .entry .welcome h1 {
+    font-size: clamp(32px, 9vw, 46px);
+  }
+  .entry .intro {
+    max-width: 270px;
+    margin-top: 12px;
+    font-size: 16px;
+  }
+  .entry .welcome > .signin-action {
+    width: 100%;
+    margin-top: 26px;
+  }
+  .entry .signin-action {
+    min-height: 54px;
+    padding-inline: 18px;
+    font-size: 16px;
+  }
+  .entry .edition {
+    margin-top: 58px;
+  }
+  .entry .article {
+    gap: 10px;
+    padding: 16px;
+  }
+  .entry .article strong {
+    font-size: 18px;
+  }
+}
+@media (max-width: 640px) and (min-height: 361px) {
+  .entry .intro span {
+    display: block;
+  }
+}
+
+/* ---- short viewports --------------------------------------------------------- */
+@media (max-height: 660px) {
+  .chat-home .write .sky {
+    max-height: 96px;
+  }
+  .chat-home .write h1 {
+    margin-bottom: 18px;
+  }
+}
+@media (max-height: 640px) {
+  .entry .entry-main {
+    padding: 20px 0 28px;
+  }
+  .entry .welcome .sky {
+    width: 100%;
+    height: 92px;
+    margin: 0 auto 10px;
+  }
+  .entry .welcome h1 {
+    font-size: clamp(30px, 6.8vw, 46px);
+  }
+  .entry .welcome .intro {
+    margin-top: 8px;
+  }
+  .entry .welcome > .signin-action {
+    margin-top: 18px;
+  }
+  .entry .edition {
+    margin-top: 32px;
+  }
+}
+@media (max-height: 605px) {
+  .chat-home .write {
+    padding-block: 16px;
+  }
+  .chat-home .write .starters {
+    margin-top: 10px;
+  }
+}
+@media (max-height: 560px) {
+  .entry .site-head {
+    padding-top: 8px;
+  }
+  .entry .site-head .brand {
+    font-size: 20px;
+  }
+  .entry .site-head .brandmark {
+    width: 28px;
+    height: 28px;
+  }
+  .entry .signin-action {
+    min-height: 48px;
+    padding-block: 9px;
+  }
+  .entry .privacy {
+    margin-top: 11px;
+  }
+  .entry .wait-actions {
+    margin-top: 16px;
+  }
+  .chat-home .write {
+    padding-block: 16px;
+  }
+  .chat-home .sky,
+  .chat-home .starters {
+    display: none;
+  }
+}
+:root[data-keyboard="open"] .chat-home .sky,
+:root[data-keyboard="open"] .chat-home .starters {
+  display: none;
+}
+@media (max-height: 455px) {
+  .entry .entry-main {
+    padding: 12px 0 20px;
+  }
+  .entry .welcome .sky {
+    height: 65px;
+  }
+  .entry .welcome h1 {
+    font-size: 30px;
+  }
+  .entry .welcome .intro {
+    font-size: 15px;
+  }
+  .entry .welcome > .signin-action {
+    margin-top: 14px;
+  }
+  .entry .edition {
+    margin-top: 28px;
+  }
+}
+@media (max-height: 450px) {
+  .chat-home .chat-home-mobile {
+    min-height: 52px;
+    padding-block: 4px;
+  }
+  .chat-home .write {
+    padding: 8px 0 14px;
+  }
+  .chat-home .write h1 {
+    margin: 0 0 12px;
+    font-size: 26px;
+    line-height: 1.15;
+    max-width: none;
+  }
+  .chat-home .write .composer {
+    padding: 12px 10px 8px;
+  }
+  .chat-home .write .starters {
+    display: none;
+  }
+}
+@media (max-height: 360px) {
+  .entry .entry-main {
+    padding-top: 18px;
+  }
+  .entry .welcome .sky {
+    display: none;
+  }
+  .entry .welcome .intro {
+    max-width: none;
+  }
+  .entry .welcome > .signin-action {
+    width: auto;
+  }
+}
+
+/* ---- hover, motion ----------------------------------------------------------- */
+@media (hover: hover) {
+  .entry .signin-action:hover {
+    filter: brightness(1.07);
+  }
+  .entry .blog-link:hover,
+  .entry .article:hover {
+    border-color: var(--ink);
+  }
+  .chat-home .write .starters button:hover:not(:disabled) {
+    background: var(--hair);
+    color: var(--ink);
+  }
+  .chat-home .chat-home-mobile button:hover:not(:disabled) {
+    background: var(--hair);
+    color: var(--ink);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .entry .signin-action,
+  .entry .blog-link,
+  .entry .article,
+  .chat-home .write .starters button,
+  .chat-home .chat-home-mobile button {
+    transition: background-color 120ms, color 120ms, border-color 120ms;
+  }
+  .entry .signin-action:active {
+    transform: translate(2px, 2px);
+    box-shadow: 1px 1px 0 var(--entry-drop);
+  }
+}
+
+/* ---- dark: explicit choice wins over the OS, like styles.css ----------------- */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .entry {
+    --entry-drop: #060605;
+    --entry-edge: #100f0e;
+  }
+  :root:not([data-theme="light"]) .chat-home {
+    --chat-drop: #060605;
+    --chat-edge: #857e73;
+  }
+}
+:root[data-theme="dark"] .entry {
+  --entry-drop: #060605;
+  --entry-edge: #100f0e;
+}
+:root[data-theme="dark"] .chat-home {
+  --chat-drop: #060605;
+  --chat-edge: #857e73;
+}
+
+/* ---- forced colors ----------------------------------------------------------- */
+@media (forced-colors: active) {
+  .entry .sky-star,
+  .chat-home .sky-star {
+    fill: CanvasText;
+  }
+  .entry .sky-blush,
+  .chat-home .sky-blush {
+    stroke: CanvasText;
+  }
+  .entry .sky-disc,
+  .chat-home .sky-disc {
+    fill: Canvas;
+    stroke: CanvasText;
+  }
+  .entry .signin-action {
+    background: ButtonFace;
+    color: ButtonText;
+    border-color: ButtonText;
+    box-shadow: none;
+    filter: none;
+  }
+  .entry .blog-link,
+  .entry .article,
+  .entry .entry-alert {
+    background: Canvas;
+    color: CanvasText;
+    border-color: CanvasText;
+    box-shadow: none;
+  }
+  .entry .brandmark,
+  .chat-home .chat-home-mobile .brandmark {
+    background: Canvas;
+    color: CanvasText;
+    border: 1px solid CanvasText;
+  }
+  .chat-home .write .composer {
+    background: Canvas;
+    color: CanvasText;
+    border-color: CanvasText;
+    box-shadow: none;
+  }
+  .chat-home .write .composer:focus-within {
+    outline-color: Highlight;
+  }
+  .chat-home .write .starters button,
+  .chat-home .chat-home-mobile button {
+    color: ButtonText;
+    border: 1px solid transparent;
+  }
+}
