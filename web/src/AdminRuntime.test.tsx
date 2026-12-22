@@ -125,6 +125,14 @@ describe("RuntimeUpdateCard", () => {
 
     rerender(
       <RuntimeUpdateCard
+        status={okStatus({ lastUpdate: { at: "2026-12-07T12:00:00Z", outcome: "kept_old", reason: "copy_failed" } })}
+        onRefresh={() => {}}
+      />
+    );
+    expect(screen.getByText(/data could not be copied first/)).toBeTruthy();
+
+    rerender(
+      <RuntimeUpdateCard
         status={okStatus({
           lastUpdate: { at: "2026-12-07T12:00:00Z", outcome: "failed", reason: "constructor" },
         })}

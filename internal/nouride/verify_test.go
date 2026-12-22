@@ -369,12 +369,21 @@ func TestVerifierIsolationAndPolicyCases(t *testing.T) {
 			wantPass: true,
 		},
 		{
-			name:   "tools 0.8.70 writes at its first start pass without notes or cron policy",
+			name:   "tools the daemon hands every agent pass",
 			target: Target{Profile: "u_alice001", Key: key, Allowed: []string{"web"}},
 			mutate: func(s *verifierFakeState) {
 				s.tools = append([]string{"web_search", "web_fetch"}, daemonHandedTools...)
 			},
 			wantPass: true,
+		},
+		{
+			name:   "0.8.70's first-start list fails without notes and cron policy",
+			target: Target{Profile: "u_alice001", Key: key, Allowed: []string{"web"}},
+			mutate: func(s *verifierFakeState) {
+				s.tools = append([]string{"web_search", "notes", "schedule"}, daemonHandedTools...)
+			},
+			wantCheck:       CheckToolsets,
+			wantRemediation: ReapplyToolsetPolicy,
 		},
 		{
 			name:            "unknown memory tool still fails closed",

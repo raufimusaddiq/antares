@@ -20,6 +20,7 @@ const UPDATE_REASON_TEXT: Record<string, string> = {
   pull_failed: "the new image could not be downloaded",
   inspect_failed: "the new image could not be read",
   check_failed: "the new version did not pass its check, so nothing was changed",
+  copy_failed: "an account's data could not be copied first, so it stayed on the old version",
   tenant_kept_old: "an account could not start on the new version and stayed on the old one",
 };
 

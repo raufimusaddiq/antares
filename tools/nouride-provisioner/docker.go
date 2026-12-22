@@ -543,7 +543,7 @@ var preflightAcceptedTools = func() map[string]bool {
 		panic(err)
 	}
 	out := map[string]bool{"memory": true, "person": true}
-	for _, tool := range slices.Concat(pol.NourideTools, assistantHandedTools, []string{"notes", "schedule"}) {
+	for _, tool := range slices.Concat(pol.NourideTools, assistantHandedTools) {
 		out[tool] = true
 	}
 	return out
@@ -713,6 +713,11 @@ func (m *Manager) Provision(ctx context.Context, slug string, pol ResolvedPolicy
 		_ = m.removeTenantDir(ctx, slug)
 		return Credential{}, err
 	}
+	if err := m.reapplyPolicy(ctx, slug, key, pol, m.ActiveImage()); err != nil {
+		_ = m.forceRemoveContainer(ctx, slug)
+		_ = m.removeTenantDir(ctx, slug)
+		return Credential{}, err
+	}
 	return Credential{Profile: slug, Key: key, Endpoint: m.Endpoint(slug)}, nil
 }
 
@@ -793,21 +798,19 @@ func (m *Manager) Rotate(ctx context.Context, slug string, pol ResolvedPolicy) (
 		log.Printf("tenant %s keeps its image, database copy failed: %v", slug, err)
 		// Started again rather than recreated, so there is never a moment without a container to
 		// tell a retry the old image.
-		cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		defer cancel()
-		if _, _, err := m.runner.Run(cctx, "start", m.ContainerName(slug)); err != nil {
-			return Credential{}, errors.New("failed to start nouride container")
-		}
-		if err := m.waitHealthy(ctx, slug); err != nil {
+		if err := m.startAgain(ctx, slug); err != nil {
 			return Credential{}, err
 		}
-		m.recordLastUpdate("kept_old", "tenant_kept_old")
+		m.recordLastUpdate("kept_old", "copy_failed")
 		return cred, nil
 	}
 
 	err = m.forceRemoveContainer(ctx, slug)
 	if err == nil {
 		err = m.startHealthy(ctx, slug, pol, activeRef)
+	}
+	if err == nil {
+		err = m.reapplyPolicy(ctx, slug, key, pol, activeRef)
 	}
 	if err != nil {
 		log.Printf("tenant %s goes back to its old image: %v", slug, err)
@@ -855,6 +858,30 @@ func (m *Manager) startHealthy(ctx context.Context, slug string, pol ResolvedPol
 		return err
 	}
 	return m.waitHealthy(ctx, slug)
+}
+
+func (m *Manager) startAgain(ctx context.Context, slug string) error {
+	cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	if _, _, err := m.runner.Run(cctx, "start", m.ContainerName(slug)); err != nil {
+		return errors.New("failed to start nouride container")
+	}
+	return m.waitHealthy(ctx, slug)
+}
+
+// reapplyPolicy writes the configs again after an image's first start. Nouride 0.8.70 adds notes and
+// schedule to every list at that start, once, whatever the policy says.
+func (m *Manager) reapplyPolicy(ctx context.Context, slug, key string, pol ResolvedPolicy, image string) error {
+	if slices.Contains(pol.NourideTools, "notes") && slices.Contains(pol.NourideTools, "schedule") {
+		return nil
+	}
+	if err := m.stopContainer(ctx, slug); err != nil {
+		return err
+	}
+	if err := m.seedTenantPreservingSoul(ctx, slug, key, pol, image); err != nil {
+		return fmt.Errorf("update tenant config: %w", err)
+	}
+	return m.startAgain(ctx, slug)
 }
 
 // seedTenantPreservingSoul rewrites the tenant's config; image runs the chown when the container

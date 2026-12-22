@@ -104,6 +104,26 @@ func contractSessionsOK(ctx context.Context, origin, key string) error {
 	return nil
 }
 
+func contractAssistantTools(t *testing.T, body []byte) []string {
+	t.Helper()
+	var status struct {
+		Agents []struct {
+			ID    string   `json:"id"`
+			Tools []string `json:"tools"`
+		} `json:"agents"`
+	}
+	if err := json.Unmarshal(body, &status); err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range status.Agents {
+		if a.ID == "assistant" {
+			return a.Tools
+		}
+	}
+	t.Fatal("no assistant in control status")
+	return nil
+}
+
 func contractExec(t *testing.T, ctx context.Context, r Runner, container, script string) string {
 	t.Helper()
 	cctx, cancel := context.WithTimeout(ctx, 20*time.Second)
@@ -279,21 +299,7 @@ wait
 	if code, body, err := contractGet(ctx, newOrigin+"/api/control/status", newCred.Key); err != nil || code != http.StatusOK {
 		t.Fatalf("status after second rotate: code=%d err=%v", code, err)
 	} else {
-		var status struct {
-			Agents []struct {
-				ID    string   `json:"id"`
-				Tools []string `json:"tools"`
-			} `json:"agents"`
-		}
-		if err := json.Unmarshal(body, &status); err != nil {
-			t.Fatal(err)
-		}
-		var tools []string
-		for _, a := range status.Agents {
-			if a.ID == "assistant" {
-				tools = a.Tools
-			}
-		}
+		tools := contractAssistantTools(t, body)
 		for _, tool := range slices.Concat([]string{"memory", "person", "memory_write", "notes", "schedule"}, assistantHandedTools) {
 			if !slices.Contains(tools, tool) {
 				t.Errorf("assistant lost %q after a second rotate: %v", tool, tools)
@@ -308,6 +314,26 @@ wait
 	}
 	if err := contractSessionsOK(ctx, newOrigin, newCred.Key); err != nil {
 		t.Fatalf("new tenant DB/token unusable: %v", err)
+	}
+
+	webOnly, err := ResolvePolicy([]string{"web"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const webSlug = "u_contract002"
+	webCred, err := newMgr.Provision(ctx, webSlug, webOnly)
+	if err != nil {
+		t.Fatalf("provision web-only tenant: %v", err)
+	}
+	code, body, err := contractGet(ctx, contractOrigin(t, ctx, r, newMgr.ContainerName(webSlug))+"/api/control/status", webCred.Key)
+	if err != nil || code != http.StatusOK {
+		t.Fatalf("web-only status: code=%d err=%v", code, err)
+	}
+	if tools := contractAssistantTools(t, body); !slices.Contains(tools, "web_search") || slices.Contains(tools, "notes") || slices.Contains(tools, "schedule") {
+		t.Errorf("web-only assistant tools = %v, want no notes or schedule", tools)
+	}
+	if err := newMgr.Deprovision(ctx, webSlug); err != nil {
+		t.Fatalf("remove web-only tenant: %v", err)
 	}
 
 	activeBefore := newMgr.ActiveImage()

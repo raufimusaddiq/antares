@@ -1071,7 +1071,7 @@ func TestRotateCopyFailureStartsOldImage(t *testing.T) {
 	}
 	stateRaw, _ := os.ReadFile(filepath.Join(tenantsDir, imageStateFile))
 	var st imageState
-	if err := json.Unmarshal(stateRaw, &st); err != nil || st.LastUpdate == nil || st.LastUpdate.Outcome != "kept_old" || st.LastUpdate.Reason != "tenant_kept_old" {
+	if err := json.Unmarshal(stateRaw, &st); err != nil || st.LastUpdate == nil || st.LastUpdate.Outcome != "kept_old" || st.LastUpdate.Reason != "copy_failed" {
 		t.Fatalf("copy failure state unexpected: %s", string(stateRaw))
 	}
 }
@@ -1326,6 +1326,47 @@ func TestRotateSettlesUpgradeFromTheContainerItFinds(t *testing.T) {
 			}
 			if started != tc.wantStart || mgr.unsettledUpgrade(slug) != "" {
 				t.Fatalf("started %q want %q, unsettled %q", started, tc.wantStart, mgr.unsettledUpgrade(slug))
+			}
+		})
+	}
+}
+
+func TestPolicyIsReappliedAfterFirstStart(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		toolsets []string
+		restarts int
+	}{
+		{"without notes and cron", []string{"web"}, 1},
+		{"with both", []string{"web", "notes", "cron"}, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fr := newFakeRunner()
+			slug := "u_reapply01"
+			mgr, tenantsDir, _ := newManagerForTest(t, fr)
+			pol, err := ResolvePolicy(tc.toolsets)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfgPath := filepath.Join(tenantsDir, slug, "agents", "assistant", "config.toml")
+			fr.handlers["inspect"] = func([]string) (string, string, error) {
+				return "", "No such object", errors.New("exit 1")
+			}
+			fr.handlers["run"] = func([]string) (string, string, error) {
+				return "", "", os.WriteFile(cfgPath, []byte(`enabled = ["web_search", "notes", "schedule"]`), 0o640)
+			}
+			if _, err := mgr.Provision(context.Background(), slug, pol); err != nil {
+				t.Fatal(err)
+			}
+			restarts := 0
+			for _, c := range fr.calls {
+				if c[0] == "start" {
+					restarts++
+				}
+			}
+			b, _ := os.ReadFile(cfgPath)
+			if restarts != tc.restarts || (tc.restarts > 0 && strings.Contains(string(b), "schedule")) {
+				t.Fatalf("restarts=%d want %d, config:\n%s", restarts, tc.restarts, b)
 			}
 		})
 	}

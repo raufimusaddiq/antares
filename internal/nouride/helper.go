@@ -82,21 +82,10 @@ var toolsetTools = map[string][]string{
 	"skills":    nil,
 }
 
-// daemonHandedTools are held by every Nouride agent with a tool, whatever its list says. 0.8.70
-// writes all of them onto each list at its first start. Two of them are also policy toolsets.
-var daemonHandedTools = []string{"ask_agent", "attachment_read", "mission", "work", "persona", "skill_root", "notes", "schedule"}
-
-// handedByDaemon reports whether tool is on an agent's list because the daemon hands it out. notes
-// and schedule count only as part of the full set; alone they are a grant the policy must allow.
-func handedByDaemon(tool string, list []string) bool {
-	if !slices.Contains(daemonHandedTools, tool) {
-		return false
-	}
-	if tool != "notes" && tool != "schedule" {
-		return true
-	}
-	return !slices.ContainsFunc(daemonHandedTools, func(t string) bool { return !slices.Contains(list, t) })
-}
+// daemonHandedTools are held by every Nouride agent with a tool, whatever its list says; 0.8.70
+// writes them onto the list. notes and schedule are handed out too but are policy toolsets, so the
+// provisioner takes them off again and they stay subject to the policy here.
+var daemonHandedTools = []string{"ask_agent", "attachment_read", "mission", "work", "persona", "skill_root"}
 
 // ExpectedToolsForToolsets returns the exact allow-list of assistant tools
 // permitted when allowed is granted.
