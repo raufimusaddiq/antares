@@ -1344,7 +1344,7 @@ func TestPolicyIsReappliedAfterFirstStart(t *testing.T) {
 		restarts int
 	}{
 		{"without notes and cron", []string{"web"}, 1},
-		{"with both", []string{"web", "notes", "cron"}, 0},
+		{"with both", []string{"web", "notes", "cron"}, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fr := newFakeRunner()
@@ -1354,7 +1354,7 @@ func TestPolicyIsReappliedAfterFirstStart(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			cfgPath := filepath.Join(tenantsDir, slug, "agents", "assistant", "config.toml")
+			cfgPath := filepath.Join(tenantsDir, slug, "agents", "blog-check", "config.toml")
 			fr.handlers["inspect"] = func([]string) (string, string, error) {
 				return "", "No such object", errors.New("exit 1")
 			}
@@ -1371,10 +1371,39 @@ func TestPolicyIsReappliedAfterFirstStart(t *testing.T) {
 				}
 			}
 			b, _ := os.ReadFile(cfgPath)
-			if restarts != tc.restarts || (tc.restarts > 0 && strings.Contains(string(b), "schedule")) {
+			if restarts != tc.restarts || strings.Contains(string(b), "schedule") {
 				t.Fatalf("restarts=%d want %d, config:\n%s", restarts, tc.restarts, b)
 			}
 		})
+	}
+}
+
+func TestSameImageRotateStartsOnce(t *testing.T) {
+	fr := newFakeRunner()
+	slug := "u_sameimg01"
+	mgr, _, pol := newManagerForTest(t, fr)
+	if err := mgr.seedTenantDir(slug, "old-key", pol, false); err != nil {
+		t.Fatal(err)
+	}
+	installUpgradeFakes(fr, slug)
+	inspect := fr.handlers["inspect"]
+	fr.handlers["inspect"] = func(args []string) (string, string, error) {
+		if slices.Contains(args, "{{.Image}}") {
+			return "sha256:new222\n", "", nil
+		}
+		return inspect(args)
+	}
+	if _, err := mgr.Rotate(context.Background(), slug, pol); err != nil {
+		t.Fatal(err)
+	}
+	var starts [][]string
+	for _, c := range fr.calls {
+		if c[0] == "run" || c[0] == "start" {
+			starts = append(starts, c)
+		}
+	}
+	if len(starts) != 1 || starts[0][1] != "-d" {
+		t.Fatalf("container starts = %v, want one", starts)
 	}
 }
 

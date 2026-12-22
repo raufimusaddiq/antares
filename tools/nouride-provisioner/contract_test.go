@@ -104,7 +104,7 @@ func contractSessionsOK(ctx context.Context, origin, key string) error {
 	return nil
 }
 
-func contractAssistantTools(t *testing.T, body []byte) []string {
+func contractTools(t *testing.T, body []byte, agent string) []string {
 	t.Helper()
 	var status struct {
 		Agents []struct {
@@ -116,11 +116,11 @@ func contractAssistantTools(t *testing.T, body []byte) []string {
 		t.Fatal(err)
 	}
 	for _, a := range status.Agents {
-		if a.ID == "assistant" {
+		if a.ID == agent {
 			return a.Tools
 		}
 	}
-	t.Fatal("no assistant in control status")
+	t.Fatalf("no %s in control status", agent)
 	return nil
 }
 
@@ -176,6 +176,9 @@ func TestNourideLiveContract(t *testing.T) {
 		DefaultModel:     "gpt-oss-20b",
 		ApprovalsLevel:   "careful",
 		Policy:           pol,
+		// As in production; the server itself is out of reach, as it is for every preflight.
+		MediaMCPURL:      "http://media.invalid:8760/mcp",
+		MediaTokenSecret: []byte("contract-media-secret-not-a-real-one-00"),
 	}
 	oldMgr, err := NewManager(cfg, r, nil)
 	if err != nil {
@@ -290,6 +293,11 @@ wait
 	if got := contractExec(t, ctx, r, containerName, readDB); !strings.HasSuffix(got, " kept") || got == oldSchema+" kept" {
 		t.Fatalf("database after upgrade = %q, want a newer schema than %s with the marker row", got, oldSchema)
 	}
+	if code, body, err := contractGet(ctx, contractOrigin(t, ctx, r, containerName)+"/api/control/status", newCred.Key); err != nil || code != http.StatusOK {
+		t.Fatalf("status after upgrade: code=%d err=%v", code, err)
+	} else if tools := contractTools(t, body, "blog-check"); !slices.Equal(tools, []string{"web_search", "web_fetch"}) {
+		t.Errorf("blog-check tools = %v, want web only", tools)
+	}
 	// A later policy change writes the configs again; 0.8.70 adds the handed tools only once.
 	newCred, err = newMgr.Rotate(ctx, slug, pol)
 	if err != nil {
@@ -299,11 +307,14 @@ wait
 	if code, body, err := contractGet(ctx, newOrigin+"/api/control/status", newCred.Key); err != nil || code != http.StatusOK {
 		t.Fatalf("status after second rotate: code=%d err=%v", code, err)
 	} else {
-		tools := contractAssistantTools(t, body)
+		tools := contractTools(t, body, "assistant")
 		for _, tool := range slices.Concat([]string{"memory", "person", "memory_write", "notes", "schedule"}, assistantHandedTools) {
 			if !slices.Contains(tools, tool) {
 				t.Errorf("assistant lost %q after a second rotate: %v", tool, tools)
 			}
+		}
+		if tools := contractTools(t, body, "blog-check"); !slices.Equal(tools, []string{"web_search", "web_fetch"}) {
+			t.Errorf("blog-check tools = %v, want web only", tools)
 		}
 		if slices.Contains(tools, "memory_read") {
 			t.Errorf("assistant still lists a retired name: %v", tools)
@@ -329,8 +340,11 @@ wait
 	if err != nil || code != http.StatusOK {
 		t.Fatalf("web-only status: code=%d err=%v", code, err)
 	}
-	if tools := contractAssistantTools(t, body); !slices.Contains(tools, "web_search") || slices.Contains(tools, "notes") || slices.Contains(tools, "schedule") {
+	if tools := contractTools(t, body, "assistant"); !slices.Contains(tools, "web_search") || slices.Contains(tools, "notes") || slices.Contains(tools, "schedule") {
 		t.Errorf("web-only assistant tools = %v, want no notes or schedule", tools)
+	}
+	if tools := contractTools(t, body, "blog-check"); !slices.Equal(tools, []string{"web_search", "web_fetch"}) {
+		t.Errorf("blog-check tools = %v, want web only", tools)
 	}
 	if err := newMgr.Deprovision(ctx, webSlug); err != nil {
 		t.Fatalf("remove web-only tenant: %v", err)

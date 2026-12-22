@@ -553,9 +553,9 @@ var preflightGrantedTools = func() []string {
 }()
 
 // preflightAcceptedTools mirrors what Antares' verifier accepts: the granted tools under either
-// name, and the tools the daemon hands every agent.
+// name, the media server's tools, and the tools the daemon hands every agent.
 var preflightAcceptedTools = func() map[string]bool {
-	out := map[string]bool{}
+	out := map[string]bool{"media__image_generate": true, "media__video_generate": true}
 	for _, tool := range slices.Concat(preflightGrantedTools, assistantHandedTools, slices.Collect(maps.Values(mergedTools))) {
 		out[tool] = true
 	}
@@ -809,11 +809,11 @@ func (m *Manager) Rotate(ctx context.Context, slug string, pol ResolvedPolicy) (
 		if err := m.startHealthy(ctx, slug, pol, activeRef); err != nil {
 			return Credential{}, err
 		}
-		// This can be the image's first start for the tenant, after a lost container or a run cut short.
-		if err := m.reapplyPolicy(ctx, slug, key, pol, activeRef); err != nil {
-			return Credential{}, err
-		}
 		if oldImageID == "" {
+			// This can be the image's first start for the tenant.
+			if err := m.reapplyPolicy(ctx, slug, key, pol, activeRef); err != nil {
+				return Credential{}, err
+			}
 			m.removeDBCopy(ctx, slug, activeRef)
 		}
 		return cred, nil
@@ -902,12 +902,10 @@ func (m *Manager) startAgain(ctx context.Context, slug string) error {
 	return m.waitHealthy(ctx, slug)
 }
 
-// reapplyPolicy writes the configs again after an image's first start. Nouride 0.8.70 adds notes and
-// schedule to every list at that start, once, whatever the policy says.
+// reapplyPolicy writes the configs again after an image's first start for a tenant. Nouride 0.8.70
+// adds the tools it hands out to every list at that start, once: notes and schedule whatever the
+// policy says, and all of them to blog-check, which is meant to have web tools only.
 func (m *Manager) reapplyPolicy(ctx context.Context, slug, key string, pol ResolvedPolicy, image string) error {
-	if slices.Contains(pol.NourideTools, "notes") && slices.Contains(pol.NourideTools, "schedule") {
-		return nil
-	}
 	if err := m.stopContainer(ctx, slug); err != nil {
 		return err
 	}
