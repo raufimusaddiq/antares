@@ -38,9 +38,15 @@ describe("check progress", () => {
   it("looking things up is current with its count; reading is done", () => {
     vi.setSystemTime(T0 + 20000);
     mount(check({ stage: "searching", lookups: 3, now: iso(20000) }));
-    expect(document.querySelector(".step-current")?.textContent).toContain("Looking things up · 3 lookups");
+    const current = document.querySelector(".step-current");
+    expect(current?.textContent).toContain("Looking things up · 3 lookups");
+    expect(current?.getAttribute("aria-current")).toBe("step");
+    expect(current?.querySelector(".step-mark")).toBeNull();
+    expect(current?.textContent).not.toContain("•");
     expect(document.querySelectorAll(".step-done")).toHaveLength(1);
     expect(document.querySelector(".step-done")?.textContent).toContain("Reading your post");
+    expect(document.querySelector(".step-done svg.step-mark")).not.toBeNull();
+    expect(document.body.textContent).not.toContain("✓");
   });
 
   it("writing: lookups done; with no lookups it says none were needed", () => {

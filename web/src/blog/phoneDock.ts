@@ -40,27 +40,52 @@ export function useTypingFocus(textSelector: string, barSelector: string): boole
   return typing;
 }
 
-/** While `active`, keeps `--kb` on the element at the height of what covers the bottom of the screen (the keyboard), from the visual viewport. */
-export function useKeyboardOffset(el: RefObject<HTMLElement | null>, active: boolean): void {
+/** While `active`, keeps `--kb` and the measured dock height (`--dock-h`) on the element (and host, when given). */
+export function useKeyboardOffset(el: RefObject<HTMLElement | null>, active: boolean, host?: RefObject<HTMLElement | null>): void {
   useEffect(() => {
     const node = el.current;
     if (!node) return;
+    const h = host?.current ?? null;
+    const set = (name: string, value: string) => {
+      node.style.setProperty(name, value);
+      h?.style.setProperty(name, value);
+    };
+    const clear = (name: string) => {
+      node.style.removeProperty(name);
+      h?.style.removeProperty(name);
+    };
     if (!active) {
-      node.style.removeProperty("--kb");
+      clear("--kb");
+      clear("--dock-h");
       return;
     }
     const vv = typeof window !== "undefined" ? window.visualViewport : null;
     const update = () => {
       const covered = vv ? Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop)) : 0;
-      node.style.setProperty("--kb", `${covered}px`);
+      set("--kb", `${covered}px`);
+    };
+    const measure = (height?: number) => {
+      const raw = height ?? (node.getBoundingClientRect?.().height || node.offsetHeight || 0);
+      if (raw > 0) set("--dock-h", `${Math.round(raw)}px`);
     };
     update();
+    measure();
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined") {
+      ro = new ResizeObserver((entries) => {
+        const e = entries[0];
+        measure(e?.borderBoxSize?.[0]?.blockSize ?? e?.contentRect?.height);
+      });
+      ro.observe(node);
+    }
     vv?.addEventListener("resize", update);
     vv?.addEventListener("scroll", update);
     return () => {
+      ro?.disconnect();
       vv?.removeEventListener("resize", update);
       vv?.removeEventListener("scroll", update);
-      node.style.removeProperty("--kb");
+      clear("--kb");
+      clear("--dock-h");
     };
-  }, [el, active]);
+  }, [el, active, host]);
 }

@@ -46,9 +46,11 @@ export function CheckProgressView({ check, onCancel, cancelDisabled }: CheckProg
           const state = i < at ? "done" : i === at ? "current" : "pending";
           return (
             <li key={s} className={`step step-${state}`} aria-current={state === "current" ? "step" : undefined}>
-              <span className="step-mark" aria-hidden="true">
-                {state === "done" ? "✓" : state === "current" ? "•" : ""}
-              </span>
+              {state === "done" && (
+                <svg className="step-mark" viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
+                  <path d="M4.5 10.5l3.5 3.5 7.5-8" />
+                </svg>
+              )}
               <span>{label(s)}</span>
             </li>
           );

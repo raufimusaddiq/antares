@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { EditorContent, useEditor } from "@tiptap/react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { EditorContent, useEditor, useEditorState } from "@tiptap/react";
+import { NodeSelection } from "@tiptap/pm/state";
 import { AssistPanel } from "./AssistPanel";
 import { makeBridge, type DraftBridge } from "./draftBridge";
 import { pressed, useFormatState, type Tri } from "./formatState";
@@ -18,8 +19,12 @@ import type { DocNode, Post } from "./types";
 const SAVE_WORDS: Record<SaveState, string> = {
   saved: "Saved",
   saving: "Saving…",
-  offline: "Offline: your text is kept on this device and will save when the connection returns.",
-  conflict: "This post changed somewhere else.",
+  offline: "Offline",
+  conflict: "Conflict",
+  error: "Not saved",
+};
+const SAVE_NOTES: Partial<Record<SaveState, string>> = {
+  offline: "Your text is kept on this device and will save when the connection returns.",
   error: "Could not save. Retrying…",
 };
 
@@ -51,6 +56,12 @@ function docIsEmpty(doc: DocNode | undefined): boolean {
 
 const BODY_HINT = "Tell your story…";
 
+const ToolIcon = ({ children }: { children: ReactNode }) => (
+  <svg className="tb-icon" viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
+    {children}
+  </svg>
+);
+
 export default function Editor({ post, email, onPost, onSettings, onPublish, onBack, onBridge, publishing = false, canCheck = false }: EditorProps) {
   const [panel, setPanel] = useState(false);
   const [save, setSave] = useState<SaveState>("saved");
@@ -61,6 +72,8 @@ export default function Editor({ post, email, onPost, onSettings, onPublish, onB
   const [empty, setEmpty] = useState(() => docIsEmpty(loadLocalCopy(email, post.id)?.doc ?? post.doc));
   const saver = useRef<Autosaver | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
+  const rootRef = useRef<HTMLElement>(null);
+  const checkRef = useRef<HTMLButtonElement>(null);
 
   const editor = useEditor({
     injectCSS: false, // see the rules at the end of styles.css: the CSP refuses an injected <style>
@@ -135,12 +148,21 @@ export default function Editor({ post, email, onPost, onSettings, onPublish, onB
   };
 
   const fmt = useFormatState(editor);
+  const imageAlt = useEditorState({
+    editor,
+    selector: ({ editor: e }) => {
+      if (!e) return null;
+      const { selection } = e.state;
+      if (!(selection instanceof NodeSelection) || selection.node.type.name !== "image") return null;
+      return typeof selection.node.attrs.alt === "string" ? selection.node.attrs.alt : "";
+    },
+  });
   // On a phone, while typing, the toolbar docks above the keyboard (the approved design); everywhere else it stays where it was.
   const phone = useIsPhone();
   const typing = useTypingFocus(".blog-prose", ".blog-toolbar");
   const docked = phone && typing;
   const toolbarRef = useRef<HTMLDivElement>(null);
-  useKeyboardOffset(toolbarRef, docked);
+  useKeyboardOffset(toolbarRef, docked, rootRef);
   const bridge = useMemo(() => (editor ? makeBridge(editor) : null), [editor]);
   useEffect(() => {
     onBridge?.(bridge);
@@ -148,10 +170,15 @@ export default function Editor({ post, email, onPost, onSettings, onPublish, onB
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the bridge follows the editor
   }, [bridge]);
   const flushNow = useCallback(() => saver.current?.flush() ?? Promise.resolve(false), []);
+  const closePanel = useCallback(() => {
+    setPanel(false);
+    checkRef.current?.focus();
+  }, []);
   // The design draws short labels (B, I, H2, • List); the accessible name stays the full word.
-  const b = (label: string, on: () => void, state?: Tri, shown?: string) => (
+  const b = (label: string, on: () => void, state: Tri | undefined, shown: string | undefined, icon: ReactNode) => (
     <button type="button" className="quiet" aria-pressed={state === undefined ? undefined : pressed(state)} aria-label={label} onClick={on}>
-      {shown ?? label}
+      {icon}
+      <span className="tb-text">{shown ?? label}</span>
     </button>
   );
   const chain = () => editor!.chain().focus();
@@ -159,7 +186,7 @@ export default function Editor({ post, email, onPost, onSettings, onPublish, onB
   const live = post.status === "published" && !post.takedown ? post.slug : "";
 
   return (
-    <main className={[panel ? "blog-editor has-panel" : "blog-editor", docked ? "kb-docked" : ""].join(" ").trim()}>
+    <main ref={rootRef} className={[panel ? "blog-editor has-panel" : "blog-editor", docked ? "kb-docked" : ""].join(" ").trim()}>
       <header className="blog-bar">
         <button type="button" className="quiet" onClick={onBack}>
           My posts
@@ -171,7 +198,7 @@ export default function Editor({ post, email, onPost, onSettings, onPublish, onB
           Settings
         </button>
         {canCheck && (
-          <button type="button" className="quiet check-btn" aria-expanded={panel} aria-controls="blog-panel" onClick={() => setPanel((v) => !v)}>
+          <button ref={checkRef} type="button" className="quiet check-btn" aria-expanded={panel} aria-controls="blog-panel" onClick={() => (panel ? closePanel() : setPanel(true))}>
             Check with the editor
           </button>
         )}
@@ -183,6 +210,7 @@ export default function Editor({ post, email, onPost, onSettings, onPublish, onB
         <button type="button" className="btn" data-publish disabled={save === "conflict" || !!post.takedown} aria-describedby={post.takedown ? "blog-takedown" : undefined} onClick={() => onPublish(() => saver.current?.flush() ?? Promise.resolve(false))}>
           {live ? "Update" : "Publish"}
         </button>
+        {SAVE_NOTES[save] && <p className="blog-save-note">{SAVE_NOTES[save]}</p>}
       </header>
       {post.takedown && (
         <p id="blog-takedown" className="blog-takedown" role="status">
@@ -233,18 +261,31 @@ export default function Editor({ post, email, onPost, onSettings, onPublish, onB
           onPointerDown={(e) => {
             if ((e.target as HTMLElement).closest("button")) e.preventDefault(); // a tap on a button must not take the focus (and the keyboard) away from the text
           }}
+          onKeyDown={(e) => {
+            const buttons = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)"));
+            const i = buttons.indexOf(document.activeElement as HTMLButtonElement);
+            if (i < 0) return;
+            let next = -1;
+            if (e.key === "ArrowRight" || e.key === "ArrowDown") next = (i + 1) % buttons.length;
+            else if (e.key === "ArrowLeft" || e.key === "ArrowUp") next = (i - 1 + buttons.length) % buttons.length;
+            else if (e.key === "Home") next = 0;
+            else if (e.key === "End") next = buttons.length - 1;
+            if (next < 0) return;
+            e.preventDefault();
+            buttons[next].focus();
+          }}
         >
-          {b("Bold", () => chain().toggleBold().run(), fmt.bold, "B")}
-          {b("Italic", () => chain().toggleItalic().run(), fmt.italic, "I")}
-          {b("Heading", () => chain().toggleHeading({ level: 2 }).run(), fmt.heading2, "H2")}
-          {b("Subheading", () => chain().toggleHeading({ level: 3 }).run(), fmt.heading3, "H3")}
-          {b("Bullets", () => chain().toggleBulletList().run(), fmt.bullets, "\u2022 List")}
-          {b("Numbers", () => chain().toggleOrderedList().run(), fmt.numbers, "1. List")}
-          {b("Quote", () => chain().toggleBlockquote().run(), fmt.quote)}
-          {b("Code", () => chain().toggleCodeBlock().run(), fmt.code)}
-          {b("Link", link, fmt.link)}
-          {b("Image", () => fileInput.current?.click())}
-          {b("Divider", () => chain().setHorizontalRule().run())}
+          {b("Bold", () => chain().toggleBold().run(), fmt.bold, "B", <ToolIcon><path d="M6 4.5h4.5a3 3 0 0 1 0 6H6zM6 10.5h5a3 3 0 0 1 0 6H6z" /></ToolIcon>)}
+          {b("Italic", () => chain().toggleItalic().run(), fmt.italic, "I", <ToolIcon><path d="M9 4.5h4M7 15.5h4M12 4.5l-3 11" /></ToolIcon>)}
+          {b("Heading", () => chain().toggleHeading({ level: 2 }).run(), fmt.heading2, "H2", <ToolIcon><path d="M4 5v10M10 5v10M4 10h6M13 9a2 2 0 1 1 3.4 1.4L13 15h4" /></ToolIcon>)}
+          {b("Subheading", () => chain().toggleHeading({ level: 3 }).run(), fmt.heading3, "H3", <ToolIcon><path d="M4 5v10M10 5v10M4 10h6M13 8a2 2 0 0 1 3.4 1.3 2 2 0 0 1-3.4 1.3M16.4 11.4A2 2 0 1 1 13 13.5" /></ToolIcon>)}
+          {b("Bullets", () => chain().toggleBulletList().run(), fmt.bullets, "• List", <ToolIcon><path d="M8 6h8M8 10h8M8 14h8" /><circle cx="4.5" cy="6" r=".9" fill="currentColor" stroke="none" /><circle cx="4.5" cy="10" r=".9" fill="currentColor" stroke="none" /><circle cx="4.5" cy="14" r=".9" fill="currentColor" stroke="none" /></ToolIcon>)}
+          {b("Numbers", () => chain().toggleOrderedList().run(), fmt.numbers, "1. List", <ToolIcon><path d="M8 6h8M8 10h8M8 14h8M3 5l1-.7V8M3 10.5a1.3 1.3 0 1 1 2.2.9L3 14h2.2" /></ToolIcon>)}
+          {b("Quote", () => chain().toggleBlockquote().run(), fmt.quote, undefined, <ToolIcon><path d="M4 6h5v4H6a3 3 0 0 0-2 2zM11 6h5v4h-3a3 3 0 0 0-2 2z" /></ToolIcon>)}
+          {b("Code", () => chain().toggleCodeBlock().run(), fmt.code, undefined, <ToolIcon><path d="M7.5 6.5L4 10l3.5 3.5M12.5 6.5L16 10l-3.5 3.5M11 4.5l-2 11" /></ToolIcon>)}
+          {b("Link", link, fmt.link, undefined, <ToolIcon><path d="M8.5 11.5l3-3M7 13l-1 1a2.5 2.5 0 0 1-3.5-3.5l1-1M13 7l1-1a2.5 2.5 0 0 1 3.5 3.5l-1 1" /></ToolIcon>)}
+          {b("Image", () => fileInput.current?.click(), undefined, undefined, <ToolIcon><rect x="3" y="4.5" width="14" height="11" rx="2" /><circle cx="7" cy="8.5" r="1.2" /><path d="M4 14l4-3.5 3 2.5 2-1.5 3 2.5" /></ToolIcon>)}
+          {b("Divider", () => chain().setHorizontalRule().run(), undefined, undefined, <ToolIcon><path d="M3 10h14" /></ToolIcon>)}
           <input
             ref={fileInput}
             type="file"
@@ -256,6 +297,23 @@ export default function Editor({ post, email, onPost, onSettings, onPublish, onB
               if (f) void addImage(f);
             }}
           />
+        </div>
+      )}
+      {imageAlt !== null && imageAlt !== undefined && (
+        <div className="blog-image-alt">
+          <label htmlFor="blog-image-alt-input">Image description (optional)</label>
+          <input
+            id="blog-image-alt-input"
+            value={imageAlt}
+            aria-describedby="blog-image-alt-hint"
+            onChange={(e) => {
+              const alt = Array.from(e.target.value).slice(0, 500).join("");
+              editor?.commands.updateAttributes("image", { alt });
+            }}
+          />
+          <p id="blog-image-alt-hint" className="label">
+            Up to 500 characters. Leave blank if decorative.
+          </p>
         </div>
       )}
       {note && (
@@ -270,7 +328,7 @@ export default function Editor({ post, email, onPost, onSettings, onPublish, onB
         </span>
         <EditorContent editor={editor} />
       </div>
-      {panel && canCheck && <AssistPanel postId={post.id} initial={post.check} editor={editor} bridge={bridge} flush={flushNow} paused={publishing} canCheck={canCheck} />}
+      {canCheck && <AssistPanel postId={post.id} initial={post.check} editor={editor} bridge={bridge} flush={flushNow} paused={publishing} canCheck={canCheck} open={panel} onClose={closePanel} />}
     </main>
   );
 }

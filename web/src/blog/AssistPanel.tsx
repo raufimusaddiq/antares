@@ -27,27 +27,38 @@ export interface AssistPanelProps {
   /** The Publish screen is open over the editor: the panel stops polling (one surface reads a check at a time). */
   paused: boolean;
   canCheck: boolean;
+  /** The panel is open. The check lifecycle stays alive while it is hidden. */
+  open?: boolean;
+  onClose?: () => void;
 }
 
-export function AssistPanel({ postId, initial, editor, bridge, flush, paused, canCheck }: AssistPanelProps) {
+export function AssistPanel({ postId, initial, editor, bridge, flush, paused, canCheck, open = true, onClose }: AssistPanelProps) {
   const run = useCheckRun(postId, initial, flush, paused);
-  const doc = useEditorState({ editor, selector: ({ editor: e }) => e?.state.doc ?? null });
+  const doc = useEditorState({ editor, selector: ({ editor: e }) => (e?.schema ? e.state.doc : null) });
   const head = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
+    if (!open) return;
     head.current?.scrollIntoView?.({ block: "start" }); // below the draft on a narrow screen: bring it into view, then move focus into it
     head.current?.focus({ preventScroll: true });
-  }, []);
+  }, [open]);
   const c = run.check;
   const edits = c?.edits ?? [];
-  const words = (editor?.getText() ?? "").trim().split(/\s+/).filter(Boolean).length;
+  const words = editor?.schema ? (editor.getText() ?? "").trim().split(/\s+/).filter(Boolean).length : 0;
   const none = run.phase === "ready" && edits.length === 0;
   const title =
     run.phase === "running" || run.phase === "starting" ? "Checking with the editor" : none ? (words < TOO_LITTLE_WORDS ? "Too little to edit yet" : "Nothing to suggest") : run.phase === "ready" ? `Suggestions (${edits.length})` : run.phase === "stopped" ? "The check did not finish" : "Check with the editor";
   return (
-    <aside className="blog-panel" id="blog-panel" aria-labelledby="blog-panel-h">
-      <h2 id="blog-panel-h" ref={head} tabIndex={-1}>
-        {title}
-      </h2>
+    <aside className="blog-panel" id="blog-panel" aria-labelledby="blog-panel-h" hidden={!open}>
+      <div className="blog-panel-head">
+        <h2 id="blog-panel-h" ref={head} tabIndex={-1}>
+          {title}
+        </h2>
+        {onClose && (
+          <button type="button" className="quiet" aria-label="Close suggestions" onClick={onClose}>
+            Close
+          </button>
+        )}
+      </div>
       {run.error && (
         <p className="blog-error" role="alert">
           {run.error}

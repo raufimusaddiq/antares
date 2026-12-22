@@ -83,7 +83,7 @@ function PostScreen({ id, email, name, publishing, caps, onNavigate }: { id: str
   // nothing in it can be reached or read out, and its saved state and flush are the ones Publish asks for.
   return (
     <>
-      <Suspense fallback={<main className="blog-flow" aria-busy="true"><p>Loading the editor…</p></main>}>
+      <Suspense fallback={publishing ? null : <main className="blog-flow" aria-busy="true"><p>Loading the editor…</p></main>}>
         <div className="blog-behind" inert={publishing} aria-hidden={publishing || undefined}>
           <Editor
             key={editorKey}
