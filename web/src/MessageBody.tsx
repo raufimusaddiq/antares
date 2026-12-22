@@ -3,6 +3,18 @@ import { Markdown } from "./Markdown";
 import { SourceFallback } from "./openui/Fallback";
 import { splitSegments } from "./openui/segments";
 
+/** A streaming prefix that is only on its way to becoming an OpenUI start is hidden; once anything else arrives, it shows. */
+function streamingPrefix(text: string): boolean {
+  const t = text.trimStart();
+  if (t === "") return true;
+  const fence = /^`{1,3}([A-Za-z0-9_-]*)$/.exec(t);
+  if (fence) {
+    const info = fence[1].toLowerCase();
+    return ["openui", "openui-lang", "ui", "text"].some((w) => w.startsWith(info));
+  }
+  return /^r(?:o(?:o(?:t(?:\s*(?:=\s*(?:C(?:a(?:r(?:d)?)?)?)?)?)?)?)?)?$/.test(t);
+}
+
 // OpenUI is loaded only when a message holds a block (PRD PERF-001 item 4).
 const RichBlock = lazy(() => import("./openui/Block"));
 
@@ -31,7 +43,10 @@ class LoadBoundary extends Component<{ source: string; streaming?: boolean; chil
  */
 export function MessageBody({ text, streaming }: { text: string; streaming: boolean }) {
   const segments = useMemo(() => splitSegments(text), [text]);
-  if (segments.length === 1 && segments[0].kind === "md") return <Markdown text={segments[0].text} />;
+  if (segments.length === 1 && segments[0].kind === "md") {
+    if (streaming && streamingPrefix(segments[0].text)) return null;
+    return <Markdown text={segments[0].text} />;
+  }
   return (
     <>
       {segments.map((s, i) => {
@@ -42,9 +57,11 @@ export function MessageBody({ text, streaming }: { text: string; streaming: bool
           <LoadBoundary key={i} source={s.source} streaming={streaming}>
             <Suspense
               fallback={
-                <p className="label" role="status">
-                  Loading rich content…
-                </p>
+                streaming ? null : (
+                  <p className="label" role="status">
+                    Loading rich content…
+                  </p>
+                )
               }
             >
               <RichBlock source={s.source} streaming={streaming} />

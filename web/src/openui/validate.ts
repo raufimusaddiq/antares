@@ -827,6 +827,16 @@ export function check(source: string, partial = false, lib: GateLibrary = openui
 
 
 /** Whether a finished program holds a Query() (used to hide projected data on read-only pages). */
+/** True once a streaming program has at least one visible value to show; until then the app status stands in. */
+export function streamingHasContent(source: string, lib: GateLibrary = openuiChatLibrary): boolean {
+  try {
+    const r = parserFor(lib).parse(source);
+    return !!r?.root && collectVisible(r.root).some((s) => s.trim() !== "");
+  } catch {
+    return false;
+  }
+}
+
 export function hasQueryStatements(source: string, lib: GateLibrary = openuiChatLibrary): boolean {
   try {
     return parserFor(lib).parse(source).queryStatements.length > 0;
@@ -1371,7 +1381,7 @@ function selectLastCompleteProgram(source: string, lib: GateLibrary): string {
   return source;
 }
 
-export function recover(input: string, lib: GateLibrary = openuiChatLibrary): Recovery {
+function recoverUncached(input: string, lib: GateLibrary = openuiChatLibrary): Recovery {
   const parser = parserFor(lib);
   const parse = (src: string): any => {
     try {
@@ -1559,6 +1569,27 @@ export function recover(input: string, lib: GateLibrary = openuiChatLibrary): Re
     degraded: reason,
     fallback: afterContent.join("\n"),
   };
+}
+
+const recoverCache = new WeakMap<object, Map<string, Recovery>>();
+const RECOVER_CACHE_MAX = 64;
+
+/** Checked finished-reply recovery, cached by program and library so re-mounting a scrolled rich reply is cheap. */
+export function recover(input: string, lib: GateLibrary = openuiChatLibrary): Recovery {
+  let bySource = recoverCache.get(lib);
+  if (!bySource) {
+    bySource = new Map();
+    recoverCache.set(lib, bySource);
+  }
+  const hit = bySource.get(input);
+  if (hit) return hit;
+  const got = recoverUncached(input, lib);
+  if (bySource.size >= RECOVER_CACHE_MAX) {
+    const first = bySource.keys().next().value;
+    if (first !== undefined) bySource.delete(first);
+  }
+  bySource.set(input, got);
+  return got;
 }
 
 export const finish = recover;

@@ -17,7 +17,7 @@ import { anchorAt, atBottom, layout, scrollTopFor, visibleRange, type Layout } f
 //  - While the reader is at the bottom the list follows the newest content,
 //    including a streaming reply in `footer`; once they scroll up it stops.
 
-export const WINDOW_ABOVE = 50;
+export const WINDOW_ABOVE = 80;
 const ESTIMATE = 96;
 const OVERSCAN = 600;
 const NEAR_TOP = 320;

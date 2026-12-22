@@ -7,6 +7,9 @@ import { purgeDrafts } from "./drafts";
 import type { AttachmentRef } from "./MediaPreview";
 import { grouped } from "./format";
 
+/** Server default for a new chat (internal/store/chats.go creates chats with Visualize on). */
+export const DEFAULT_VISUALIZE = true;
+
 export interface ChatSummary {
   id: string;
   title: string;

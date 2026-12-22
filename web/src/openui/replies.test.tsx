@@ -392,11 +392,11 @@ describe("read-only pages, share pictures, copy and export", () => {
   it("share pictures render alt and host and live-data note; copy/export fetch nothing", async () => {
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);
-    expect(await answerBlocks(imgProgram(url, "Pic alt"))).toEqual([{ kind: "para", runs: [{ text: "Pic alt — images.example.com" }], muted: true }]);
+    expect(await answerBlocks(imgProgram(url, "Pic alt"))).toEqual([{ kind: "image", alt: "Pic alt", host: "images.example.com", url }]);
     expect(await answerBlocks(queryProgram(queryUrl))).toEqual(
       expect.arrayContaining([{ kind: "para", runs: [{ text: "Live data is available in the chat." }], muted: true }]),
     );
-    const md = toMarkdown("Chat", [{ seq: 0, role: "assistant", text: imgProgram(url, "Pic alt") }], new Date("2026-12-22T00:00:00Z"));
+    const md = await toMarkdown("Chat", [{ seq: 0, role: "assistant", text: imgProgram(url, "Pic alt") }], new Date("2026-12-22T00:00:00Z"));
     expect(md).toContain("https://images.example.com/a.png");
     expect(fetchMock).not.toHaveBeenCalled();
   });

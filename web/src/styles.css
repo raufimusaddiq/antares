@@ -1425,6 +1425,31 @@ details[open] > summary:where(:not(.openui-root *))::after { transform: none; }
 .openui-root .openui-listed-sources-header { font: 600 0.72rem/1.4 var(--font-mono); letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink-2); }
 .openui-root .openui-listed-source-item { background: var(--canvas); border: 1px solid var(--hair); border-radius: var(--r-md); box-shadow: none; }
 .openui-root .openui-citation { background: var(--peri); color: var(--ink); border: 1px solid var(--hair); }
+.openui-root .ou-text-content a[href] { color: var(--cobalt); text-decoration: underline; text-underline-offset: 0.12em; overflow-wrap: anywhere; }
+.openui-root .ou-text-content a[href]:focus-visible { outline: 2px solid var(--focus, var(--ink)); outline-offset: 2px; }
+.openui-root .ou-readonly-form, .openui-root .ou-readonly-field { display: flex; flex-direction: column; gap: 0.25rem; }
+.openui-root .openui-hint { color: var(--ink-2); font-size: var(--fs-caption); }
+.openui-root .ou-readonly-suggestions, .openui-root .ou-readonly-buttons { display: flex; flex-wrap: wrap; gap: 0.375rem; color: var(--ink-2); font-size: var(--fs-small); }
+.openui-root .ou-readonly-text { overflow-wrap: anywhere; }
+.openui-root .ou-readonly-option { display: inline-flex; padding: 0.125rem 0.5rem; font-size: var(--fs-caption); }
+.assistant-media { display: flex; flex-direction: column; gap: 0.5rem; min-width: 0; max-width: 100%; }
+.openui-root .ou-readonly-label { font-weight: 600; color: var(--ink); }
+.openui-root .ou-readonly-hint { color: var(--ink-2); font-size: var(--fs-small); }
+.openui-root .ou-readonly-options { display: flex; flex-wrap: wrap; gap: 0.375rem; }
+.openui-root .ou-readonly-table { width: 100%; border-collapse: collapse; }
+.openui-root .ou-readonly-table th, .openui-root .ou-readonly-table td { padding: 0.5rem; text-align: left; overflow-wrap: anywhere; }
+@media (max-width: 40rem) {
+  .openui-root .openui-listed-sources-header__buttons { display: none !important; }
+  .openui-root .openui-listed-sources .openui-carousel { display: block; width: 100%; min-width: 0; }
+  .openui-root .openui-listed-sources .openui-carousel-content-wrapper { display: block; width: 100%; min-width: 0; }
+  .openui-root .openui-listed-sources .openui-carousel-content { display: flex; flex-direction: column; align-items: stretch; gap: 0.5rem; width: 100%; max-width: 100%; overflow: visible; mask-image: none !important; -webkit-mask-image: none !important; scroll-snap-type: none; }
+  .openui-root .openui-listed-sources .openui-carousel-item.openui-listed-sources-item-container,
+  .openui-root .openui-listed-sources .openui-listed-sources-item-container { width: 100% !important; min-width: 0 !important; flex: 1 1 auto; }
+  .openui-root .openui-listed-sources .openui-listed-source-item { width: 100%; box-sizing: border-box; padding: 0.5rem; }
+  .openui-root .openui-listed-sources .openui-listed-source-item__source-name,
+  .openui-root .openui-listed-sources .openui-listed-source-item__title { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
+  .openui-root .openui-listed-sources .openui-listed-source-item:focus-visible { outline: 2px solid var(--focus, var(--ink)); outline-offset: 2px; }
+}
 
 /* Radix Select's viewport and scroll lock rules, moved out of injected <style> tags so CSP stays strict. */
 body[data-scroll-locked] { overflow: hidden !important; }
@@ -1967,5 +1992,9 @@ input.switch:focus-visible { outline: 2px solid var(--focus); outline-offset: 2p
 .ou-media-list { min-width: 0; }
 .ou-markdown { font-family: var(--font-ui); font-size: var(--fs-body); line-height: 1.5rem; color: var(--ink); }
 .ou-markdown-link { color: var(--cobalt); text-decoration: underline; }
+.openui-root .ou-text-content a.ou-citation-link { vertical-align: middle; }
+@media (pointer: coarse), (any-pointer: coarse) {
+  .openui-root .ou-text-content a.ou-citation-link { display: inline-flex; align-items: center; justify-content: center; min-width: var(--ctl-lg); min-height: var(--ctl-lg); }
+}
 .ou-text-content { margin: 0; }
 .ou-text-content-markdown { margin: 0; }

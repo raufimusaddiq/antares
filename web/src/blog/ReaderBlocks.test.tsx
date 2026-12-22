@@ -63,6 +63,14 @@ describe("the reader renderer", () => {
     expect(open).not.toHaveBeenCalled();
   });
 
+  it("shows the plain fallback when a chart is missing a data series point or a table column is ragged", async () => {
+    render(<ReaderBlock markup={card('BarChart(["A", "B"], [Series("S", [1])])')} fallback={FALLBACK} />);
+    await waitFor(() => expect(screen.getByText(FALLBACK)).toBeTruthy());
+    cleanup();
+    render(<ReaderBlock markup={card('Table([Col("A", ["1", "2"]), Col("B", ["3"])])')} fallback={FALLBACK} />);
+    await waitFor(() => expect(screen.getByText(FALLBACK)).toBeTruthy());
+  });
+
   it("shows the plain version when the markup is not a program at all", async () => {
     render(<ReaderBlock markup={"this is not openui"} fallback={FALLBACK} />);
     await waitFor(() => expect(screen.getByText(FALLBACK)).toBeTruthy());

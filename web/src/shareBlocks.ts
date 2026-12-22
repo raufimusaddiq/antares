@@ -3,23 +3,31 @@ import remarkParse from "remark-parse";
 import { unified } from "unified";
 import { splitMedia } from "./mediaTags";
 
-// An answer's Markdown as the blocks the share image draws (#250): headings, paragraphs with bold, code and links,
-// lists, tables, quotes and code. Loaded on demand by shareImage.ts, so the Markdown parser is fetched only when a
-// picture is made. Images and media are left out.
+// An answer's Markdown as the blocks the share image draws (#250), and as readable Markdown for whole-reply Copy,
+// export and print. Readable text keeps headings, paragraphs with bold/code/links/images, lists, tables, quotes and
+// code; OpenUI programs are turned into the same blocks by openui/shareBlocks.ts.
 
-export type Run = { text: string; bold?: boolean; code?: boolean; link?: boolean };
+export type Run = { text: string; bold?: boolean; code?: boolean; link?: boolean; href?: string; image?: string };
 export type Item = { runs: Run[]; depth: number };
+export interface SourceItem {
+  title: string;
+  sourceName: string;
+  url?: string;
+}
 export type Block =
-  | { kind: "heading"; level: 1 | 2; text: string }
+  | { kind: "heading"; level: 1 | 2 | 3 | 4 | 5 | 6; text: string }
   | { kind: "label"; text: string }
   | { kind: "para"; runs: Run[]; muted?: boolean }
   | { kind: "list"; ordered: boolean; items: Item[] }
   | { kind: "rows"; rows: [string, string][] }
-  | { kind: "table"; head: string[]; rows: string[][] }
-  | { kind: "code"; text: string }
+  | { kind: "table"; head: string[]; rows: string[][]; caption?: string }
+  | { kind: "code"; text: string; language?: string }
   | { kind: "quote"; title: string; runs: Run[] }
   | { kind: "chips"; items: string[] }
   | { kind: "bars"; unit: string; series: string[]; bars: [string, number[]][] }
+  | { kind: "sources"; items: SourceItem[] }
+  | { kind: "image"; alt: string; host: string; url?: string }
+  | { kind: "media"; label: string }
   | { kind: "rule" };
 
 interface MdNode {
@@ -27,6 +35,8 @@ interface MdNode {
   value?: string;
   depth?: number;
   ordered?: boolean;
+  lang?: string;
+  url?: string;
   children?: MdNode[];
 }
 
@@ -37,18 +47,21 @@ function runs(nodes: MdNode[] = [], style: Omit<Run, "text"> = {}): Run[] {
     switch (n.type) {
       case "text":
         return [{ text: (n.value ?? "").replace(/\n/g, " "), ...style }];
-      case "strong":
-        return runs(n.children, { ...style, bold: true });
       case "inlineCode":
         return [{ text: n.value ?? "", ...style, code: true }];
+      case "strong":
+        return runs(n.children, { ...style, bold: true });
+      case "emphasis":
+        return runs(n.children, style);
       case "link":
       case "linkReference":
-        return runs(n.children, { ...style, link: true });
+        return runs(n.children, { ...style, link: true, href: n.type === "link" ? n.url : undefined });
       case "break":
         return [{ text: "\n", ...style }];
       case "image":
+        return [{ text: n.children?.flatMap((c) => (c.type === "text" ? [c.value ?? ""] : [])).join("") || "image", ...style, image: n.url }];
       case "imageReference":
-        return [];
+        return [{ text: "image", ...style }];
       default:
         return n.children ? runs(n.children, style) : n.value ? [{ text: n.value, ...style }] : [];
     }
@@ -78,7 +91,7 @@ function blocks(nodes: MdNode[] = []): Block[] {
   return nodes.flatMap((n): Block[] => {
     switch (n.type) {
       case "heading":
-        return (n.depth ?? 1) <= 2 ? [{ kind: "heading", level: n.depth === 1 ? 1 : 2, text: flat(n) }] : [{ kind: "label", text: flat(n) }];
+        return [{ kind: "heading", level: Math.min(6, Math.max(1, n.depth ?? 1)) as 1 | 2 | 3 | 4 | 5 | 6, text: flat(n) }];
       case "paragraph":
       case "html": {
         const r = n.type === "html" ? [{ text: n.value ?? "" }] : runs(n.children);
@@ -87,7 +100,7 @@ function blocks(nodes: MdNode[] = []): Block[] {
       case "list":
         return [{ kind: "list", ordered: !!n.ordered, items: items(n, 0) }];
       case "code":
-        return [{ kind: "code", text: n.value ?? "" }];
+        return [{ kind: "code", text: n.value ?? "", language: n.lang || undefined }];
       case "blockquote":
         return [{ kind: "quote", title: "", runs: (n.children ?? []).flatMap((c, i) => [...(i > 0 ? [{ text: "\n" }] : []), ...runs(c.children)]) }];
       case "table": {
@@ -105,4 +118,110 @@ function blocks(nodes: MdNode[] = []): Block[] {
 /** An answer's Markdown as blocks to draw. */
 export function mdBlocks(text: string): Block[] {
   return blocks((markdown.runSync(markdown.parse(splitMedia(text).text)) as MdNode).children);
+}
+
+function codeFence(text: string, language?: string): string {
+  const longest = Math.max(0, ...[...text.matchAll(/`+/g)].map((m) => m[0].length));
+  const fence = "`".repeat(Math.max(3, longest + 1));
+  return fence + (language ?? "") + "\n" + text.replace(/\n$/, "") + "\n" + fence;
+}
+
+function runMarkdown(r: Run): string {
+  if (r.image) return `![${r.text}](${r.image})`;
+  let out = r.text;
+  if (r.code) {
+    const longest = Math.max(0, ...[...out.matchAll(/`+/g)].map((m) => m[0].length));
+    const tick = "`".repeat(Math.max(1, longest + 1));
+    out = `${tick}${out}${tick}`;
+  }
+  if (r.bold && out.trim() !== "") out = `**${out}**`;
+  if (r.link && r.href) out = `[${out}](${r.href})`;
+  return out;
+}
+
+function runsMarkdown(rs: Run[]): string {
+  return rs.map(runMarkdown).join("");
+}
+
+function labelText(s: string): string {
+  return s.replace(/[\[\]]/g, "\$&");
+}
+
+function tableCell(s: string): string {
+  return s.replace(/\r?\n/g, "<br>").replace(/\|/g, "\\|");
+}
+
+function tableMarkdown(head: string[], rows: string[][], caption?: string): string {
+  const cols = Math.max(head.length, ...rows.map((r) => r.length), 0);
+  const h = Array.from({ length: cols }, (_, i) => tableCell(head[i] ?? "") || " ");
+  const lines = ["| " + h.join(" | ") + " |", "|" + Array.from({ length: cols }, () => "---").join("|") + "|"];
+  for (const r of rows) lines.push("| " + Array.from({ length: cols }, (_, i) => tableCell(r[i] ?? "")).join(" | ") + " |");
+  return (caption ? `**${caption}**\n\n` : "") + lines.join("\n");
+}
+
+/** One block as readable Markdown, so Copy, export, PDF and the picture speak the same words. */
+export function blockToMarkdown(b: Block): string {
+  switch (b.kind) {
+    case "heading":
+      return "#".repeat(b.level) + " " + b.text;
+    case "label":
+      return "**" + b.text + "**";
+    case "para":
+      return runsMarkdown(b.runs);
+    case "list": {
+      const counters: number[] = [];
+      return b.items
+        .map((item) => {
+          const indent = "  ".repeat(item.depth);
+          let marker = "- ";
+          if (b.ordered) {
+            counters[item.depth] = (counters[item.depth] ?? 0) + 1;
+            counters.length = item.depth + 1;
+            marker = `${counters[item.depth]}. `;
+          }
+          return indent + marker + runsMarkdown(item.runs);
+        })
+        .join("\n");
+    }
+    case "rows":
+      return b.rows.map(([k, v]) => `**${k}:** ${v}`).join("\n");
+    case "table":
+      return tableMarkdown(b.head, b.rows, b.caption);
+    case "code":
+      return codeFence(b.text, b.language);
+    case "quote":
+      return (b.title ? `> **${b.title}**\n` : "") + runsMarkdown(b.runs).split("\n").map((l) => `> ${l}`).join("\n");
+    case "chips":
+      return b.items.map((x) => `- ${x}`).join("\n");
+    case "bars": {
+      const names = b.series.map((s, i) => s || (b.series.length === 1 ? "Value" : `Series ${i + 1}`));
+      const rows = b.bars.map(([label, values]) => [label, ...values.map((v) => String(v))]);
+      const caption = b.unit ? `Unit: ${b.unit}` : undefined;
+      return tableMarkdown(["Label", ...names], rows, caption);
+    }
+    case "sources":
+      return "### Sources\n\n" + b.items.map((s, i) => {
+        const title = s.title || s.sourceName || `Source ${i + 1}`;
+        const suffix = s.title && s.sourceName ? ` — ${s.sourceName}` : "";
+        const text = s.url ? `[${labelText(title)}](${s.url})${suffix}` : [s.title, s.sourceName].filter(Boolean).join(" — ") || title;
+        return `${i + 1}. ${text}`;
+      }).join("\n");
+    case "image": {
+      const label = [b.alt, b.host].filter(Boolean).join(" — ") || "Image";
+      return b.url ? `![${labelText(label)}](${b.url})` : label;
+    }
+    case "media":
+      return b.label;
+    case "rule":
+      return "---";
+  }
+}
+
+/** Blocks in order as readable Markdown. */
+export function blocksToMarkdown(blocks: Block[]): string {
+  return blocks
+    .map(blockToMarkdown)
+    .filter((s) => s.trim() !== "")
+    .join("\n\n")
+    .trim();
 }

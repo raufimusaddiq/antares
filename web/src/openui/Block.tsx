@@ -6,10 +6,10 @@ import { Renderer, useRendererQuery } from "@openuidev/react-lang";
 import { openuiChatLibrary } from "@openuidev/react-ui/genui-lib";
 import { runAction, type Sinks } from "./actions";
 import { canonicalHttps, replyCallback, replyLive, ReplyContext } from "./reply";
-import { MediaApprovalContext, replyLibrary } from "./media";
+import { MediaApprovalContext, readOnlyLibrary, replyLibrary } from "./media";
 import { neutralizeQueryDefaults, QueryChrome, useQueryTransport } from "./query";
 import { SourceFallback } from "./Fallback";
-import { check, hasQueryStatements, recover, rewriteForReply } from "./validate";
+import { check, hasQueryStatements, recover, rewriteForReply, streamingHasContent } from "./validate";
 import { guardQueryValues } from "./queryGuard";
 
 // The only module that imports the OpenUI runtime and its component library (native OpenUI: the
@@ -56,10 +56,13 @@ export function openConfirmed(url: string) {
 
 export default function RichBlock({ source, streaming = false }: { source: string; streaming?: boolean }) {
   const replyCtx = useContext(ReplyContext);
+  const readOnly = replyCtx === null || replyCtx === undefined;
+  const library = readOnly ? readOnlyLibrary : replyLibrary;
   const live = replyLive(replyCtx);
   const reply = replyCallback(replyCtx);
   // A model can label a button "Submit order", but a follow-up only fills the composer: say so after the click (#173).
   const [added, setAdded] = useState(false);
+  const [actionNote, setActionNote] = useState("");
   const toComposer = reply
     ? (text: string) => {
         reply(text);
@@ -67,11 +70,27 @@ export default function RichBlock({ source, streaming = false }: { source: strin
       }
     : null;
   const sinks: Sinks = { reply: toComposer, open: openConfirmed };
+  const handleAction = (e: unknown) => {
+    setAdded(false);
+    setActionNote("");
+    const v = runAction((e as { type?: unknown } | null)?.type, e, sinks);
+    if (!v.ok) {
+      setActionNote(
+        v.reason === "no composer"
+          ? "There is no message box to add this to."
+          : v.reason === "invalid url" || v.reason === "no opener"
+            ? "That link could not be opened."
+            : v.reason === "invalid payload"
+              ? "That action could not be added to your message."
+              : "That action is not available.",
+      );
+    }
+  };
   // Every update is checked before it is rendered: a partial program against the gate's safety rules and limits,
   // the finished one against all of it. A failure is shown as source.
   // A finished program is first repaired: stray sources attached to its Card, misnamed or misplaced parts re-linked
   // (validate.ts). Only what could not be repaired is named in the note.
-  const recovered = useMemo(() => (streaming ? null : recover(source)), [source, streaming]);
+  const recovered = useMemo(() => (streaming ? null : recover(source, openuiChatLibrary)), [source, streaming]);
   const program = useMemo(() => {
     if (streaming) return neutralizeQueryDefaults(source);
     const safe = neutralizeQueryDefaults(rewriteForReply(recovered!.program, openuiChatLibrary));
@@ -101,6 +120,7 @@ export default function RichBlock({ source, streaming = false }: { source: strin
       </div>
     );
   }
+  if (streaming && !streamingHasContent(program, library)) return null;
   const note = recovered?.outcome === "partial" ? `Partial reply — ${recovered.degraded ?? "part of this reply is missing"}` : "";
   return (
     <Boundary source={source} streaming={streaming}>
@@ -110,9 +130,9 @@ export default function RichBlock({ source, streaming = false }: { source: strin
               element, which the CSP refuses. Queries run only through our same-origin toolProvider. */}
           <Renderer.Root
             response={program}
-            library={replyLibrary}
+            library={library}
             isStreaming={streaming}
-            onAction={(e) => runAction(e?.type, e, sinks)}
+            onAction={readOnly ? undefined : handleAction}
             toolProvider={live ? transport.provider : null}
           >
             <QueryChrome
@@ -131,9 +151,14 @@ export default function RichBlock({ source, streaming = false }: { source: strin
               </pre>
             </details>
           )}
-          {added && (
+          {added && !readOnly && (
             <p className="label" role="status">
               Added to your message. Nothing was sent.
+            </p>
+          )}
+          {actionNote && !readOnly && (
+            <p className="label" role="alert">
+              {actionNote}
             </p>
           )}
         </div>

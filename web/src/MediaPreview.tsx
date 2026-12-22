@@ -109,7 +109,7 @@ export function OwnedAudio({ assetId, label }: { assetId: string; label: string 
 
 /** Media the assistant generated in this reply (MEDIA:<path>), loaded from the user's own profile (the media route). */
 export function GeneratedMedia({ ids }: { ids: string[] }) {
-  const shown = ids.filter((id) => mediaKind(id) !== null);
+  const shown = [...new Set(ids.filter((id) => mediaKind(id) !== null))];
   if (shown.length === 0) return null;
   return (
     <div data-media="generated">

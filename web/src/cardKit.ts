@@ -52,7 +52,7 @@ export const CHAT_PALETTE: Palette = {
 export type Ctx = CanvasRenderingContext2D;
 export type Piece = Run & { w: number };
 /** One slice of the answer: a line of text, a row of a table, a band of a code block. The picture is cut between slices. */
-export type Unit = { h: number; draw: (y: number) => void; gap?: boolean };
+export type Unit = { h: number; draw: (y: number) => void; gap?: boolean; cut?: boolean };
 
 export function spaced(ctx: Ctx, px: number) {
   if ("letterSpacing" in ctx) ctx.letterSpacing = `${px}px`;

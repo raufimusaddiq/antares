@@ -149,11 +149,14 @@ describe("Share", () => {
       { kind: "bars", unit: "Rp k", series: ["Renewal"], bars: [["SAV", [230]], ["Cloudflare", [221]]] },
     ]);
   }, 30_000); // loads the OpenUI answer parser, slow when the whole suite runs at once
-  it("does not redraw a bar chart with a null point or stackGroups as an ungrouped chart", async () => {
-    const notDrawn = [{ kind: "para", runs: [{ text: "A chart is in the chat; it is not drawn here." }], muted: true }];
+  it("shows exact values for a bar chart with a null point or stackGroups instead of drawing it ungrouped", async () => {
     const gap = 'root = Card([chart])\nchart = BarChart(["A", "B"], [Series("S", [1, null])])';
-    expect(await answerBlocks(gap)).toEqual(notDrawn);
+    expect(await answerBlocks(gap)).toEqual([
+      { kind: "table", head: ["Label", "S"], rows: [["A", "1"], ["B", ""]], caption: "BarChart" },
+    ]);
     const stacked = 'root = Card([chart])\nchart = BarChart(["A", "B"], [Series("S", [1, 2])], "grouped", "X", "Y", 200, {S: "g"})';
-    expect(await answerBlocks(stacked)).toEqual(notDrawn);
+    expect(await answerBlocks(stacked)).toEqual([
+      { kind: "table", head: ["X", "S"], rows: [["A", "1"], ["B", "2"]], caption: "BarChart — Unit: Y — X: X" },
+    ]);
   }, 30_000);
 });

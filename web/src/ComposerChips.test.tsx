@@ -94,7 +94,7 @@ describe("model and usage beside the composer (#164)", () => {
         models: [{ id: "m-reason", available: true, hidden: false, reasoning: true, reasoningEfforts: ["low"], modalities: null, contextWindow: null, price: null }],
       }],
     }));
-    api.createChat.mockResolvedValue(ok({ id: "c-new", title: "", createdAt: "", updatedAt: "", activeRunId: "", pinned: false, archived: false, deleteFailed: false }));
+    api.createChat.mockResolvedValue(ok({ id: "c-new", title: "", createdAt: "", updatedAt: "", activeRunId: "", pinned: false, archived: false, deleteFailed: false, visualize: true }));
     api.putChatModel.mockResolvedValue(ok({ choice: { provider: "custom", model: "m-reason", reasoningEffort: "", serviceTier: "" } }));
     api.sendMessage.mockResolvedValue(ok({ runId: "r1", status: "PENDING" }));
 

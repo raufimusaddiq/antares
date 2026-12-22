@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Markdown } from "./Markdown";
 import { AntaresMark } from "./brand/AntaresMark";
 import { MessageBody } from "./MessageBody";
+import { splitMedia, mediaKind } from "./mediaTags";
 import { formatDay } from "./format";
 
 interface Shared {
@@ -18,6 +19,25 @@ function parseShared(v: unknown): Shared | null {
     (t): t is Shared["turns"][number] => typeof t === "object" && t !== null && (t.role === "user" || t.role === "assistant") && typeof t.text === "string",
   );
   return { title: o.title, sharedAt: o.sharedAt, turns };
+}
+
+function SharedMediaNames({ ids }: { ids: string[] }) {
+  if (ids.length === 0) return null;
+  return (
+    <p className="label">
+      {ids.map((id) => (mediaKind(id) ? `Generated ${mediaKind(id)}` : "Generated media")).join(" · ")}
+    </p>
+  );
+}
+
+function SharedAnswer({ text }: { text: string }) {
+  const media = splitMedia(text);
+  return (
+    <>
+      {media.text.trim() !== "" && <MessageBody text={media.text} streaming={false} />}
+      <SharedMediaNames ids={media.ids} />
+    </>
+  );
 }
 
 /** The address of a shared chat, /s/<token>, or null. */
@@ -92,7 +112,7 @@ export function SharedChat({ token }: { token: string }) {
       {state.turns.map((t, i) => (
         <article key={i} className={`turn ${t.role}`}>
           <h2 className="who">{t.role === "user" ? "Question" : "Assistant"}</h2>
-          {t.role === "user" ? <Markdown text={t.text} /> : <MessageBody text={t.text} streaming={false} />}
+          {t.role === "user" ? <Markdown text={t.text} /> : <SharedAnswer text={t.text} />}
         </article>
       ))}
       <p className="shared-foot label">

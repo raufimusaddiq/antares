@@ -4,6 +4,7 @@
 // is never fetched or embedded; a link in the text stays text.
 
 import { describeCode, getMessages, type Turn } from "./chatApi";
+import { answerMarkdown } from "./readable";
 
 // Every page request makes the server rebuild the whole transcript, so export asks for the
 // largest page the server allows (maxHistoryPage in internal/chat/history.go): ~4x fewer reads.
@@ -30,11 +31,17 @@ export async function loadAllTurns(chatId: string, onProgress: (loaded: number, 
   return { ok: false, error: "This conversation is too long to export." };
 }
 
-/** Turn text is kept verbatim, so the code fences, tables and image links the model wrote survive. */
-export function toMarkdown(title: string, turns: Turn[], exportedAt: Date): string {
+/** Turns as readable Markdown: plain Markdown stays verbatim; rich OpenUI replies use the shared checked projection. */
+export function toMarkdown(title: string, turns: Turn[], exportedAt: Date): string | Promise<string> {
   const head = `# ${title.replace(/\s+/g, " ").trim() || "Antares chat"}\n\nExported ${exportedAt.toISOString().slice(0, 10)} from Antares.\n`;
-  const body = turns.map((t) => `\n## ${t.role === "user" ? "You" : "Assistant"}\n\n${t.text.replace(/\r\n?/g, "\n").trim()}\n`);
-  return head + body.join("");
+  const parts = turns.map((t) => {
+    const body = t.role === "user" ? t.text.replace(/\r\n?/g, "\n") : answerMarkdown(t.text.replace(/\r\n?/g, "\n"));
+    const label = t.role === "user" ? "You" : "Assistant";
+    if (typeof body === "string") return `\n## ${label}\n\n${body.trim()}\n`;
+    return body.then((text) => `\n## ${label}\n\n${text.trim()}\n`);
+  });
+  if (parts.every((p): p is string => typeof p === "string")) return head + parts.join("");
+  return Promise.all(parts).then((all) => head + all.join(""));
 }
 
 export function fileName(title: string, ext: string): string {

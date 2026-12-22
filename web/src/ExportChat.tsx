@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { Turn } from "./chatApi";
 import { fileName, loadAllTurns, saveText, toMarkdown } from "./chatExport";
+import { answerMarkdown } from "./readable";
 import { Markdown } from "./Markdown";
 
 /**
@@ -38,9 +39,17 @@ export function ExportChat({ chatId, title }: { chatId: string; title: string })
     const r = await loadAllTurns(id, (n, total) => open.current === id && setState({ busy: `Exporting ${n} of ${total}…` }), () => open.current !== id);
     if (open.current !== id) return; // the user moved on; nothing is saved or printed from a chat they left
     if (!r.ok) return setState({ error: r.error });
+    if (kind === "md") {
+      const md = await toMarkdown(title, r.turns, new Date());
+      if (open.current !== id) return;
+      setState(null);
+      saveText(fileName(title, "md"), md);
+      return;
+    }
+    const printable = await Promise.all(r.turns.map(async (t) => (t.role === "assistant" ? { ...t, text: await answerMarkdown(t.text) } : t)));
+    if (open.current !== id) return;
     setState(null);
-    if (kind === "md") saveText(fileName(title, "md"), toMarkdown(title, r.turns, new Date()));
-    else setPrinting(r.turns);
+    setPrinting(printable);
   };
 
   const busy = state !== null && "busy" in state;

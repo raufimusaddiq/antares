@@ -3,7 +3,7 @@
 // rasterised, so the picture holds only the words, the date and the app's name.
 
 import { splitMedia } from "./mediaTags";
-import { splitSegments } from "./openui/segments";
+import { projectAnswer } from "./readable";
 import { CHAT_PALETTE, W, PAD, STORY_H, SANS, MONO, gap, layout, makeKit, spaced, type Ctx, type Unit } from "./cardKit";
 import type { Block, Item, Run } from "./shareBlocks";
 
@@ -55,13 +55,8 @@ export function wrap(text: string, width: number, measure: (s: string) => number
   return { lines: kept, cut: true };
 }
 
-/** An answer as blocks to draw; an OpenUI block that does not parse is drawn as its source. */
-export async function answerBlocks(answer: string): Promise<Block[]> {
-  const segments = splitSegments(answer);
-  const { mdBlocks } = await import("./shareBlocks");
-  const ou = segments.some((s) => s.kind === "openui") ? await import("./openui/shareBlocks") : null;
-  return segments.flatMap((s) => (s.kind === "md" ? mdBlocks(s.text) : (ou?.openuiBlocks(s.source) ?? [{ kind: "code", text: s.source }])));
-}
+/** An answer as blocks to draw; an OpenUI block goes through the shared checked projection. */
+export const answerBlocks = projectAnswer;
 
 const MAX_H = 5400; // well inside every browser's canvas limit
 const C = CHAT_PALETTE;
@@ -72,11 +67,12 @@ function labelUnits(ctx: Ctx, text: string, x: number, width: number): Unit[] {
   const font = `700 20px ${MONO}`;
   ctx.font = font;
   spaced(ctx, 3);
-  const { lines } = wrap(text.toUpperCase(), width - 60, (t) => ctx.measureText(t).width, 4);
+  const { lines, cut } = wrap(text.toUpperCase(), width - 60, (t) => ctx.measureText(t).width, 4);
   const tw = ctx.measureText(lines[lines.length - 1] ?? "").width;
   spaced(ctx, 0);
   return lines.map((t, i) => ({
     h: i === 0 ? 52 : 34,
+    cut: cut && i === lines.length - 1 ? true : undefined,
     draw: (y) => {
       const mid = y + (i === 0 ? 30 : 12);
       if (i === 0) {
@@ -209,12 +205,14 @@ function codeUnits(ctx: Ctx, text: string, x: number, width: number): Unit[] {
     } while (rest);
   }
   const shown = wrapped.slice(0, 40);
+  const truncated = wrapped.length > shown.length;
   return shown.map((l, i) => {
     const first = i === 0;
     const last = i === shown.length - 1;
     const h = 34 + (first ? 26 : 0) + (last ? 26 : 0);
     return {
       h,
+      cut: truncated && last ? true : undefined,
       draw: (y) => {
         ctx.fillStyle = C.ink;
         ctx.beginPath();
@@ -231,10 +229,12 @@ function codeUnits(ctx: Ctx, text: string, x: number, width: number): Unit[] {
 function quoteUnit(ctx: Ctx, title: string, runs: Run[], x: number, width: number): Unit {
   const inner = width - 64;
   const head = title ? layout(ctx, [{ text: title, bold: true }], inner, 29, 700) : [];
-  const body = layout(ctx, runs, inner, 28, 400).slice(0, 14);
+  const allBody = layout(ctx, runs, inner, 28, 400);
+  const body = allBody.slice(0, 14);
   const h = 56 + head.length * 42 + body.length * 42 + (head.length && body.length ? 6 : 0);
   return {
     h: h + 6,
+    cut: allBody.length > body.length ? true : undefined,
     draw: (y) => {
       ctx.fillStyle = C.ink;
       ctx.beginPath();
@@ -342,7 +342,40 @@ function barUnits(ctx: Ctx, unit: string, series: string[], bars: [string, numbe
   const more = bars.length - shown.length;
   const note = [unit, more > 0 ? `${more} more in the chat` : ""].filter(Boolean).join(" · ");
   const caption = note ? textUnits(ctx, [{ text: note }], x, width, 22, 36, 400, C.ink2) : [];
+  if (more > 0 && rows.length > 0) rows[rows.length - 1] = { ...rows[rows.length - 1], cut: true };
   return [...(many ? [key] : []), ...rows, ...caption];
+}
+
+function wideTableUnits(ctx: Ctx, head: string[], rows: string[][], x: number, width: number): Unit[] {
+  const out: Unit[] = [];
+  const header = head.filter((h) => h.trim() !== "");
+  if (header.length > 0) out.push(...textUnits(ctx, [{ text: header.join(" · "), bold: true }], x, width, 22, 36, 600, C.ink2));
+  rows.forEach((row, ri) => {
+    const first = row[0] ?? "";
+    if (out.length > 0) out.push(gap(18));
+    if (first) out.push(...textUnits(ctx, [{ text: first, bold: true }], x, width, 28, 42));
+    const pairs: [string, string][] = [];
+    for (let i = 1; i < Math.max(head.length, row.length); i++) {
+      pairs.push([head[i] || `Column ${i + 1}`, row[i] ?? ""]);
+    }
+    if (pairs.length > 0) out.push(...gridUnits(ctx, null, pairs, x, width, true));
+    else if (!first) out.push(...textUnits(ctx, [{ text: `Row ${ri + 1}`, bold: true }], x, width, 24, 38));
+  });
+  return out;
+}
+
+function sourceUnits(ctx: Ctx, items: { title: string; sourceName: string; url?: string }[], x: number, width: number): Unit[] {
+  const out: Unit[] = [];
+  out.push(...labelUnits(ctx, `Sources (${items.length})`, x, width));
+  items.forEach((s, i) => {
+    let host = "";
+    try { host = s.url ? new URL(s.url).hostname : ""; } catch { host = ""; }
+    const title = s.title || s.sourceName || `Source ${i + 1}`;
+    const detail = [s.sourceName && s.sourceName !== title ? s.sourceName : "", host && host !== s.sourceName && host !== title ? host : ""].filter(Boolean).join(" · ");
+    out.push(...textUnits(ctx, [{ text: `${i + 1}. `, bold: true }, { text: title, bold: true }, ...(detail ? [{ text: ` — ${detail}` }] : [])], x, width, 24, 38));
+    if (i < items.length - 1) out.push(gap(10));
+  });
+  return out;
 }
 
 function blockUnits(ctx: Ctx, b: Block, x: number, width: number): Unit[] {
@@ -373,8 +406,12 @@ function blockUnits(ctx: Ctx, b: Block, x: number, width: number): Unit[] {
       return listUnits(ctx, b.ordered, b.items, x, width);
     case "rows":
       return gridUnits(ctx, null, b.rows, x, width, true);
-    case "table":
-      return gridUnits(ctx, b.head, b.rows, x, width, false);
+    case "table": {
+      const cap = b.caption ? textUnits(ctx, [{ text: b.caption, bold: true }], x, width, 22, 36, 400, C.ink2) : [];
+      const cols = Math.max(b.head.length, ...b.rows.map((r) => r.length), 0);
+      const body = cols > 4 ? wideTableUnits(ctx, b.head, b.rows, x, width) : gridUnits(ctx, b.head, b.rows, x, width, false);
+      return [...cap, ...(cap.length && body.length ? [gap(10)] : []), ...body];
+    }
     case "code":
       return codeUnits(ctx, b.text, x, width);
     case "quote":
@@ -383,6 +420,14 @@ function blockUnits(ctx: Ctx, b: Block, x: number, width: number): Unit[] {
       return chipUnits(ctx, b.items, x, width);
     case "bars":
       return barUnits(ctx, b.unit, b.series, b.bars, x, width);
+    case "sources":
+      return sourceUnits(ctx, b.items, x, width);
+    case "image": {
+      const t = [b.alt, b.host].filter(Boolean).join(" — ") || "Image";
+      return textUnits(ctx, [{ text: t }], x, width, 24, 38, 400, C.ink2);
+    }
+    case "media":
+      return textUnits(ctx, [{ text: b.label }], x, width, 24, 38, 400, C.ink2);
     case "rule":
       return [{ h: 20, draw: (y) => ((ctx.fillStyle = C.hair), ctx.fillRect(x, y + 9, width, 2)) }];
   }
@@ -499,6 +544,7 @@ export async function renderShareImage(question: string, answer: string, date: D
       cut = true;
       break;
     }
+    if (u.cut) cut = true;
     shown.push(u);
     room -= u.h;
   }

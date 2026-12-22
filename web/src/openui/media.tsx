@@ -11,6 +11,7 @@ import {
 } from "@openuidev/react-ui";
 import remarkGfm from "remark-gfm";
 import { canonicalHttps, isTrustedAddress, replyLive, ReplyContext, type ReplyContextValue } from "./reply";
+import { cleanReply } from "./actions";
 import { proxyImageUrl } from "./validate";
 
 export interface MediaApproval {
@@ -19,6 +20,81 @@ export interface MediaApproval {
 }
 
 export const MediaApprovalContext = createContext<MediaApproval>({ approved: new Set(), approve: () => {} });
+
+export interface CardSourceProp {
+  title?: unknown;
+  sourceName?: unknown;
+  url?: unknown;
+}
+
+export const SourcesContext = createContext<readonly CardSourceProp[]>([]);
+
+function sourceUrl(raw: unknown): string | null {
+  if (typeof raw !== "string" || raw.length > 2048) return null;
+  try {
+    const u = new URL(raw.trim());
+    if (u.protocol !== "https:" && u.protocol !== "http:") return null;
+    if (u.username || u.password) return null;
+    if (typeof window !== "undefined" && u.origin === window.location.origin) return null;
+    return u.href;
+  } catch {
+    return null;
+  }
+}
+
+/** Inline [n] citations become links only to a source the card actually lists; an orphan stays plain text. */
+export function linkCitations(text: string, sources: readonly CardSourceProp[]): string {
+  if (!/\[\d+\]/.test(text)) return text;
+  let out = "";
+  let fence = "";
+  let i = 0;
+  const lines = text.split("\n");
+  for (let li = 0; li < lines.length; li++) {
+    const line = lines[li];
+    const fm = /^\s{0,3}(`{3,}|~{3,})/.exec(line);
+    if (fm) {
+      const run = fm[1][0];
+      if (!fence) fence = run.repeat(fm[1].length);
+      else if (fm[1][0] === fence[0] && fm[1].length >= fence.length) fence = "";
+      out += line + (li < lines.length - 1 ? "\n" : "");
+      continue;
+    }
+    if (fence) {
+      out += line + (li < lines.length - 1 ? "\n" : "");
+      continue;
+    }
+    i = 0;
+    while (i < line.length) {
+      const ch = line[i];
+      if (ch === "`") {
+        let run = 1;
+        while (line[i + run] === "`") run++;
+        const close = line.indexOf("`".repeat(run), i + run);
+        const end = close < 0 ? line.length : close + run;
+        out += line.slice(i, end);
+        i = end;
+        continue;
+      }
+      if (ch === "[") {
+        const m = /^\[(\d+)\]/.exec(line.slice(i));
+        if (m) {
+          const n = Number(m[1]);
+          const src = Number.isInteger(n) && n >= 1 && n <= sources.length ? sources[n - 1] : null;
+          const url = src ? sourceUrl(src.url) : null;
+          if (url) {
+            out += "[\[" + m[1] + "\]](" + url + ")";
+            i += m[0].length;
+            continue;
+          }
+        }
+      }
+      out += ch;
+      i++;
+    }
+    if (li < lines.length - 1) out += "\n";
+  }
+  return out;
+}
 
 export interface GateEnv {
   reply: ReplyContextValue;
@@ -194,8 +270,10 @@ function SafeLink({ href, children }: { href?: unknown; children?: ReactNode }) 
     try {
       const u = new URL(href);
       if ((u.protocol === "http:" || u.protocol === "https:") && !u.username && !u.password && u.origin !== window.location.origin) {
+        const label = Array.isArray(children) ? children.join("") : String(children ?? "");
+        const citation = /^\[\d+\]$/.test(label);
         return (
-          <a href={u.href} target="_blank" rel="noopener noreferrer" className="ou-markdown-link">
+          <a href={u.href} target="_blank" rel="noopener noreferrer" className={citation ? "ou-markdown-link ou-citation-link" : "ou-markdown-link"}>
             {children}
           </a>
         );
@@ -225,6 +303,7 @@ const BODY_SIZE_VARS: Record<string, string> = {
 };
 
 function ReplyTextContent({ text, size }: { text: string; size?: string }) {
+  const sources = useContext(SourcesContext);
   const varName = BODY_SIZE_VARS[size ?? "default"] ?? BODY_SIZE_VARS.default;
   const style =
     (size ?? "default") === "default"
@@ -236,7 +315,7 @@ function ReplyTextContent({ text, size }: { text: string; size?: string }) {
   return (
     <div style={style}>
       <div className="ou-text-content">
-        <ReplyMarkdown text={text} />
+        <ReplyMarkdown text={linkCitations(text, sources)} />
       </div>
     </div>
   );
@@ -612,6 +691,174 @@ function ReplySlice({ props }: any) {
   );
 }
 
+function ReplyFollowUpBlock(ctx: any) {
+  const items = (Array.isArray(ctx.props?.items) ? ctx.props.items : []).filter((item: any) => {
+    const p = item?.props && typeof item.props === "object" ? item.props : item;
+    return typeof p?.text === "string" && cleanReply(p.text) !== null;
+  });
+  if (items.length === 0) return null;
+  return createElement(chatDefs.FollowUpBlock.component, { ...ctx, props: { ...ctx.props, items } });
+}
+
+function ReplyCard(ctx: any) {
+  const sources = Array.isArray(ctx.props?.sources) ? (ctx.props.sources as CardSourceProp[]) : [];
+  return (
+    <SourcesContext.Provider value={sources}>
+      {createElement(chatDefs.Card.component, ctx)}
+    </SourcesContext.Provider>
+  );
+}
+
+function ReplyMarkdownBlock(ctx: any) {
+  const sources = useContext(SourcesContext);
+  const text = String(ctx.props?.textMarkdown ?? "");
+  return <ReplyMarkdown text={linkCitations(text, sources)} variant={ctx.props?.variant} />;
+}
+
+function hasCitation(text: string): boolean {
+  return /\[\d+\]/.test(text);
+}
+
+const READ_ONLY_NULL = new Set([
+  "IconButton",
+  "Input", "TextArea", "Select", "SelectItem", "DatePicker", "Slider",
+  "CheckBoxGroup", "CheckBoxItem", "RadioGroup", "RadioItem", "SwitchGroup", "SwitchItem",
+  "ChipItem", "OptionCard",
+]);
+
+function ReadOnlyField({ props }: any) {
+  const label = typeof props?.label === "string" ? props.label : "";
+  const hint = typeof props?.hint === "string" ? props.hint : "";
+  if (!label && !hint) return null;
+  return (
+    <div className="ou-readonly-field">
+      {label && <span className="openui-label ou-readonly-label">{label}</span>}
+      {hint && <span className="openui-hint ou-readonly-hint">{hint}</span>}
+    </div>
+  );
+}
+
+function ReadOnlyForm({ props }: any) {
+  const fields = Array.isArray(props?.fields) ? props.fields : [];
+  return (
+    <div className="ou-readonly-form">
+      {fields.map((field: any, i: number) => (
+        <ReadOnlyField key={i} props={field?.props ?? {}} />
+      ))}
+    </div>
+  );
+}
+
+function ReadOnlyOptions({ props }: any) {
+  const items = Array.isArray(props?.items) ? props.items : [];
+  const labels = items
+    .map((item: any) => (typeof item?.props?.label === "string" ? item.props.label : typeof item?.props?.title === "string" ? item.props.title : ""))
+    .filter(Boolean);
+  if (labels.length === 0) return null;
+  return (
+    <div className="ou-readonly-options">
+      {labels.map((label: string, i: number) => (
+        <span key={i} className="openui-tag ou-readonly-option">{label}</span>
+      ))}
+    </div>
+  );
+}
+
+function ReadOnlyEditableTable({ props }: any) {
+  const columns = Array.isArray(props?.columns) ? props.columns : [];
+  const data = Array.isArray(props?.data) ? props.data : [];
+  if (columns.length === 0) return null;
+  return (
+    <table className="openui-table ou-readonly-table">
+      <thead>
+        <tr className="openui-table-row">
+          {columns.map((c: any, i: number) => (
+            <th key={i} className="openui-table-head"><span className="openui-table-head-label">{String(c?.header ?? "")}</span></th>
+          ))}
+        </tr>
+      </thead>
+      <tbody>
+        {data.map((row: any, ri: number) => (
+          <tr key={String(row?.id ?? ri)} className="openui-table-row">
+            {columns.map((_c: any, ci: number) => (
+              <td key={ci} className="openui-table-cell">{String(row?.values?.[ci] ?? "")}</td>
+            ))}
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+function removeItemActions(item: any): any {
+  if (!item || typeof item !== "object") return item;
+  const props = item.props && typeof item.props === "object" ? item.props : null;
+  if (!props) return item;
+  return { ...item, props: { ...props, action: undefined, actionLabel: undefined } };
+}
+
+function ReadOnlyListBlock(ctx: any) {
+  const items = Array.isArray(ctx.props?.items) ? ctx.props.items.map(removeItemActions) : [];
+  return ReplyListBlock({ ...ctx, props: { ...ctx.props, items } });
+}
+
+function ReadOnlyCard(ctx: any) {
+  const sources = Array.isArray(ctx.props?.sources) ? (ctx.props.sources as CardSourceProp[]) : [];
+  const inner = createElement(chatDefs.Card.component, { ...ctx, props: { ...ctx.props, sources: undefined } });
+  return <SourcesContext.Provider value={sources}>{inner}</SourcesContext.Provider>;
+}
+
+function readOnlyTexts(items: any[], field: string): string[] {
+  return items.map((item: any) => {
+    const p = item?.props && typeof item.props === "object" ? item.props : item;
+    return typeof p?.[field] === "string" ? p[field].trim() : "";
+  }).filter(Boolean);
+}
+
+function ReadOnlyFollowUps({ props }: any) {
+  const items = Array.isArray(props?.items) ? props.items : [];
+  const texts = readOnlyTexts(items, "text");
+  if (texts.length === 0) return null;
+  return (
+    <div className="ou-readonly-suggestions">
+      {texts.map((t, i) => <span key={i} className="ou-readonly-text">{t}</span>)}
+    </div>
+  );
+}
+
+function ReadOnlyFollowUpItem({ props }: any) {
+  return typeof props?.text === "string" && props.text.trim() ? <span className="ou-readonly-text">{props.text.trim()}</span> : null;
+}
+
+function ReadOnlyButtons({ props }: any) {
+  const items = Array.isArray(props?.buttons) ? props.buttons : [];
+  const texts = readOnlyTexts(items, "label");
+  if (texts.length === 0) return null;
+  return (
+    <div className="ou-readonly-buttons">
+      {texts.map((t, i) => <span key={i} className="ou-readonly-text">{t}</span>)}
+    </div>
+  );
+}
+
+function ReadOnlyButton({ props }: any) {
+  return typeof props?.label === "string" && props.label.trim() ? <span className="ou-readonly-text">{props.label.trim()}</span> : null;
+}
+
+const READ_ONLY_COMPONENTS: Record<string, (ctx: any) => ReactNode> = {
+  FollowUpBlock: ReadOnlyFollowUps,
+  FollowUpItem: ReadOnlyFollowUpItem,
+  Buttons: ReadOnlyButtons,
+  Button: ReadOnlyButton,
+  Form: ReadOnlyForm,
+  FormControl: ({ props }: any) => <ReadOnlyField props={props} />,
+  Chips: ReadOnlyOptions,
+  OptionCards: ReadOnlyOptions,
+  EditableTable: ReadOnlyEditableTable,
+  ListBlock: ReadOnlyListBlock,
+};
+for (const name of READ_ONLY_NULL) READ_ONLY_COMPONENTS[name] = () => null;
+
 const OVERRIDES: Record<string, (ctx: any) => ReactNode> = {
   Slice: (ctx: any) => <ReplySlice props={ctx.props} />,
   EditableTable: ReplyEditableTable,
@@ -635,19 +882,21 @@ const OVERRIDES: Record<string, (ctx: any) => ReactNode> = {
       {createElement(chatDefs.CodeBlock.component, ctx)}
     </div>
   ),
-  TextContent: (ctx: any) =>
-    String(ctx.props?.text ?? "").includes("![") ? (
-      <ReplyTextContent text={String(ctx.props?.text ?? "")} size={ctx.props?.size} />
+  Card: ReplyCard,
+  TextContent: (ctx: any) => {
+    const text = String(ctx.props?.text ?? "");
+    return text.includes("![") || hasCitation(text) ? (
+      <ReplyTextContent text={text} size={ctx.props?.size} />
     ) : (
       createElement(chatDefs.TextContent.component, ctx)
-    ),
-  MarkDownRenderer: (ctx: any) =>
-    String(ctx.props?.textMarkdown ?? "").includes("![") ? (
-      <ReplyMarkdown text={String(ctx.props?.textMarkdown ?? "")} variant={ctx.props?.variant} />
-    ) : (
-      createElement(chatDefs.MarkDownRenderer.component, ctx)
-    ),
+    );
+  },
+  MarkDownRenderer: (ctx: any) => {
+    const text = String(ctx.props?.textMarkdown ?? "");
+    return text.includes("![") || hasCitation(text) ? <ReplyMarkdownBlock {...ctx} /> : createElement(chatDefs.MarkDownRenderer.component, ctx);
+  },
   ListBlock: ReplyListBlock,
+  FollowUpBlock: ReplyFollowUpBlock,
   ContextCardBlock: backgroundDef("ContextCardBlock", "bgImageSrc"),
   VisualCardBlock: backgroundDef("VisualCardBlock", "bgImageSrc"),
 };
@@ -658,21 +907,25 @@ export const replyLibrary = createLibrary({
   components: Object.values(chatDefs).map((def) => (OVERRIDES[def.name] ? overrideDef(def.name, OVERRIDES[def.name]) : def)),
 } as never);
 
+/** The same schemas as the chat library, with every action-only control and input omitted: shared pages read, never act. */
+export const readOnlyLibrary = createLibrary({
+  root: openuiChatLibrary.root,
+  componentGroups: openuiChatLibrary.componentGroups,
+  components: Object.values(chatDefs).map((def) => {
+    if (READ_ONLY_COMPONENTS[def.name]) return overrideDef(def.name, READ_ONLY_COMPONENTS[def.name]);
+    if (OVERRIDES[def.name]) return overrideDef(def.name, OVERRIDES[def.name]);
+    return def;
+  }),
+} as never);
+
 /** A read-only subset for published posts: the reader components plus inert picture and data display. */
 export function libraryWith(names: readonly string[], extra: readonly string[] = []): ReturnType<typeof createLibrary> {
   const wanted = new Set([...names, ...extra]);
   const components = Object.values(chatDefs)
     .filter((def) => wanted.has(def.name))
     .map((def) => {
-      if (def.name === "Card") {
-        const ChatCard = def as any;
-        return defineComponent({
-          name: "Card",
-          props: ChatCard.props,
-          description: ChatCard.description,
-          component: ({ props, renderNode }: any) => createElement(ChatCard.component, { props: { ...props, sources: undefined }, renderNode }),
-        });
-      }
+      if (def.name === "Card") return overrideDef("Card", (ctx: any) => ReadOnlyCard({ ...ctx, props: { ...ctx.props, sources: ctx.props?.sources } }));
+      if (def.name === "ListBlock") return overrideDef("ListBlock", ReadOnlyListBlock);
       return OVERRIDES[def.name] ? overrideDef(def.name, OVERRIDES[def.name]) : def;
     });
   return createLibrary({ root: "Card", components } as never);

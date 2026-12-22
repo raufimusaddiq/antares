@@ -22,7 +22,7 @@ vi.mock("./draftApi", async (orig) => ({ ...(await orig<typeof import("./draftAp
 
 import { Chat } from "./Chat";
 
-const chat = (id: string, extra: Partial<ChatSummary> = {}): ChatSummary => ({ id, title: "", createdAt: "", updatedAt: "", activeRunId: "", pinned: false, archived: false, deleteFailed: false, visualize: false, ...extra });
+const chat = (id: string, extra: Partial<ChatSummary> = {}): ChatSummary => ({ id, title: "", createdAt: "", updatedAt: "", activeRunId: "", pinned: false, archived: false, deleteFailed: false, visualize: true, ...extra });
 const ok = <T,>(value: T) => ({ ok: true as const, value });
 const page = (texts: string[] = []) => ok({ turns: texts.map((text, seq) => ({ seq, role: seq % 2 ? "assistant" : "user", text })), nextCursor: "", total: texts.length });
 
@@ -90,20 +90,66 @@ describe("New chat", () => {
     expect(api.createChat).toHaveBeenCalledTimes(1);
   });
 
-  it("the Visualize choice on the empty screen is saved into the chat its first message creates (#198)", async () => {
+  it("a new chat shows the server default on, and only a different choice is saved into the created chat", async () => {
     await mount([]);
-    api.createChat.mockResolvedValue(ok(chat("c2")));
-    api.changeChat.mockResolvedValue(ok(chat("c2", { visualize: true })));
+    api.createChat.mockResolvedValue(ok(chat("c2", { visualize: true })));
+    api.changeChat.mockResolvedValue(ok(chat("c2", { visualize: false })));
     api.sendMessage.mockResolvedValue(ok({ runId: "r9", status: "PENDING" }));
     fireEvent.click(newChatButton());
     const box = (await screen.findByRole("checkbox", { name: /Visualize/ })) as HTMLInputElement;
-    expect(box.checked).toBe(false);
-    fireEvent.click(box);
     expect(box.checked).toBe(true);
+    fireEvent.click(box);
+    expect(box.checked).toBe(false);
+    fireEvent.change(document.getElementById("composer-input")!, { target: { value: "plain text" } });
+    fireEvent.submit(document.querySelector("form.composer")!);
+    await waitFor(() => expect(api.sendMessage).toHaveBeenCalledTimes(1));
+    expect(api.changeChat).toHaveBeenCalledWith("c2", { visualize: false });
+    expect(api.sendMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it("saves nothing when the choice matches the created chat", async () => {
+    await mount([]);
+    api.createChat.mockResolvedValue(ok(chat("c2", { visualize: true })));
+    api.sendMessage.mockResolvedValue(ok({ runId: "r9", status: "PENDING" }));
+    fireEvent.click(newChatButton());
+    expect(((await screen.findByRole("checkbox", { name: /Visualize/ })) as HTMLInputElement).checked).toBe(true);
     fireEvent.change(document.getElementById("composer-input")!, { target: { value: "draw it" } });
     fireEvent.submit(document.querySelector("form.composer")!);
-    await waitFor(() => expect(api.changeChat).toHaveBeenCalledWith("c2", { visualize: true }));
-    expect(api.sendMessage).toHaveBeenCalled();
+    await waitFor(() => expect(api.sendMessage).toHaveBeenCalledTimes(1));
+    expect(api.changeChat).not.toHaveBeenCalled();
+  });
+
+  it("saves on when the created chat came back off", async () => {
+    await mount([]);
+    api.createChat.mockResolvedValue(ok(chat("c2", { visualize: false })));
+    api.changeChat.mockResolvedValue(ok(chat("c2", { visualize: true })));
+    api.sendMessage.mockResolvedValue(ok({ runId: "r9", status: "PENDING" }));
+    fireEvent.click(newChatButton());
+    fireEvent.change(document.getElementById("composer-input")!, { target: { value: "draw it" } });
+    fireEvent.submit(document.querySelector("form.composer")!);
+    await waitFor(() => expect(api.sendMessage).toHaveBeenCalledTimes(1));
+    expect(api.changeChat).toHaveBeenCalledWith("c2", { visualize: true });
+  });
+
+  it("keeps the draft and sends nothing when saving the choice fails, then retries in the same chat", async () => {
+    await mount([]);
+    api.createChat.mockResolvedValue(ok(chat("c2", { visualize: true })));
+    api.changeChat.mockResolvedValueOnce({ ok: false, code: "BACKEND_UNAVAILABLE", status: 503 }).mockResolvedValueOnce(ok(chat("c2", { visualize: false })));
+    api.sendMessage.mockResolvedValue(ok({ runId: "r9", status: "PENDING" }));
+    fireEvent.click(newChatButton());
+    const checkbox = (await screen.findByRole("checkbox", { name: /Visualize/ })) as HTMLInputElement;
+    fireEvent.click(checkbox);
+    fireEvent.change(document.getElementById("composer-input")!, { target: { value: "plain text" } });
+    fireEvent.submit(document.querySelector("form.composer")!);
+    await screen.findByRole("alert");
+    expect(api.sendMessage).not.toHaveBeenCalled();
+    expect(api.createChat).toHaveBeenCalledTimes(1);
+    expect((document.getElementById("composer-input") as HTMLTextAreaElement).value).toBe("plain text");
+    fireEvent.submit(document.querySelector("form.composer")!);
+    await waitFor(() => expect(api.sendMessage).toHaveBeenCalledTimes(1));
+    expect(api.changeChat).toHaveBeenCalledTimes(2);
+    expect(api.changeChat.mock.calls[1]).toEqual(["c2", { visualize: false }]);
+    expect(api.createChat).toHaveBeenCalledTimes(1);
   });
 
   it("pressing it again on the empty screen creates nothing", async () => {

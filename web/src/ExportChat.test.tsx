@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ApiResult, HistoryPage } from "./chatApi";
 
 const getMessages = vi.fn<(chatId: string, cursor?: string) => Promise<ApiResult<HistoryPage>>>();
 vi.mock("./chatApi", async (orig) => ({ ...(await orig<typeof import("./chatApi")>()), getMessages: (c: string, cur?: string) => getMessages(c, cur) }));
 import { ExportChat } from "./ExportChat";
+beforeAll(() => import("./openui/Block"), 120_000);
 
 const page = (text: string, nextCursor = ""): ApiResult<HistoryPage> => ({ ok: true, value: { turns: [{ seq: 0, role: "assistant", text }], nextCursor, total: 1 } });
 let saved: string[]; // text of each Blob handed to createObjectURL
@@ -50,6 +51,32 @@ describe("ExportChat", () => {
     act(() => void window.dispatchEvent(new Event("afterprint")));
     expect(document.body.querySelector(".print-root")).toBeNull();
   });
+
+  it("exports a rich reply as readable Markdown and prints it without raw openui-lang", async () => {
+    const program = [
+      'root = Card([h, t, st], [{title: "Doc", sourceName: "Example", url: "https://example.org/doc"}])',
+      'h = CardHeader("Report")',
+      't = TextContent("Fact [1]")',
+      'st = Steps([s1])',
+      's1 = StepsItem("One", "Do it")',
+    ].join("\n");
+    getMessages.mockResolvedValueOnce(page(program));
+    render(<ExportChat chatId="a" title="A" />);
+    fireEvent.click(screen.getByRole("button", { name: "Export Markdown" }));
+    await waitFor(() => expect(saved).toHaveLength(1), { timeout: 10_000 });
+    expect(saved[0]).toContain("# Report");
+    expect(saved[0]).toContain("1. **One** — Do it");
+    expect(saved[0]).toContain("1. [Doc](https://example.org/doc) — Example");
+    expect(saved[0]).not.toContain("root = Card");
+    getMessages.mockResolvedValueOnce(page(program));
+    fireEvent.click(screen.getByRole("button", { name: "Export PDF" }));
+    await waitFor(() => expect(window.print).toHaveBeenCalledTimes(1), { timeout: 10_000 });
+    const printText = document.body.querySelector(".print-root")!.textContent!;
+    expect(printText).toContain("Report");
+    expect(printText).toContain("One");
+    expect(printText).not.toContain("root = Card");
+    act(() => void window.dispatchEvent(new Event("afterprint")));
+  }, 20_000);
 
   it("shows a failure, saves nothing and re-enables the buttons", async () => {
     getMessages.mockResolvedValueOnce({ ok: false, code: "NOT_FOUND", status: 404 });
