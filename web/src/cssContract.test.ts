@@ -421,6 +421,42 @@ describe("final visual check must-fix contracts", () => {
     expect(media).toMatch(/@media \(max-width: 40rem\) and \(max-height: 36rem\)[\s\S]*?\.composer \[data-media="detail"\]/);
     expect(css).not.toMatch(/\.composer \[data-media="item"\] \{ flex: none;/);
   });
+  it("stacks narrow Markdown tables into labelled rows with table roles", () => {
+    const wrap = block(".tablewrap.stacked {");
+    expect(wrap).toMatch(/overflow-x:\s*hidden/);
+    const row = block(".tablewrap.stacked td, .tablewrap.stacked th {");
+    expect(row).toMatch(/grid-template-columns:\s*minmax\(0, 2fr\) minmax\(0, 3fr\)/);
+    expect(row).toMatch(/gap:\s*12px/);
+    expect(row).toMatch(/padding:\s*8px 12px/);
+    expect(css).toMatch(/\.tablewrap\.stacked thead \{[^}]*clip-path:\s*inset\(50%\)/);
+    expect(block(".tablewrap.stacked .cell-value {")).toMatch(/overflow-wrap:\s*anywhere/);
+  });
+  it("gives the narrow provider usage caption a full-width block layout", () => {
+    const blockCss = block("@container (max-width: 736px) {");
+    expect(blockCss).toMatch(/\.provider-usage \.usage-table > caption \{[^}]*display:\s*block;[^}]*width:\s*100%;[^}]*padding:\s*12px 14px 4px;[^}]*text-align:\s*left;[^}]*white-space:\s*normal;/);
+  });
+  it("keeps Settings fields inside the dialog and stacks phone labels above fields", () => {
+    const page = block(".settings-page {");
+    expect(page).toMatch(/min-inline-size:\s*0/);
+    expect(page).toMatch(/max-inline-size:\s*100%/);
+    expect(page).toMatch(/box-sizing:\s*border-box/);
+    const forms = block(".knowledge-panel form, .jobs-panel form {");
+    expect(forms).toMatch(/display:\s*grid/);
+    expect(forms).toMatch(/grid-template-columns:\s*minmax\(0, 1fr\)/);
+    expect(forms).toMatch(/gap:\s*8px/);
+    expect(forms).toMatch(/justify-items:\s*stretch/);
+    expect(css).toMatch(/\.knowledge-panel form button, \.jobs-panel form button \{[^}]*justify-self:\s*start/);
+    const phone = block("@media (max-width: 640px) {");
+    expect(phone).toMatch(/\.settings-page \{[^}]*padding-inline:\s*16px/);
+    expect(phone).toMatch(/\.settings-body label:not\(:has\(> input\[type="checkbox"\]\)\) \{[^}]*flex-direction:\s*column;[^}]*gap:\s*4px/);
+  });
+  it("keeps placeholder hints readable in settings and search boxes", () => {
+    const settingsHint = block(".settings-body :is(input, textarea)::placeholder {");
+    expect(settingsHint).toMatch(/color:\s*var\(--ink-2\)/);
+    expect(settingsHint).toMatch(/opacity:\s*1/);
+    expect(css).toMatch(/\.side \.search input::placeholder[^{]*\{[^}]*color:\s*var\(--ink-2\)/);
+    expect(css).toMatch(/\.blog-search input::placeholder[^{]*\{[^}]*color:\s*var\(--ink-2\)/);
+  });
   it("bounds the Google action on phones and drops failed/short-large-text art", () => {
     expect(entry).toMatch(/min-width:\s*min\(17\.25rem, 100%\)/);
     expect(entry).toMatch(/max-inline-size:\s*100%/);
