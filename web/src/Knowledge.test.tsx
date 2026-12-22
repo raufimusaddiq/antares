@@ -93,6 +93,17 @@ describe("KnowledgePanel", () => {
     expect(calls.filter((p) => p === "/api/me/knowledge")).toHaveLength(2);
   });
 
+
+  it("says collections could not load on 404 instead of talking about a conversation", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => json(404, { error: { code: "NOT_FOUND", message: "missing" } })));
+    const { container } = render(<KnowledgePanel />);
+    open(container);
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("Couldn’t load collections.");
+    expect(alert.textContent).not.toContain("conversation");
+    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+  });
+
   it("offers a scoped retry when documents fail to load, instead of an empty collection", async () => {
     let fail = true;
     let docsCalls = 0;
@@ -123,4 +134,5 @@ describe("KnowledgePanel", () => {
     expect(docsCalls).toBe(2);
     expect(calls.filter((p) => p === "/api/me/knowledge")).toHaveLength(1);
   });
+
 });

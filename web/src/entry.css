@@ -52,6 +52,7 @@
    Remove .chat-home (and the art/headline) once a message exists. */
 
 .entry {
+  --sky-detail: currentColor;
   --entry-drop: #141311;
   --entry-edge: var(--ink);
   display: flex;
@@ -66,6 +67,7 @@
 }
 
 .chat-home {
+  --sky-detail: currentColor;
   --chat-drop: #141311;
   --chat-edge: var(--ink);
   position: relative;
@@ -84,6 +86,7 @@
 .chat-home > .chat-topbar {
   margin: -2.5rem -2.5rem 0;
   padding-inline: 2.5rem;
+  border-bottom-color: transparent;
 }
 
 /* ---- shared Scorpius illustration colours (AntaresSky.tsx) -------------------- */
@@ -113,6 +116,14 @@
 .entry .sky-disc,
 .chat-home .sky-disc {
   fill: var(--canvas);
+}
+.entry :is(.sky-hatch, .sky-inner, .sky-rim),
+.chat-home :is(.sky-hatch, .sky-inner, .sky-rim) {
+  stroke: var(--sky-detail);
+}
+.entry .sky-stipple,
+.chat-home .sky-stipple {
+  fill: var(--sky-detail);
 }
 
 /* ---- account frame ----------------------------------------------------------- */
@@ -258,7 +269,8 @@
   margin: 0;
 }
 .entry .welcome > .signin-action {
-  min-width: 17.25rem;
+  min-width: min(17.25rem, 100%);
+  max-inline-size: 100%;
   margin-top: 1.875rem;
 }
 .entry .privacy {
@@ -404,11 +416,19 @@
   border-color: var(--chat-edge);
   box-shadow: 0.25rem 0.25rem 0 var(--chat-drop);
 }
+.chat-home .write .extras.open {
+  width: 100%;
+  margin-inline: 0;
+}
+.chat-home .composer textarea {
+  order: 0;
+}
 .chat-home .write .composer textarea {
   display: block;
   width: 100%;
   min-width: 0;
   min-height: 4.625rem;
+  order: 0;
   padding: 0 0.375rem;
   box-sizing: border-box;
   background: transparent;
@@ -445,6 +465,8 @@
 }
 .chat-home .write .composer .composer-bar-right {
   margin-left: auto;
+  flex-wrap: nowrap;
+  justify-content: flex-end;
 }
 .chat-home .write .composer .composer-bar button,
 .chat-home .write .composer .composer-bar .model-picker > summary {
@@ -481,7 +503,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 0.5625rem;
+  gap: 0.5rem;
   min-height: 2.75rem;
   padding: 0 0.625rem;
   background: none;
@@ -497,6 +519,17 @@
   overflow-wrap: anywhere;
   cursor: pointer;
 }
+.chat-home .write .starters button svg {
+  flex: none;
+  width: 1.0625rem;
+  height: 1.0625rem;
+  color: currentColor;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
 /* ---- phone ------------------------------------------------------------------- */
 @media (max-width: 1024px) {
   .chat-home {
@@ -508,6 +541,26 @@
   }
   .chat-home .write .starters button {
     padding-inline: 0.375rem;
+  }
+  .chat-home:has(.extras.open) {
+    overflow-y: hidden;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  .chat-home .write:has(.extras.open) {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    padding-block: 0;
+  }
+  .chat-home .write:has(.extras.open) :is(.sky, .starters) {
+    display: none;
+  }
+  .chat-home .write:has(.extras.open) .composer {
+    flex: none;
+  }
+  .chat-home .write:has(.extras.open) .extras.open {
+    min-height: 0;
+    overflow-y: auto;
   }
 }
 @media (max-width: 900px) {
@@ -529,6 +582,16 @@
     margin: 0 -1rem;
     padding-inline: 0.75rem;
     min-height: 4rem;
+    border-bottom-color: var(--hair);
+  }
+  .chat-home > .chat-topbar .mobile-drawer-open,
+  .chat-home > .chat-topbar .mobile-new-chat {
+    width: auto;
+    height: auto;
+    min-width: 0;
+    min-height: 2.75rem;
+    padding: 0 0.5rem;
+    gap: 0.5rem;
   }
   .chat-home .write {
     padding: 1.75rem 0 3.5rem;
@@ -552,6 +615,33 @@
   }
   .chat-home .write .composer .composer-bar {
     gap: 0.25rem;
+  }
+  .chat-home .write .composer .composer-bar .extras-toggle {
+    padding-inline: 6px;
+    gap: 4px;
+  }
+  .chat-home .write .composer .composer-bar .extras-toggle::after {
+    margin-left: 0;
+  }
+  .chat-home .write .composer .composer-bar .model-picker > summary {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: var(--fs-small);
+    padding-inline: 8px;
+    max-inline-size: min(11rem, 100%);
+  }
+  .chat-home .write .composer .composer-bar .model-picker > summary::after {
+    display: none;
+  }
+  .chat-home .write .composer .composer-bar button[type="submit"] {
+    width: var(--ctl-lg);
+    height: var(--ctl-lg);
+    min-width: 0;
+    padding: 0;
+  }
+  .chat-home .write:has(.extras.open) .composer textarea {
+    min-height: 3.25rem;
   }
   .chat-home .write .starters {
     gap: 0.25rem;
@@ -591,6 +681,7 @@
   }
   .entry .welcome > .signin-action {
     width: 100%;
+    min-inline-size: 0;
     margin-top: 1.625rem;
   }
   .entry .signin-action {
@@ -598,8 +689,10 @@
     padding-inline: 1.125rem;
     font-size: 1rem;
   }
-  .entry .edition {
+  .entry .edition, .entry .edition[data-pending] {
     margin-top: 3.625rem;
+    min-height: 6.5625rem;
+    height: 6.5625rem;
   }
   .entry .article {
     gap: 0.625rem;
@@ -613,6 +706,20 @@
   .entry .intro span {
     display: block;
   }
+}
+
+@media (max-width: 560px) {
+  .entry .welcome.failed .sky { display: none; }
+}
+@media (max-width: 359px) {
+  .entry .signin-action { padding-inline: 0.75rem; }
+  .chat-home .write .starters button { gap: 5px; padding-inline: 3px; }
+}
+@media (max-height: 455px) {
+  .entry .welcome.failed .sky { display: none; }
+}
+@media (max-height: 560px) {
+  :root[data-text] .entry .welcome .sky { display: none; }
 }
 
 /* ---- short viewports --------------------------------------------------------- */
@@ -678,13 +785,11 @@
   .chat-home .write {
     padding-block: 1rem;
   }
-  .chat-home .sky,
-  .chat-home .starters {
+  .chat-home .write :is(.sky, .starters) {
     display: none;
   }
 }
-:root[data-keyboard="open"] .chat-home .sky,
-:root[data-keyboard="open"] .chat-home .starters {
+:root[data-keyboard="open"] .chat-home .write :is(.sky, .starters) {
   display: none;
 }
 @media (max-height: 455px) {
@@ -705,6 +810,40 @@
   }
   .entry .edition {
     margin-top: 1.75rem;
+  }
+  .chat-home .write:has(.extras.open) h1 {
+    position: absolute;
+    width: 0.0625rem;
+    height: 0.0625rem;
+    margin: 0;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .chat-home .write:has(.extras.open) .composer {
+    padding-block: 4px;
+  }
+  .chat-home .write:has(.extras.open) .composer textarea {
+    min-height: var(--ctl-lg);
+  }
+  .chat-home .write:has(.extras.open) .extras.open {
+    padding-block: 4px;
+    margin-block: 0 4px;
+  }
+  .chat-home .write:has(.extras.open) .model-choice {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .chat-home .write:has(.extras.open) .composer-bar {
+    flex-wrap: nowrap;
+  }
+  .chat-home .write:has(.extras.open) .composer-bar-left {
+    flex: none;
+  }
+  .chat-home .write:has(.extras.open) .composer-bar-right {
+    flex: 1 1 0;
   }
 }
 @media (max-height: 450px) {
@@ -769,19 +908,23 @@
 /* ---- dark: explicit choice wins over the OS, like styles.css ----------------- */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) .entry {
+    --sky-detail: #141311;
     --entry-drop: #060605;
     --entry-edge: #100f0e;
   }
   :root:not([data-theme="light"]) .chat-home {
+    --sky-detail: #141311;
     --chat-drop: #060605;
     --chat-edge: #857e73;
   }
 }
 :root[data-theme="dark"] .entry {
+  --sky-detail: #141311;
   --entry-drop: #060605;
   --entry-edge: #100f0e;
 }
 :root[data-theme="dark"] .chat-home {
+  --sky-detail: #141311;
   --chat-drop: #060605;
   --chat-edge: #857e73;
 }

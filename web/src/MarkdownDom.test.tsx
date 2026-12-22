@@ -76,6 +76,66 @@ describe("Markdown in a real DOM", () => {
   });
 });
 
+describe("wide Markdown tables stack into labelled rows", () => {
+  const tableWrapWidth = (px: number) => {
+    const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientWidth");
+    Object.defineProperty(HTMLElement.prototype, "clientWidth", {
+      configurable: true,
+      get() {
+        return this.classList?.contains("tablewrap") ? px : 0;
+      },
+    });
+    return () => {
+      if (original) Object.defineProperty(HTMLElement.prototype, "clientWidth", original);
+      else delete (HTMLElement.prototype as unknown as { clientWidth?: number }).clientWidth;
+    };
+  };
+  const wide = "| " + Array.from({ length: 12 }, (_, k) => `column ${k}`).join(" | ") + " |\n|" + "---|".repeat(12) + "\n| " + Array.from({ length: 12 }, (_, k) => `value ${k}`).join(" | ") + " |";
+
+  it("stacks a 12-column table with visible aria-hidden labels and keeps table semantics", () => {
+    const restore = tableWrapWidth(300);
+    try {
+      const view = render(<Markdown text={wide} />);
+      const wrap = view.container.querySelector(".tablewrap")!;
+      expect(wrap.classList.contains("stacked")).toBe(true);
+      const table = wrap.querySelector("table")!;
+      expect(table.getAttribute("role")).toBe("table");
+      const headers = [...wrap.querySelectorAll("thead th")];
+      expect(headers).toHaveLength(12);
+      for (const h of headers) {
+        expect(h.getAttribute("scope")).toBe("col");
+        expect(h.getAttribute("role")).toBe("columnheader");
+      }
+      const cells = [...wrap.querySelectorAll("tbody td")];
+      expect(cells).toHaveLength(12);
+      for (const c of cells) expect(c.getAttribute("role")).toBe("cell");
+      const labels = [...wrap.querySelectorAll("tbody .cell-label")];
+      expect(labels).toHaveLength(12);
+      labels.forEach((l, k) => {
+        expect(l.textContent).toBe(`column ${k}`);
+        expect(l.getAttribute("aria-hidden")).toBe("true");
+      });
+      expect(wrap.textContent).toContain("value 11");
+    } finally {
+      restore();
+      cleanup();
+    }
+  });
+
+  it("keeps a two-column table conventional when it fits", () => {
+    const restore = tableWrapWidth(600);
+    try {
+      const view = render(<Markdown text={"| a | b |\n|---|---|\n| 1 | 2 |"} />);
+      const wrap = view.container.querySelector(".tablewrap")!;
+      expect(wrap.classList.contains("stacked")).toBe(false);
+      expect(wrap.querySelectorAll(".cell-label")).toHaveLength(0);
+    } finally {
+      restore();
+      cleanup();
+    }
+  });
+});
+
 describe("long code blocks (#173)", () => {
   it("label the language and copy the whole block, however long", async () => {
     const body = Array.from({ length: 400 }, (_, i) => `const line${i} = "${"x".repeat(180)}";`).join("\n");

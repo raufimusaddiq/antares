@@ -384,3 +384,143 @@ describe("the web app manifest is valid", () => {
     expect(manifest.share_target?.enctype).toMatch(/^(application\/x-www-form-urlencoded|multipart\/form-data)$/);
   });
 });
+
+describe("final visual check must-fix contracts", () => {
+  const media = readFileSync(join(__dirname, "media.css"), "utf8");
+  it("keeps the sign-out refusal inside the account menu scroller", () => {
+    const rule = block(".bar-actions .notice {");
+    expect(rule).toMatch(/margin:\s*4px 0 0/);
+    expect(rule).toMatch(/padding:\s*8px 12px/);
+    expect(rule).toMatch(/white-space:\s*normal/);
+  });
+  it("gives usage meters their own container and stacks below 38rem, and wraps usage forms", () => {
+    expect(block(".usage-meters {")).toMatch(/container-type:\s*inline-size/);
+    expect(css).toMatch(/@container \(max-width: 37\.99rem\)[\s\S]*?\.usage-meters \.quota-row \{[^}]*grid-template-columns: minmax\(0, 1fr\)[^}]*gap: 4px/);
+    expect(css).toMatch(/\.usage-meters \.quota-label, \.usage-meters \.quota-pct \{[^}]*justify-self: start;[^}]*text-align: left/);
+    const form = block(".extras details.usage > form {");
+    expect(form).toMatch(/display:\s*flex/);
+    expect(form).toMatch(/flex-wrap:\s*wrap/);
+    expect(form).toMatch(/gap:\s*8px/);
+    const label = block(".extras details.usage > form label {");
+    expect(label).toMatch(/display:\s*grid/);
+    expect(label).toMatch(/gap:\s*4px/);
+    expect(label).toMatch(/flex:\s*1 1 14rem/);
+    expect(label).toMatch(/min-width:\s*0/);
+    expect(block(".extras details.usage > form input {")).toMatch(/width:\s*100%[^}]*min-width:\s*0/);
+  });
+  it("floats the model menu from the measured viewport without the old 12rem phone floor", () => {
+    expect(block(".model-menu {")).toMatch(/position:\s*fixed/);
+    expect(css).not.toMatch(/max\(12rem/);
+  });
+  it("lays out narrow attachment strips as a capped two-column grid with a 40px preview and 44px remove icon", () => {
+    expect(media).toMatch(/\.composer \[data-media="strip"\] \{[^}]*display:\s*grid;[^}]*grid-template-columns:\s*repeat\(2, minmax\(0, 1fr\)\)[^}]*gap:\s*4px[^}]*max-height:\s*clamp\(70px,\s*calc\(var\(--keyboard-h,\s*100dvh\) - 15rem\),\s*112px\)[^}]*min-height:\s*0;[^}]*overflow-y:\s*auto/);
+    expect(media).toMatch(/\.composer \[data-media="thumb"\] \{ width: 40px; height: 40px; \}/);
+    expect(media).toMatch(/\.composer \[data-media="item"\] \{[^}]*grid-template-columns: 40px minmax\(0, 1fr\) var\(--ctl-lg\)/);
+    expect(media).toMatch(/\[data-media="remove"\][^}]*min-width:\s*var\(--ctl-lg\)[^}]*min-height:\s*var\(--ctl-lg\)/);
+    expect(media).toMatch(/\.composer \[data-media="item"\]\[data-status="failed"\] \{[^}]*grid-column:\s*1 \/ -1;[^}]*display:\s*grid;[^}]*grid-template-columns:\s*minmax\(0, 1fr\) auto var\(--ctl-lg\)/);
+    expect(media).toMatch(/\.composer \[data-media="item"\]\[data-status="failed"\] \[data-media="thumb"\] \{ display: none; \}/);
+    expect(media).toMatch(/@media \(max-width: 40rem\) and \(max-height: 360px\) \{[\s\S]*?\.composer \[data-media="strip"\] \{ max-height: 74px; \}/);
+    expect(media).toMatch(/@media \(max-width: 40rem\), \(max-height: 560px\) \{[\s\S]*?\.composer \[data-media="wait"\]\[role="status"\] \{[^}]*clip-path:\s*inset\(50%\)/);
+    expect(media).toMatch(/@media \(max-width: 40rem\) and \(max-height: 36rem\)[\s\S]*?\.composer \[data-media="detail"\]/);
+    expect(css).not.toMatch(/\.composer \[data-media="item"\] \{ flex: none;/);
+  });
+  it("keeps template forms inside the Options panel and wraps their actions", () => {
+    expect(css).toMatch(/\.template-manager form \{ display: grid; grid-template-columns: minmax\(0, 1fr\)[^}]*min-width: 0; max-width: 100%; box-sizing: border-box/);
+    expect(css).toMatch(/\.template-manager label \{[^}]*display: grid;[^}]*grid-template-columns: minmax\(0, 1fr\)/);
+    expect(css).toMatch(/\.template-manager :is\(input, textarea\) \{[^}]*min-width: 0;[^}]*max-width: 100%;[^}]*box-sizing: border-box/);
+    expect(css).toMatch(/\.template-manager li \{[^}]*flex-wrap: wrap/);
+    expect(css).toMatch(/\.template-manager code \{[^}]*overflow-wrap: anywhere/);
+  });
+  it("stacks narrow Markdown tables into labelled rows with table roles", () => {
+    const wrap = block(".tablewrap.stacked {");
+    expect(wrap).toMatch(/overflow-x:\s*hidden/);
+    const row = block(".tablewrap.stacked td, .tablewrap.stacked th {");
+    expect(row).toMatch(/grid-template-columns:\s*minmax\(0, 2fr\) minmax\(0, 3fr\)/);
+    expect(row).toMatch(/gap:\s*12px/);
+    expect(row).toMatch(/padding:\s*8px 12px/);
+    expect(css).toMatch(/\.tablewrap\.stacked thead \{[^}]*clip-path:\s*inset\(50%\)/);
+    expect(block(".tablewrap.stacked .cell-value {")).toMatch(/overflow-wrap:\s*anywhere/);
+  });
+  it("gives the narrow provider usage caption a full-width block layout", () => {
+    const blockCss = block("@container (max-width: 736px) {");
+    expect(blockCss).toMatch(/\.provider-usage \.usage-table > caption \{[^}]*display:\s*block;[^}]*width:\s*100%;[^}]*padding:\s*12px 14px 4px;[^}]*text-align:\s*left;[^}]*white-space:\s*normal;/);
+  });
+  it("keeps Settings fields inside the dialog and stacks phone labels above fields", () => {
+    const page = block(".settings-page {");
+    expect(page).toMatch(/min-inline-size:\s*0/);
+    expect(page).toMatch(/max-inline-size:\s*100%/);
+    expect(page).toMatch(/box-sizing:\s*border-box/);
+    const forms = block(".knowledge-panel form, .jobs-panel form {");
+    expect(forms).toMatch(/display:\s*grid/);
+    expect(forms).toMatch(/grid-template-columns:\s*minmax\(0, 1fr\)/);
+    expect(forms).toMatch(/gap:\s*8px/);
+    expect(forms).toMatch(/justify-items:\s*stretch/);
+    expect(css).toMatch(/\.knowledge-panel form button, \.jobs-panel form button \{[^}]*justify-self:\s*start/);
+    const phone = block("@media (max-width: 640px) {");
+    expect(phone).toMatch(/\.settings-page \{[^}]*padding-inline:\s*16px/);
+    expect(phone).toMatch(/\.settings-body label:not\(:has\(> input\[type="checkbox"\]\)\) \{[^}]*flex-direction:\s*column;[^}]*gap:\s*4px/);
+  });
+  it("keeps placeholder hints readable in settings and search boxes", () => {
+    const settingsHint = block(".settings-body :is(input, textarea)::placeholder {");
+    expect(settingsHint).toMatch(/color:\s*var\(--ink-2\)/);
+    expect(settingsHint).toMatch(/opacity:\s*1/);
+    expect(css).toMatch(/\.side \.search input::placeholder[^{]*\{[^}]*color:\s*var\(--ink-2\)/);
+    expect(css).toMatch(/\.blog-search input::placeholder[^{]*\{[^}]*color:\s*var\(--ink-2\)/);
+  });
+  it("bounds the Google action on phones and drops failed/short-large-text art", () => {
+    expect(entry).toMatch(/min-width:\s*min\(17\.25rem, 100%\)/);
+    expect(entry).toMatch(/max-inline-size:\s*100%/);
+    expect(entry).toMatch(/\.entry \.welcome > \.signin-action \{[^}]*width:\s*100%[^}]*min-inline-size:\s*0/);
+    expect(entry).toMatch(/@media \(max-width: 359px\) \{[\s\S]*?\.entry \.signin-action \{ padding-inline: 0\.75rem; \}/);
+    expect(entry).toMatch(/@media \(max-width: 560px\) \{[\s\S]*?\.entry \.welcome\.failed \.sky \{ display: none; \}/);
+    expect(entry).toMatch(/@media \(max-height: 560px\) \{[\s\S]*?:root\[data-text\] \.entry \.welcome \.sky \{ display: none; \}/);
+  });
+});
+
+describe("nice visual check contracts", () => {
+  it("uses readable UI type for explanatory labels and stacked usage cell labels, keeping metadata mono", () => {
+    expect(block(".side .label {")).toMatch(/font:\s*400 0\.875rem\/1\.25rem var\(--font-ui\)/);
+    expect(block(".side .label {")).toMatch(/color:\s*var\(--ink-2\)/);
+    const p = block("p.label {");
+    expect(p).toMatch(/font:\s*400 0\.875rem\/1\.25rem var\(--font-ui\)/);
+    expect(p).toMatch(/color:\s*var\(--ink-2\)/);
+    expect(p).toMatch(/font-variant-numeric:\s*tabular-nums/);
+    expect(block(".usage-panel .usage-table .cell-label {")).toMatch(/font:\s*400 0\.875rem\/1\.25rem var\(--font-ui\)/);
+    expect(block(".provider-usage .usage-table .cell-label {")).toMatch(/font:\s*400 0\.875rem\/1\.25rem var\(--font-ui\)/);
+    expect(css).toMatch(/^\.label \{ color: var\(--ink-2\); font-family: var\(--font-mono\);/m);
+  });
+  it("drops the pink focus halo while keeping the 2px focus outline", () => {
+    const globalFocus = block(":focus-visible {");
+    expect(globalFocus).toMatch(/outline:\s*2px solid var\(--focus\); outline-offset:\s*2px/);
+    expect(globalFocus).not.toMatch(/box-shadow|--focus-halo/);
+    expect(block(".blog-prose:focus-visible {")).toMatch(/outline:\s*2px solid var\(--focus\); outline-offset:\s*2px/);
+    expect(block(".blog-takeover h1:focus {")).not.toMatch(/box-shadow/);
+    expect(block("@media (forced-colors: active)")).toMatch(/outline:\s*2px solid Highlight/);
+  });
+  it("stretches a fifth Settings tab across the phone nav", () => {
+    expect(css).toMatch(/\.settings-body > nav > button:last-child:nth-child\(odd\) \{[^}]*grid-column:\s*1 \/ -1;[^}]*justify-content:\s*flex-start/);
+  });
+  it("gives the notification read error a quiet card with its own retry", () => {
+    const rule = block(".notice.notify-error {");
+    for (const decl of ["display: flex", "flex-wrap: wrap", "gap: 8px", "background: var(--canvas)", "color: var(--ink)", "border: 1px solid var(--hair)", "box-shadow: none", "padding: 12px", "margin-inline: 0"]) expect(rule).toContain(decl);
+  });
+  it("leaves an 8px gap above the drawer search", () => {
+    const search = block(".side .search {");
+    expect(search).toMatch(/width:\s*100%/);
+    expect(css).toMatch(/\.side \.search \{ margin-block-start:\s*0\.5rem; \}/);
+  });
+  it("reserves the post card height on phones so entry actions stay anchored", () => {
+    expect(entry).toMatch(/@media \(max-width: 640px\) \{[\s\S]*?\.entry \.edition[^{]*\{[^}]*min-height:\s*6\.5625rem[^}]*height:\s*6\.5625rem/);
+  });
+  it("uses the dark etched ink only for Scorpius's internal detail", () => {
+    expect(entry).toMatch(/\.entry \{\s*--sky-detail: currentColor/);
+    expect(entry).toMatch(/:root\[data-theme="dark"\] \.entry \{[^}]*--sky-detail:\s*#141311/);
+    expect(entry).toMatch(/@media \(prefers-color-scheme: dark\) \{[\s\S]*?:root:not\(\[data-theme="light"\]\) \.entry \{[^}]*--sky-detail:\s*#141311/);
+    for (const cls of ["sky-hatch", "sky-inner", "sky-stipple", "sky-rim"]) expect(entry).toMatch(new RegExp("\\.sky-" + cls.slice(4) + "[^}]*var\\(--sky-detail\\)"));
+  });
+  it("keeps the signed-in blog index header on one row at phone widths", () => {
+    expect(css).toMatch(/:has\(> \.blog-public-actions > :nth-child\(2\):last-child\) \.blog-public-actions \{[^}]*gap:\s*0\.25rem/);
+    expect(css).toMatch(/:has\(> \.blog-public-actions > :nth-child\(2\):last-child\) \.blog-public-actions :is\(a, button\)\.btn \{[^}]*padding-inline:\s*0\.5rem;[^}]*white-space:\s*normal/);
+    expect(css).toMatch(/:has\(> \.blog-public-actions > :nth-child\(2\):last-child\) \.blog-brand \{[^}]*font-size:\s*var\(--fs-title-md\)/);
+  });
+});

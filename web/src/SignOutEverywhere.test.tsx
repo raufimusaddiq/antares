@@ -7,6 +7,7 @@ import { signOut } from "./api";
 import { App, signOutWords } from "./App";
 import { AdminShell } from "./Admin";
 import { Chat } from "./Chat";
+import { BlogShell } from "./blog/BlogShell";
 import { SettingsDialog } from "./SettingsDialog";
 
 const chatApi = vi.hoisted(() => ({ listChats: vi.fn(), getMessages: vi.fn(), getRun: vi.fn(), getUsage: vi.fn(), getCapabilities: vi.fn() }));
@@ -124,5 +125,62 @@ describe("sign-out feedback in the active shells", () => {
     fireEvent.click(screen.getByRole("button", { name: "Menu" }));
     expect(screen.getByRole("alert").textContent).toContain("Could not sign out");
     expect((screen.getByRole("button", { name: "Sign out" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("keeps Chat's refusal inside the open menu, reveals it, and moves it to the shell notice when closed", async () => {
+    vi.stubGlobal("EventSource", class { addEventListener() {} close() {} });
+    chatApi.listChats.mockResolvedValue({ ok: true, value: { chats: [], nextCursor: "" } });
+    chatApi.getMessages.mockResolvedValue({ ok: true, value: { turns: [], nextCursor: "", total: 0 } });
+    chatApi.getRun.mockResolvedValue({ ok: false, code: "NOT_FOUND" });
+    chatApi.getUsage.mockResolvedValue({ ok: false, code: "NOT_FOUND" });
+    chatApi.getCapabilities.mockResolvedValue({ ok: false, code: "NOT_FOUND", status: 0 });
+    const scroll = vi.fn();
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = scroll;
+    try {
+      const props = { email: "a@example.test", onSignOut: () => {} };
+      const { rerender } = render(<Chat {...props} />);
+      await waitFor(() => expect(screen.queryByText("Loading…")).toBeNull());
+      fireEvent.click(screen.getByRole("button", { name: "Menu" }));
+      rerender(<Chat {...props} signOutError="Could not sign out. Try again." />);
+      await waitFor(() => expect(scroll).toHaveBeenCalledWith({ block: "nearest" }));
+      const alert = screen.getByRole("alert");
+      const menu = document.getElementById("bar-actions")!;
+      expect(menu.contains(alert)).toBe(true);
+      expect(alert.previousElementSibling?.textContent).toContain("Sign out");
+      expect(screen.getAllByRole("alert")).toHaveLength(1);
+      fireEvent.click(screen.getByRole("button", { name: "Menu" }));
+      const shellAlert = screen.getByRole("alert");
+      expect(document.getElementById("bar-actions")?.contains(shellAlert)).toBe(false);
+      expect(shellAlert.closest("main")).toBeTruthy();
+      expect(shellAlert.closest(".account")).toBeNull();
+      expect(screen.getAllByRole("alert")).toHaveLength(1);
+    } finally {
+      Element.prototype.scrollIntoView = original;
+    }
+  });
+
+  it("keeps My posts' refusal inside the open menu, reveals it, and moves it to the shell notice when closed", () => {
+    const scroll = vi.fn();
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = scroll;
+    try {
+      const props = { email: "writer@example.test", onNewPost: () => {}, onChats: () => {}, onReadBlog: () => {}, onSignOut: () => {} };
+      render(<BlogShell {...props} signOutError="Could not sign out. Try again."><main className="blog-list"><p>body</p></main></BlogShell>);
+      const menuButton = screen.getByRole("button", { name: "Menu" });
+      fireEvent.click(menuButton);
+      expect(scroll).toHaveBeenCalledWith({ block: "nearest" });
+      const alert = screen.getByRole("alert");
+      expect(document.getElementById("blog-bar-actions")?.contains(alert)).toBe(true);
+      expect(alert.previousElementSibling?.textContent).toContain("Sign out");
+      expect(screen.getAllByRole("alert")).toHaveLength(1);
+      fireEvent.click(menuButton);
+      const shellAlert = screen.getByRole("alert");
+      expect(document.getElementById("blog-bar-actions")?.contains(shellAlert)).toBe(false);
+      expect(shellAlert.closest(".account")).toBeNull();
+      expect(screen.getAllByRole("alert")).toHaveLength(1);
+    } finally {
+      Element.prototype.scrollIntoView = original;
+    }
   });
 });

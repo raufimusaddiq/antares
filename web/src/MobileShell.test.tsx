@@ -71,7 +71,7 @@ describe("phone layout toggles", () => {
     await mount();
     const app = document.querySelector(".chat-app")!;
     const pane = document.querySelector("main.pane")!;
-    const openBtn = screen.getByRole("button", { name: "Open sidebar" });
+    const openBtn = screen.getByRole("button", { name: /open sidebar$/i });
     expect(app.getAttribute("data-drawer")).toBeNull();
     expect(openBtn.getAttribute("aria-expanded")).toBe("false");
     fireEvent.click(openBtn);
@@ -109,7 +109,7 @@ describe("phone layout toggles", () => {
   it("closes only the top layer on Escape: the account Menu before the drawer", async () => {
     await mount();
     const app = document.querySelector(".chat-app")!;
-    fireEvent.click(screen.getByRole("button", { name: "Open sidebar" }));
+    fireEvent.click(screen.getByRole("button", { name: /open sidebar$/i }));
     const menu = screen.getByRole("button", { name: "Menu" });
     fireEvent.click(menu);
     const signOut = screen.getByRole("button", { name: "Sign out" });
@@ -126,7 +126,7 @@ describe("phone layout toggles", () => {
     api.listChats.mockResolvedValue(ok({ chats: [{ id: "c1", title: "Talk", createdAt: "", updatedAt: "", activeRunId: "" }], nextCursor: "" }));
     await mount();
     const app = document.querySelector(".chat-app")!;
-    fireEvent.click(screen.getByRole("button", { name: "Open sidebar" }));
+    fireEvent.click(screen.getByRole("button", { name: /open sidebar$/i }));
     const more = screen.getByRole("button", { name: "Actions for Talk" });
     fireEvent.click(more);
     const menu = screen.getByRole("menu", { name: "Actions for Talk" });
@@ -140,7 +140,7 @@ describe("phone layout toggles", () => {
   it("keeps Settings above the drawer on Escape and restores focus to Menu after its Close button unmounts it", async () => {
     await mount();
     const app = document.querySelector(".chat-app")!;
-    fireEvent.click(screen.getByRole("button", { name: "Open sidebar" }));
+    fireEvent.click(screen.getByRole("button", { name: /open sidebar$/i }));
     const menu = screen.getByRole("button", { name: "Menu" });
     fireEvent.click(menu);
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
@@ -160,7 +160,7 @@ describe("phone layout toggles", () => {
       await mount();
       fireEvent.click(screen.getByRole("button", { name: "Close settings" }));
       await waitFor(() => expect(screen.queryByRole("button", { name: "Close settings" })).toBeNull());
-      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Open sidebar" }));
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: /open sidebar$/i }));
     } finally {
       window.history.replaceState(null, "", "/");
     }
@@ -174,7 +174,7 @@ describe("phone layout toggles", () => {
     try {
       await mount();
       seen.length = 0;
-      fireEvent.click(screen.getByRole("button", { name: "Open sidebar" }));
+      fireEvent.click(screen.getByRole("button", { name: /open sidebar$/i }));
       expect(seen.some((el) => el.matches('a.item[aria-current="page"]'))).toBe(true);
     } finally {
       Element.prototype.scrollIntoView = original;

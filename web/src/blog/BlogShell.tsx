@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { Children, cloneElement, isValidElement, useCallback, useEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
 import { AntaresMark } from "../brand/AntaresMark";
 import { SettingsDialog, type SettingsTab } from "../SettingsDialog";
 import { useDrawerFocus, restoreDialogFocus, isVisible } from "../focus";
@@ -9,6 +9,20 @@ import { useDrawerFocus, restoreDialogFocus, isVisible } from "../focus";
  * "Open sidebar" button opens (styles.css hides the rail until data-drawer="open"), as in Chat. The editor
  * collapses this rail: its own bar keeps "My posts" as the way back.
  */
+const withNotice = (children: ReactNode, notice: ReactNode): ReactNode =>
+  !notice
+    ? children
+    : Children.map(children, (child) =>
+        isValidElement<{ children?: ReactNode }>(child)
+          ? cloneElement(child as ReactElement<{ children?: ReactNode }>, undefined, (
+              <>
+                {notice}
+                {child.props.children}
+              </>
+            ))
+          : child,
+      );
+
 export function BlogShell({
   email,
   onNewPost,
@@ -38,6 +52,11 @@ export function BlogShell({
   const drawerCloseRef = useRef<HTMLButtonElement>(null);
   const drawerReturnRef = useRef(false);
   const menuToggleRef = useRef<HTMLButtonElement>(null);
+  const signOutAlertRef = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (!signOutError || !menuOpen || settings) return;
+    signOutAlertRef.current?.scrollIntoView?.({ block: "nearest" });
+  }, [signOutError, menuOpen, settings]);
   const closeDrawer = useCallback((refocus = false) => {
     drawerReturnRef.current = refocus;
     setDrawerOpen(false);
@@ -143,11 +162,12 @@ export function BlogShell({
               <button type="button" className="quiet" data-icon="logout" onClick={() => onSignOut()} disabled={signOutBusy} aria-busy={signOutBusy || undefined}>
                 {signOutBusy ? "Signing out…" : "Sign out"}
               </button>
+              {signOutError && !settings && menuOpen && <p ref={signOutAlertRef} className="notice" role="alert">{signOutError}</p>}
             </div>
-            {signOutError && !settings && <p className="notice" role="alert">{signOutError}</p>}
           </div>
         </header>
         <nav id="blog-rail" className="side" aria-label="Antares">
+          {signOutError && !settings && !menuOpen && drawerOpen && <p className="notice" role="alert">{signOutError}</p>}
           <button
             type="button"
             data-icon="plus"
@@ -211,7 +231,7 @@ export function BlogShell({
             </button>
           </div>
         </div>
-        {children}
+        {withNotice(children, signOutError && !settings && !menuOpen && !drawerOpen ? <p className="notice" role="alert">{signOutError}</p> : null)}
       </div>
       {settings && (
         <SettingsDialog

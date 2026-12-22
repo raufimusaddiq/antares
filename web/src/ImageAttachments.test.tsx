@@ -90,12 +90,15 @@ describe("ImageStrip", () => {
     );
     expect(screen.getAllByText("photo.png")).toHaveLength(2);
     expect(screen.getAllByText(/PNG · 2 KiB/)).toHaveLength(2);
+    expect(document.querySelectorAll('[data-media="detail"]')).toHaveLength(2);
     expect(screen.getByRole("progressbar").getAttribute("value")).toBe("0.3");
     expect(screen.getByRole("alert").textContent).toMatch(/Could not reach/);
     fireEvent.click(screen.getByRole("button", { name: "Retry photo.png" }));
     expect(onRetry).toHaveBeenCalledWith("b");
-    expect(screen.getAllByRole("button", { name: "Remove photo.png" })).toHaveLength(2);
-    fireEvent.click(screen.getAllByText("Remove")[0]);
+    const removes = screen.getAllByRole("button", { name: "Remove photo.png" });
+    expect(removes).toHaveLength(2);
+    for (const b of removes) expect(b.querySelector("svg")).toBeTruthy();
+    fireEvent.click(removes[0]);
     expect(onRemove).toHaveBeenCalledWith("a");
   });
 });

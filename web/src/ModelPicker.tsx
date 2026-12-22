@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { describeCode, describePrice, getChatModel, getModels, getModelVisibility, putChatModel, putModelVisibility, type ModelCatalog, type ModelChoice, type ModelEntry } from "./chatApi";
 import { grouped } from "./format";
 
@@ -43,13 +43,54 @@ export function ModelPicker({
   const loadFailed = listRead.kind === "failed" || (listRead.kind === "loading" && listRead.failedBefore);
   const [readTick, setReadTick] = useState(0);
   // The open picker floats over the conversation: Escape or a press outside it closes it, like the account menu.
+  const [open, setOpen] = useState(false);
   const box = useRef<HTMLDetailsElement | null>(null);
+  const place = useCallback(() => {
+    const d = box.current;
+    if (!d?.open) return;
+    const menu = d.querySelector<HTMLElement>(".model-menu");
+    const summary = d.querySelector<HTMLElement>("summary");
+    const composer = d.closest<HTMLElement>(".composer");
+    if (!menu || !summary || !composer) return;
+    const vv = window.visualViewport;
+    const vTop = vv ? vv.offsetTop : 0;
+    const vBottom = vv ? vv.offsetTop + vv.height : window.innerHeight;
+    const vLeft = vv ? vv.offsetLeft : 0;
+    const vRight = vv ? vv.offsetLeft + vv.width : window.innerWidth;
+    const sr = summary.getBoundingClientRect();
+    const cr = composer.getBoundingClientRect();
+    if (!sr.height && !cr.width) return;
+    const topbar = document.querySelector<HTMLElement>(".chat-topbar");
+    const topBound = Math.max(vTop, topbar ? topbar.getBoundingClientRect().bottom : vTop) + 8;
+    const clearance = 8;
+    const aboveBottom = sr.top - clearance;
+    const belowTop = sr.bottom + clearance;
+    const aboveSpace = Math.max(0, aboveBottom - topBound);
+    const belowSpace = Math.max(0, vBottom - clearance - belowTop);
+    const placeBelow = belowSpace > aboveSpace;
+    const maxHeight = Math.max(0, Math.min(30 * 16, placeBelow ? belowSpace : aboveSpace));
+    const width = Math.max(0, Math.min(cr.width, vRight - vLeft - clearance * 2));
+    const left = Math.min(Math.max(cr.left, vLeft + clearance), Math.max(vLeft + clearance, vRight - clearance - width));
+    Object.assign(menu.style, {
+      position: "fixed",
+      left: `${Math.round(left)}px`,
+      right: "auto",
+      bottom: "auto",
+      width: `${Math.round(width)}px`,
+      maxHeight: `${Math.floor(maxHeight)}px`,
+      top: "0px",
+    });
+    const height = menu.offsetHeight;
+    const top = placeBelow ? belowTop : Math.max(topBound, aboveBottom - height);
+    menu.style.top = `${Math.round(top)}px`;
+  }, []);
   useEffect(() => {
     const away = (e: Event) => {
       const d = box.current;
       if (!d?.open) return;
       if (e.type === "keydown" ? (e as KeyboardEvent).key !== "Escape" : d.contains(e.target as Node)) return;
       d.open = false;
+      setOpen(false);
       if (e.type === "keydown") d.querySelector("summary")?.focus();
     };
     document.addEventListener("pointerdown", away);
@@ -59,6 +100,41 @@ export function ModelPicker({
       document.removeEventListener("keydown", away);
     };
   }, []);
+  useLayoutEffect(() => {
+    if (open) place();
+  }, [open, place, catalog, query, showHidden, msg, choice]);
+  useEffect(() => {
+    if (!open) return;
+    const d = box.current;
+    const composer = d?.closest<HTMLElement>(".composer");
+    let frame = 0;
+    const schedule = () => {
+      if (frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        place();
+      });
+    };
+    place();
+    window.addEventListener("resize", schedule);
+    window.addEventListener("scroll", schedule, true);
+    window.visualViewport?.addEventListener("resize", schedule);
+    window.visualViewport?.addEventListener("scroll", schedule);
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(schedule) : null;
+    if (ro) {
+      if (composer) ro.observe(composer);
+      const menu = d?.querySelector(".model-menu");
+      if (menu) ro.observe(menu);
+    }
+    return () => {
+      if (frame) cancelAnimationFrame(frame);
+      window.removeEventListener("resize", schedule);
+      window.removeEventListener("scroll", schedule, true);
+      window.visualViewport?.removeEventListener("resize", schedule);
+      window.visualViewport?.removeEventListener("scroll", schedule);
+      ro?.disconnect();
+    };
+  }, [open, place]);
   // Only the newest catalogue request may answer: an older one that lands last must not replace it.
   const loadSeq = useRef(0);
 
@@ -234,19 +310,34 @@ export function ModelPicker({
   const current = catalog?.providers.flatMap((p) => p.models).find((m) => m.id === choice?.model);
 
   return (
-    <details ref={box} className="usage model-picker" onToggle={(e) => e.currentTarget.open && load(true)}>
-      <summary>
+    <details
+      ref={box}
+      className="usage model-picker"
+      onToggle={(e) => {
+        const next = e.currentTarget.open;
+        setOpen(next);
+        if (next) {
+          const menu = e.currentTarget.querySelector<HTMLElement>(".model-menu");
+          if (menu) menu.scrollTop = 0;
+          load(true);
+          place();
+        }
+      }}
+    >
+      <summary title={name || undefined}>
         {name ? (
           <>
             <span className="model-prefix">Model: </span>
-            {choice === null && catalog?.default ? (
-              <>
-                <span className="model-default-short">Default</span>
-                <span className="model-default-full">{name}</span>
-              </>
-            ) : (
-              name
-            )}
+            <span className="model-choice">
+              {choice === null && catalog?.default ? (
+                <>
+                  <span className="model-default-short">Default</span>
+                  <span className="model-default-full">{name}</span>
+                </>
+              ) : (
+                name
+              )}
+            </span>
           </>
         ) : (
           "Model"

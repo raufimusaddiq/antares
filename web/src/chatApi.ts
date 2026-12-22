@@ -576,9 +576,13 @@ export function describeHardLimits(u: ChatUsage): string {
 /** The one visible reason beside the composer for a hard block or a soft warning; empty when neither applies. */
 export function describeLimitNotice(u: ChatUsage): string {
   const hard = describeHardLimits(u);
+  if (hard) return `${hard}: new messages are refused.`;
   const warnings = u.spending?.warnings ?? [];
-  if (hard) return `${hard}: new messages are refused.${warnings.length ? ` Spending warning: ${warnings.join(" and ")} limit reached.` : ""}`;
-  return warnings.length ? `Spending warning: ${warnings.join(" and ")} limit reached. Messages still go through.` : "";
+  if (!warnings.length) return "";
+  const names = warnings.map((w) => (w === "daily" ? "daily" : w === "monthly" ? "monthly" : w));
+  const first = names[0].charAt(0).toUpperCase() + names[0].slice(1);
+  const which = names.length === 1 ? first : `${first} and ${names.slice(1).join(", ")}`;
+  return `${which} spending warning reached. Messages still go through.`;
 }
 
 /** The usage chip beside the composer (#164): lifetime use and context occupancy at a glance. Unknown stays unknown. */
@@ -667,13 +671,13 @@ export function describeSpending(s: Spending): string[] {
     return `about ${rp(w.spent)}` + (n > 0 ? `; minimum (${n} ${n === 1 ? "call has" : "calls have"} no known price and ${n === 1 ? "is" : "are"} not counted)` : "");
   };
   const lines = [`Estimated spend today (UTC): ${spent(s.day)}`, `Estimated spend this month: ${spent(s.month)}`];
-  if (s.dailySoft !== null) lines.push(`Daily warning at ${rp(s.dailySoft)}${s.warnings.includes("daily") ? ": reached (a warning only; messages still go through)" : ""}`);
-  if (s.monthlySoft !== null) lines.push(`Monthly warning at ${rp(s.monthlySoft)}${s.warnings.includes("monthly") ? ": reached (a warning only; messages still go through)" : ""}`);
+  if (s.dailySoft !== null) lines.push(`Daily warning at ${rp(s.dailySoft)}${s.warnings.includes("daily") ? ": reached" : ""}`);
+  if (s.monthlySoft !== null) lines.push(`Monthly warning at ${rp(s.monthlySoft)}${s.warnings.includes("monthly") ? ": reached" : ""}`);
   if (s.dailyHard !== null)
     lines.push(
       s.hardReached
-        ? `Daily spending limit of ${rp(s.dailyHard)} reached: new messages are refused until tomorrow (UTC) or until you raise or remove it. A reply already running finishes.`
-        : `Daily spending limit at ${rp(s.dailyHard)}: at the limit new messages are refused. It is an estimate, not a provider cap.`,
+        ? `Daily spending limit of ${rp(s.dailyHard)} reached: until tomorrow (UTC) or until you raise or remove it. A reply already running finishes.`
+        : `Daily spending limit at ${rp(s.dailyHard)}: an estimate, not a provider cap.`,
     );
   if (s.dailySoft === null && s.monthlySoft === null && s.dailyHard === null) lines.push("No spending limits set. They are optional.");
   return lines;

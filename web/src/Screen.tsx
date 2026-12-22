@@ -35,8 +35,7 @@ interface Copy {
   refresh?: boolean;
 }
 
-const LOGIN_ERROR =
-  "Sign-in did not complete. Google sign-in could not be verified, so you have not been signed in. Nothing was changed on your account. Try signing in again.";
+const LOGIN_ERROR = "We couldn’t verify your Google sign-in. Try again.";
 
 const COPY: Record<AccountState, Copy> = {
   PENDING: {
@@ -94,7 +93,7 @@ function copyFor(view: View): Copy {
     case "login":
       return { title: "Sign in", heading: "Sign in to Antares", message: "" };
     case "login-failed":
-      return { title: "Something went wrong", heading: "Sign in to Antares", message: "" };
+      return { title: "Sign-in did not complete", heading: "Sign-in did not complete", message: "" };
     case "expired":
       return { title: "Session expired", heading: "Sign in to Antares", message: "" };
     case "unreachable":
@@ -131,11 +130,9 @@ export function Screen({ view, onRefresh, onSignOut, signOutMessage = "", refres
   // waiting, refused and suspended screens. Not the screens that mean "the service is broken": there is nothing to read from them.
   const blog = loginLike || (account !== null && ["PENDING", "REJECTED", "SUSPENDED"].includes(account.state));
   const alert =
-    view.screen === "login-failed"
-      ? LOGIN_ERROR
-      : view.screen === "expired"
-        ? ["Session expired. Sign in again.", signOutMessage].filter(Boolean).join(" ")
-        : signOutMessage;
+    view.screen === "expired"
+      ? ["Session expired. Sign in again.", signOutMessage].filter(Boolean).join(" ")
+      : signOutMessage;
   const identity = account
     ? `Signed in as ${account.displayName ? `${account.displayName} · ` : ""}${account.email}${account.requestedAt ? ` · Requested ${formatDay(account.requestedAt)}` : ""}`
     : "";
@@ -159,13 +156,20 @@ export function Screen({ view, onRefresh, onSignOut, signOutMessage = "", refres
         )}
       </header>
       <main className="entry-main" aria-busy={loading || undefined}>
-        <div className={account?.state === "PENDING" ? "welcome waiting" : "welcome"}>
+        <div className={["welcome", account?.state === "PENDING" ? "waiting" : "", view.screen === "login-failed" ? "failed" : ""].filter(Boolean).join(" ")}>
           {!loading && <AntaresSky className="sky" />}
           <h1>{c.heading}</h1>
-          {loading ? null : loginLike ? (
-            <p className="intro">
-              Private AI chat. <span>New accounts need approval.</span>
+          {!loading && view.screen === "login-failed" && (
+            <p className="entry-alert" role="alert">
+              {LOGIN_ERROR}
             </p>
+          )}
+          {loading ? null : loginLike ? (
+            view.screen === "login-failed" ? null : (
+              <p className="intro">
+                Private AI chat. <span>New accounts need approval.</span>
+              </p>
+            )
           ) : (
             <p className="intro">{c.message}</p>
           )}

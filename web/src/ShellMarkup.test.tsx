@@ -52,7 +52,7 @@ describe("shell markup", () => {
   it("keeps every icon decorative: the buttons are named by their text", async () => {
     render(<Chat email="a@example.test" onSignOut={() => {}} />);
     await waitFor(() => expect(screen.queryByText("Loading…")).toBeNull());
-    for (const name of ["New chat", "Menu", "Sign out"]) expect(screen.getByRole("button", { name })).toBeTruthy();
+    for (const name of ["New chat", "Menu", "Sign out"]) expect(screen.getAllByRole("button", { name }).length).toBeGreaterThan(0);
     expect(screen.getByRole("searchbox", { name: "Search conversations" })).toBeTruthy();
     for (const el of document.querySelectorAll("[data-icon]")) expect((el.textContent ?? "").trim().length, el.outerHTML.slice(0, 80)).toBeGreaterThan(0);
   });

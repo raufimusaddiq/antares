@@ -41,7 +41,7 @@ export function WritingRulesCard({ rules, onChanged, save = setWritingRules }: {
       )}
       {rules.warning === "not_applied" && (
         <p className="notice" role="alert">
-          ⚠ The rules were not applied to {c.notApplied} {c.notApplied === 1 ? "run" : "runs"} since this feature shipped.
+          The rules were not applied to {c.notApplied} {c.notApplied === 1 ? "run" : "runs"} since this feature shipped.
         </p>
       )}
       <p className="label">Last 24 hours · chat and post-check runs</p>

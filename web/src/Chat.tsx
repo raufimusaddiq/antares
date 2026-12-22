@@ -128,6 +128,27 @@ function topbarStatus(run: LiveRun | null): string {
   }
 }
 
+/** Decorative strokes for the four built-in starter prompts only; personal templates stay plain. */
+function StarterGlyph({ id }: { id: string }) {
+  const paths: Record<string, ReactNode> = {
+    "s-compare": <path d="M4 8h14M14 4l4 4-4 4M20 16H6M10 12l-4 4 4 4" />,
+    "s-draft": (
+      <>
+        <path d="M4 20h4L18.5 9.5a2.121 2.121 0 0 0-3-3L5 17v3z" />
+        <path d="M13.5 7.5l3 3" />
+      </>
+    ),
+    "s-debug": <path d="M8 7l-5 5 5 5M16 7l5 5-5 5M14 4l-4 16" />,
+    "s-viz": <path d="M4 20V10M10 20V4M16 20v-7M3 20h18" />,
+  };
+  if (!paths[id]) return null;
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+      {paths[id]}
+    </svg>
+  );
+}
+
 /** The read of the next older page of a conversation. */
 type OlderPage = { kind: "idle" } | { kind: "loading" } | { kind: "failed"; message: string };
 
@@ -278,7 +299,9 @@ export function TurnControls({
     <div className="turn-controls" role="group" aria-label="Turn controls" data-latest={latest ? "true" : undefined}>
       {copyText && (
         <button type="button" className="quiet" data-control="copy" data-icon="copy" onClick={() => void onCopy()}>
-          {copied === "copied" ? "Copied" : copied === "failed" ? "Copy failed" : "Copy"}
+          <span className={copied === "idle" ? "turn-copy-label" : undefined}>
+            {copied === "copied" ? "Copied" : copied === "failed" ? "Copy failed" : "Copy"}
+          </span>
         </button>
       )}
       {reuse && (
@@ -729,22 +752,24 @@ export function Composer(props: { value: string; busy: boolean; onChange: (v: st
         </div>
         <div className="composer-bar-right">
           {props.toolsRight}
-          {steer?.available && (
-            <button type="button" data-intent="steer" onClick={steer.onSteer} disabled={empty || blocked || steer.note === "sending"} aria-describedby="steer-note">
-              <span className="btn-label">Steer</span>
+          <div className="composer-send-group">
+            {steer?.available && (
+              <button type="button" data-intent="steer" onClick={steer.onSteer} disabled={empty || blocked || steer.note === "sending"} aria-describedby="steer-note">
+                <span className="btn-label">Steer</span>
+              </button>
+            )}
+            {queue && (
+              <button type="button" data-intent="queue" onClick={queue.onQueue} disabled={empty || blocked}>
+                <span className="btn-label">Queue</span>
+              </button>
+            )}
+            <button type="submit" disabled={empty || props.busy || blocked}>
+              <span className="btn-label">Send</span>
+              <svg className="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                <path d="M5 12h14M13 6l6 6-6 6" />
+              </svg>
             </button>
-          )}
-          {queue && (
-            <button type="button" data-intent="queue" onClick={queue.onQueue} disabled={empty || blocked}>
-              <span className="btn-label">Queue</span>
-            </button>
-          )}
-          <button type="submit" disabled={empty || props.busy || blocked}>
-            <span className="btn-label">Send</span>
-            <svg className="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-              <path d="M5 12h14M13 6l6 6-6 6" />
-            </svg>
-          </button>
+          </div>
         </div>
       </div>
       {blocked && (
@@ -878,7 +903,12 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
   // per-chat options are behind their toggle on a phone only. Both stay one tap away.
   const [menuOpen, setMenuOpen] = useState(false);
   const menuToggleRef = useRef<HTMLButtonElement>(null);
+  const signOutAlertRef = useRef<HTMLParagraphElement>(null);
   const [settings, setSettings] = useState<SettingsTab | null>(() => settingsFromSearch(window.location.search));
+  useEffect(() => {
+    if (!signOutError || settings || (!menuOpen && !drawerOpen)) return;
+    signOutAlertRef.current?.scrollIntoView?.({ block: "nearest" });
+  }, [signOutError, menuOpen, drawerOpen, settings]);
   const settingsRef = useRef<SettingsTab | null>(settings);
   settingsRef.current = settings;
   const settingsReturnRef = useRef<HTMLElement | null>(null);
@@ -1880,10 +1910,11 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
             }}
           />
   );
+  const builtInStarters = ownTemplates.length === 0;
   const startersList = (
         <ul className="starters" aria-label={ownTemplates.length > 0 ? "Your templates" : "Starter prompts"}>
           {(ownTemplates.length > 0
-            ? ownTemplates.map((t) => ({ id: t.id, name: t.name, body: t.body }))
+            ? ownTemplates.slice(0, 4).map((t) => ({ id: t.id, name: t.name, body: t.body }))
             : [
                 { id: "s-compare", name: "Compare options", body: "Compare the trade-offs, performance, and cost of " },
                 { id: "s-draft", name: "Tighten a draft", body: "Tighten and improve the clarity of this draft:\n\n" },
@@ -1893,6 +1924,7 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
           ).map((t) => (
             <li key={t.id}>
               <button type="button" className="quiet" onClick={() => reuseText(t.body)}>
+                {builtInStarters && <StarterGlyph id={t.id} />}
                 {t.name}
               </button>
             </li>
@@ -2058,12 +2090,13 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
             <button type="button" className="quiet" data-icon="logout" disabled={signOutBusy} aria-busy={signOutBusy || undefined} onClick={() => onSignOut()}>
               {signOutBusy ? "Signing out…" : "Sign out"}
             </button>
+            {signOutError && !settingsTab && menuOpen && <p ref={signOutAlertRef} className="notice" role="alert">{signOutError}</p>}
           </div>
-          {signOutError && !settingsTab && <p className="notice" role="alert">{signOutError}</p>}
         </div>
       </header>
       {settingsTab && <SettingsDialog tab={settingsTab} jobs={jobsTab} onClose={closeSettings} onTab={chooseSettingsTab} onSignOutEverywhere={() => onSignOut(true)} signOutBusy={signOutBusy} signOutError={signOutError} />}
       <nav id="chat-rail" className="side" aria-label="Conversations">
+        {signOutError && !settingsTab && !menuOpen && drawerOpen && <p ref={signOutAlertRef} className="notice" role="alert">{signOutError}</p>}
         <button type="button" data-icon="plus" onClick={() => void startChat()}>
           New chat
         </button>
@@ -2121,8 +2154,8 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
               ref={drawerTriggerRef}
               type="button"
               className="quiet mobile-drawer-open"
-              aria-label="Open sidebar"
-              title="Open sidebar"
+              aria-label={empty ? "Chats — open sidebar" : "Open sidebar"}
+              title={empty ? "Chats — open sidebar" : "Open sidebar"}
               aria-expanded={drawerOpen}
               aria-controls="chat-rail"
               onClick={() => setDrawerOpen(true)}
@@ -2130,6 +2163,7 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
               <svg className="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
                 <path d="M4 6h16M4 12h16M4 18h16" />
               </svg>
+              {empty && <span className="btn-label">Chats</span>}
             </button>
             {sidebarCollapsed && (
               <button
@@ -2147,26 +2181,25 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
                 </svg>
               </button>
             )}
-            {empty ? (
-              <span className="chat-topbar-title">{currentTitle}</span>
-            ) : (
-              <h1 className="chat-topbar-title">{currentTitle}</h1>
-            )}
+            {!empty && <h1 className="chat-topbar-title">{currentTitle}</h1>}
           </div>
           <div className="chat-topbar-actions">
-            <span className="chat-topbar-status" aria-hidden="true" data-phase={run?.phase ?? "idle"}>
-              {topbarStatus(run)}
-            </span>
+            {(!empty || topbarStatus(run) !== "Ready") && (
+              <span className="chat-topbar-status" aria-hidden="true" data-phase={run?.phase ?? "idle"}>
+                {topbarStatus(run)}
+              </span>
+            )}
             <button
               type="button"
               className="quiet mobile-new-chat"
-              aria-label="Start new chat"
+              aria-label={empty ? "New chat" : "Start new chat"}
               title="New chat"
               onClick={() => void startChat()}
             >
               <svg className="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
                 <path d="M12 5v14M5 12h14" />
               </svg>
+              {empty && <span className="btn-label">New chat</span>}
             </button>
           </div>
         </div>
@@ -2175,6 +2208,7 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
             {banner}
           </p>
         )}
+        {signOutError && !settingsTab && !menuOpen && !drawerOpen && <p className="notice" role="alert">{signOutError}</p>}
         {turnsError && (
           <p className="notice" role="alert">
             History unavailable: {turnsError}

@@ -14,7 +14,7 @@ it.each(["M", "Â"])("reaches the composer with Alt+Shift+M (key %s) outside fie
   render(<Chat email="test@example.test" onSignOut={() => {}} />);
   await screen.findByText("No conversations yet.");
   const composer = screen.getByRole("textbox", { name: "Message" });
-  const newChat = screen.getByRole("button", { name: "New chat" });
+  const newChat = screen.getAllByRole("button", { name: "New chat" })[0];
   newChat.focus();
   const shortcut = { key, code: "KeyM", altKey: true, shiftKey: true };
   expect(fireEvent.keyDown(newChat, shortcut)).toBe(false);

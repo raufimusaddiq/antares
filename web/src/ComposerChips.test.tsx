@@ -139,7 +139,7 @@ describe("limits, usage and meters (#152, #151)", () => {
     render(<Chat email="a@example.test" onSignOut={() => {}} />);
     fireEvent.click(await screen.findByRole("link", { name: "Talk" }));
     await waitFor(() => expect(document.querySelector(".limit-notice")).toBeTruthy());
-    expect(document.querySelector(".limit-notice")!.textContent).toBe("Spending warning: daily limit reached. Messages still go through.");
+    expect(document.querySelector(".limit-notice")!.textContent).toBe("Daily spending warning reached. Messages still go through.");
     expect(document.getElementById("chat-extras")!.classList.contains("open")).toBe(false);
     expect(screen.getByRole("button", { name: "Spending warning: daily limit reached" })).toBeTruthy();
   });
