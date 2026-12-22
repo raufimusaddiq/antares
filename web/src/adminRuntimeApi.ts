@@ -27,6 +27,9 @@ export interface RuntimeStatus {
   imageId: string;
   digest: string;
   createdAt: string;
+  latestDigest: string;
+  latestCheckedAt: string;
+  updateAvailable: boolean | null;
   containers: RuntimeContainerSummary | null;
   tenants: RuntimeTenantCounts;
   lastUpdate?: RuntimeLastUpdate;
@@ -87,6 +90,8 @@ export function parseRuntimeStatus(v: unknown): RuntimeStatus | null {
   const rawLastUpdate = o.lastUpdate;
   const lastUpdate = rawLastUpdate === undefined || rawLastUpdate === null ? undefined : parseLastUpdate(rawLastUpdate);
   if (rawLastUpdate !== undefined && rawLastUpdate !== null && lastUpdate === null) return null;
+  const rawAvailability = o.updateAvailable;
+  if (rawAvailability !== undefined && rawAvailability !== null && typeof rawAvailability !== "boolean") return null;
   return {
     state,
     pullTarget: str(o.pullTarget),
@@ -94,6 +99,9 @@ export function parseRuntimeStatus(v: unknown): RuntimeStatus | null {
     imageId: str(o.imageId),
     digest: str(o.digest),
     createdAt: str(o.createdAt),
+    latestDigest: str(o.latestDigest),
+    latestCheckedAt: str(o.latestCheckedAt),
+    updateAvailable: typeof rawAvailability === "boolean" ? rawAvailability : null,
     containers,
     tenants,
     ...(lastUpdate ? { lastUpdate } : {}),

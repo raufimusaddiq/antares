@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { RuntimeUpdateCard } from "./AdminRuntime";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { RuntimeUpdateCard, useRuntimeStatus } from "./AdminRuntime";
 import { parseRuntimeStatus, parseRuntimeUpdateResult, type RuntimeStatus } from "./adminRuntimeApi";
 
 afterEach(() => {
@@ -16,6 +16,9 @@ const okStatus = (over: Partial<RuntimeStatus> = {}): RuntimeStatus => ({
   imageId: "sha256:111122223333444455556666",
   digest: "ghcr.io/example/runtime@sha256:0123456789abcdef0123456789abcdef",
   createdAt: "2026-12-07T10:00:00Z",
+  latestDigest: "sha256:0123456789abcdef0123456789abcdef",
+  latestCheckedAt: "2026-12-07T10:05:00Z",
+  updateAvailable: false,
   containers: { total: 4, running: 4, upToDate: 4, outdated: 0 },
   tenants: { ready: 4, configuring: 0, failed: 0, unprovisioned: 1 },
   ...over,
@@ -46,6 +49,20 @@ describe("Assistant runtime parsers", () => {
       )?.lastUpdate
     ).toMatchObject({ outcome: "failed", reason: "check_failed" });
     expect(parseRuntimeStatus({ ...okStatus(), lastUpdate: { at: "x", outcome: "nope", reason: "x" } })).toBeNull();
+    expect(parseRuntimeStatus(okStatus({ updateAvailable: true }))?.updateAvailable).toBe(true);
+    expect(parseRuntimeStatus({ ...okStatus(), updateAvailable: "yes" })).toBeNull();
+    const legacy = parseRuntimeStatus({
+      state: "OK",
+      pullTarget: "ghcr.io/example/runtime:latest",
+      activeImage: "ghcr.io/example/runtime@sha256:0123456789abcdef0123456789abcdef",
+      imageId: "sha256:111122223333444455556666",
+      digest: "ghcr.io/example/runtime@sha256:0123456789abcdef0123456789abcdef",
+      createdAt: "2026-12-07T10:00:00Z",
+      containers: { total: 4, running: 4, upToDate: 4, outdated: 0 },
+      tenants: { ready: 4, configuring: 0, failed: 0, unprovisioned: 1 },
+    });
+    expect(legacy?.updateAvailable).toBeNull();
+    expect(legacy?.latestDigest).toBe("");
   });
 });
 
@@ -166,9 +183,142 @@ describe("RuntimeUpdateCard", () => {
     expect(screen.getByText("—/4")).toBeTruthy();
   });
 
+  it("shows New version available when the registry digest differs and the not-checked badge when unknown", () => {
+    const { rerender } = render(<RuntimeUpdateCard status={okStatus({ updateAvailable: true })} onRefresh={() => {}} />);
+    expect(screen.getByText("New version available")).toBeTruthy();
+    expect(screen.queryByText("Up to date")).toBeNull();
+
+    rerender(<RuntimeUpdateCard status={okStatus({ updateAvailable: null })} onRefresh={() => {}} />);
+    expect(screen.getByText("Latest not checked")).toBeTruthy();
+    expect(screen.queryByText("Up to date")).toBeNull();
+
+    rerender(
+      <RuntimeUpdateCard
+        status={
+          parseRuntimeStatus({
+            state: "OK",
+            pullTarget: "ghcr.io/example/runtime:latest",
+            activeImage: "ghcr.io/example/runtime@sha256:0123456789abcdef0123456789abcdef",
+            imageId: "sha256:111122223333444455556666",
+            digest: "ghcr.io/example/runtime@sha256:0123456789abcdef0123456789abcdef",
+            createdAt: "2026-12-07T10:00:00Z",
+            containers: { total: 4, running: 4, upToDate: 4, outdated: 0 },
+            tenants: { ready: 4, configuring: 0, failed: 0, unprovisioned: 1 },
+          })!
+        }
+        onRefresh={() => {}}
+      />
+    );
+    expect(screen.getByText("Latest not checked")).toBeTruthy();
+  });
+
   it("explains a missing provisioner configuration", () => {
     render(<RuntimeUpdateCard status={okStatus({ state: "NOT_CONFIGURED", containers: null })} onRefresh={() => {}} />);
     expect(screen.getByText("Not configured")).toBeTruthy();
     expect(screen.getByRole("status").textContent).toContain("not configured");
+  });
+});
+
+function RuntimeHarness() {
+  const { state, ownUpdating, reload } = useRuntimeStatus();
+  if (state.kind === "loading") return <p role="status">Loading runtime</p>;
+  if (state.kind === "forbidden") return <p role="alert">Forbidden</p>;
+  if (state.kind === "error") return <p role="alert">{state.message}</p>;
+  return (
+    <RuntimeUpdateCard
+      status={state.value}
+      onRefresh={() => reload()}
+      onUpdateSuccess={() => reload(true)}
+      ownUpdating={ownUpdating}
+    />
+  );
+}
+
+const updateResult = {
+  pullTarget: "ghcr.io/example/runtime:latest",
+  activeImage: "ghcr.io/example/runtime@sha256:newdigest",
+  imageId: "sha256:99998888777766665555",
+  digest: "ghcr.io/example/runtime@sha256:newdigest",
+  createdAt: "2026-12-07T12:00:00Z",
+  updated: true,
+  reverifying: 4,
+};
+
+const jsonResponse = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+
+describe("RuntimeUpdateCard after Update", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("keeps the card and retries every 5 s while the admin's own account is updating", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let gets = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        if ((init?.method ?? "GET") === "POST") return jsonResponse(updateResult);
+        gets++;
+        if (gets === 1) return jsonResponse(okStatus());
+        if (gets === 2) return jsonResponse({ error: { code: "TENANT_NOT_READY", message: "Your workspace is not ready" } }, 409);
+        return jsonResponse(okStatus({ updateAvailable: true }));
+      })
+    );
+    render(<RuntimeHarness />);
+    await waitFor(() => expect(screen.getByText("Up to date")).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "Update all containers" }));
+    await waitFor(() => expect(gets).toBe(2));
+    expect(screen.getByRole("heading", { name: "Assistant runtime" })).toBeTruthy();
+    expect(screen.getByText(/Your own account is updating too/)).toBeTruthy();
+    expect(screen.queryByText(/Sign in again/)).toBeNull();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000);
+    });
+    await waitFor(() => expect(gets).toBe(3));
+    await waitFor(() => expect(screen.getByText("New version available")).toBeTruthy());
+    expect(screen.queryByText(/Your own account is updating too/)).toBeNull();
+  });
+
+  it("shows the normal error after five minutes of TENANT_NOT_READY", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let gets = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        if ((init?.method ?? "GET") === "POST") return jsonResponse(updateResult);
+        gets++;
+        if (gets === 1) return jsonResponse(okStatus());
+        return jsonResponse({ error: { code: "TENANT_NOT_READY", message: "Your workspace is not ready" } }, 409);
+      })
+    );
+    render(<RuntimeHarness />);
+    await waitFor(() => expect(screen.getByText("Up to date")).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "Update all containers" }));
+    await waitFor(() => expect(gets).toBe(2));
+    expect(screen.getByText(/Your own account is updating too/)).toBeTruthy();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5 * 60 * 1000 + 1000);
+    });
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("Sign in again"));
+    expect(screen.queryByRole("heading", { name: "Assistant runtime" })).toBeNull();
+  });
+
+  it("any other failure behaves as today", async () => {
+    let gets = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        if ((init?.method ?? "GET") === "POST") return jsonResponse(updateResult);
+        gets++;
+        if (gets === 1) return jsonResponse(okStatus());
+        return jsonResponse({ error: { code: "PROVISIONER_FAILED", message: "boom" } }, 502);
+      })
+    );
+    render(<RuntimeHarness />);
+    await waitFor(() => expect(screen.getByText("Up to date")).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "Update all containers" }));
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("Could not pull the latest assistant runtime image"));
   });
 });

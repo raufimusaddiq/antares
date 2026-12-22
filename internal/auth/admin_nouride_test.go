@@ -45,6 +45,8 @@ func (f *fakeTenants) Kick(userID string) {
 	f.mu.Unlock()
 }
 
+func boolPtr(v bool) *bool { return &v }
+
 func TestAdminNourideUpdateGuardsAndStates(t *testing.T) {
 	h := newHarness(t)
 	admin := h.userIn("adm", "APPROVED", "READY", "ADMIN", true)
@@ -127,13 +129,16 @@ func TestAdminNourideUpdateSuccessRequeuesAndKicks(t *testing.T) {
 	h.a.tenants = ft
 	h.a.nourideUpdater = &fakeNourideUpdater{
 		status: nouride.ImageStatus{
-			PullTarget:  "ghcr.io/nouverse/nouride:latest",
-			ActiveImage: "ghcr.io/nouverse/nouride@sha256:old",
-			ImageID:     "sha256:old",
-			Digest:      "ghcr.io/nouverse/nouride@sha256:old",
-			CreatedAt:   "2026-12-01T00:00:00Z",
-			Containers:  nouride.ContainerSummary{Total: 2, Running: 2, UpToDate: 2, Outdated: 0},
-			LastUpdate:  &nouride.LastUpdate{At: "2026-12-01T00:00:00Z", Outcome: "failed", Reason: "check_failed"},
+			PullTarget:      "ghcr.io/nouverse/nouride:latest",
+			ActiveImage:     "ghcr.io/nouverse/nouride@sha256:old",
+			ImageID:         "sha256:old",
+			Digest:          "ghcr.io/nouverse/nouride@sha256:old",
+			CreatedAt:       "2026-12-01T00:00:00Z",
+			LatestDigest:    "sha256:newest",
+			LatestCheckedAt: "2026-12-02T00:00:00Z",
+			UpdateAvailable: boolPtr(true),
+			Containers:      nouride.ContainerSummary{Total: 2, Running: 2, UpToDate: 2, Outdated: 0},
+			LastUpdate:      &nouride.LastUpdate{At: "2026-12-01T00:00:00Z", Outcome: "failed", Reason: "check_failed"},
 		},
 		pull: nouride.ImageUpdateResult{
 			PullTarget:  "ghcr.io/nouverse/nouride:latest",
@@ -156,6 +161,9 @@ func TestAdminNourideUpdateSuccessRequeuesAndKicks(t *testing.T) {
 	}
 	if st.LastUpdate == nil || st.LastUpdate.Outcome != "failed" || st.LastUpdate.Reason != "check_failed" {
 		t.Fatalf("unexpected lastUpdate passthrough: %+v", st.LastUpdate)
+	}
+	if st.LatestDigest != "sha256:newest" || st.LatestCheckedAt != "2026-12-02T00:00:00Z" || st.UpdateAvailable == nil || !*st.UpdateAvailable {
+		t.Fatalf("unexpected latest state passthrough: %+v", st)
 	}
 
 	w = admin.send("POST", "/api/admin/runtime-update", `{}`, sameOriginHdr)

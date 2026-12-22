@@ -28,8 +28,7 @@ import {
 import { getCapabilities, type Inventory } from "./chatApi";
 import { WritingRulesCard } from "./AdminWriting";
 import { getWritingRules } from "./adminWritingApi";
-import { RuntimeUpdateCard } from "./AdminRuntime";
-import { getRuntimeStatus } from "./adminRuntimeApi";
+import { RuntimeUpdateCard, useRuntimeStatus } from "./AdminRuntime";
 import { userPath, type AdminRoute } from "./route";
 import { AdminPostScreen, AdminPostsScreen } from "./AdminPosts";
 import { AdminModelsScreen } from "./AdminModels";
@@ -826,7 +825,7 @@ export function CapabilitiesScreen() {
   const [tools, reloadTools] = useLoad((s) => getToolPolicy(s), "tool-policy");
   const [media, reloadMedia] = useLoad((s) => getMediaModels(s), "media-models");
   const [writing, reloadWriting] = useLoad((s) => getWritingRules(s), "writing-rules");
-  const [runtime, reloadRuntime] = useLoad((s) => getRuntimeStatus(s), "runtime-update");
+  const { state: runtime, ownUpdating: runtimeOwnUpdating, reload: reloadRuntime } = useRuntimeStatus();
   return (
     <section aria-labelledby="caps-page-h">
       <h1 id="caps-page-h">Capabilities</h1>
@@ -834,9 +833,14 @@ export function CapabilitiesScreen() {
       {runtime.kind === "loading" ? (
         <Loading what="Assistant runtime" />
       ) : runtime.kind === "forbidden" ? null : runtime.kind === "error" ? (
-        <Problem message={runtime.message} onRetry={reloadRuntime} />
+        <Problem message={runtime.message} onRetry={() => reloadRuntime()} />
       ) : (
-        <RuntimeUpdateCard status={runtime.value} onRefresh={reloadRuntime} />
+        <RuntimeUpdateCard
+          status={runtime.value}
+          onRefresh={() => reloadRuntime()}
+          onUpdateSuccess={() => reloadRuntime(true)}
+          ownUpdating={runtimeOwnUpdating}
+        />
       )}
       {writing.kind === "loading" ? (
         <Loading what="Writing rules" />

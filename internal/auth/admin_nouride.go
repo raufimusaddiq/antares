@@ -12,15 +12,18 @@ import (
 )
 
 type adminNourideStatusView struct {
-	State       string                    `json:"state"` // OK, NOT_CONFIGURED, UNSUPPORTED, UNAVAILABLE
-	PullTarget  string                    `json:"pullTarget,omitempty"`
-	ActiveImage string                    `json:"activeImage,omitempty"`
-	ImageID     string                    `json:"imageId,omitempty"`
-	Digest      string                    `json:"digest,omitempty"`
-	CreatedAt   string                    `json:"createdAt,omitempty"`
-	Containers  *nouride.ContainerSummary `json:"containers,omitempty"`
-	Tenants     store.TenantCounts        `json:"tenants"`
-	LastUpdate  *nouride.LastUpdate       `json:"lastUpdate,omitempty"`
+	State           string                    `json:"state"` // OK, NOT_CONFIGURED, UNSUPPORTED, UNAVAILABLE
+	PullTarget      string                    `json:"pullTarget,omitempty"`
+	ActiveImage     string                    `json:"activeImage,omitempty"`
+	ImageID         string                    `json:"imageId,omitempty"`
+	Digest          string                    `json:"digest,omitempty"`
+	CreatedAt       string                    `json:"createdAt,omitempty"`
+	LatestDigest    string                    `json:"latestDigest,omitempty"`
+	LatestCheckedAt string                    `json:"latestCheckedAt,omitempty"`
+	UpdateAvailable *bool                     `json:"updateAvailable"`
+	Containers      *nouride.ContainerSummary `json:"containers,omitempty"`
+	Tenants         store.TenantCounts        `json:"tenants"`
+	LastUpdate      *nouride.LastUpdate       `json:"lastUpdate,omitempty"`
 }
 
 type adminNourideUpdateView struct {
@@ -63,6 +66,9 @@ func (a *Auth) adminNourideStatus(w http.ResponseWriter, r *http.Request) {
 	v.ImageID = st.ImageID
 	v.Digest = st.Digest
 	v.CreatedAt = st.CreatedAt
+	v.LatestDigest = st.LatestDigest
+	v.LatestCheckedAt = st.LatestCheckedAt
+	v.UpdateAvailable = st.UpdateAvailable
 	v.Containers = &st.Containers
 	v.LastUpdate = st.LastUpdate
 	writeJSON(w, http.StatusOK, v)

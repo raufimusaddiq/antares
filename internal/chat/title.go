@@ -59,6 +59,18 @@ func (m *TitleModel) Title(ctx context.Context, first string) (string, error) {
 	return m.complete(ctx, titleInstruction, "<message>\n"+first+"\n</message>\nTitle:", 2048)
 }
 
+type tenantSlugKey struct{}
+
+// withTenant labels a title or summary model call with the user's tenant slug. A missing slug or a
+// lookup failure leaves the call unlabelled; it still runs.
+func (s *Service) withTenant(ctx context.Context, userID string) context.Context {
+	slug, err := store.TenantProfile(ctx, s.db, userID)
+	if err != nil || slug == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, tenantSlugKey{}, slug)
+}
+
 // complete sends one system and one user message and returns the reply's text.
 func (m *TitleModel) complete(ctx context.Context, system, prompt string, maxTokens int) (string, error) {
 	model := m.Model
@@ -81,6 +93,9 @@ func (m *TitleModel) complete(ctx context.Context, system, prompt string, maxTok
 	}
 	req.Header.Set("Authorization", "Bearer "+m.Key)
 	req.Header.Set("Content-Type", "application/json")
+	if slug, _ := ctx.Value(tenantSlugKey{}).(string); slug != "" {
+		req.Header.Set("x-tenant", slug)
+	}
 	hc := m.Client
 	if hc == nil {
 		hc = &http.Client{Timeout: summaryBudget}
@@ -177,6 +192,7 @@ func (s *Service) autoTitle(userID, chatID, first string) {
 		}()
 		ctx, cancel := context.WithTimeout(s.base, titleBudget)
 		defer cancel()
+		ctx = s.withTenant(ctx, userID)
 		c, err := store.GetChat(ctx, s.db, userID, chatID)
 		if err != nil || c.Title != "" {
 			return

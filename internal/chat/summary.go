@@ -78,8 +78,10 @@ func (s *Service) summarizeTurn(w http.ResponseWriter, r *http.Request) {
 	}
 	summary := ""
 	if s.summarizer != nil {
+		uid, _ := user(r)
 		ctx, cancel := context.WithTimeout(r.Context(), summaryBudget)
 		defer cancel()
+		ctx = s.withTenant(ctx, uid)
 		text, err := s.summarizer.Summary(ctx, question, all[i].Text)
 		if err != nil {
 			log.Printf("chat: summary: %v", err)
