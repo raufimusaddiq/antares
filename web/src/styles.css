@@ -976,7 +976,7 @@ textarea:where(:not(.openui-root *)) { font-family: var(--font-ui); font-size: v
 .memory-panel summary { cursor: pointer; }
 .memory-panel h3 { margin: 0.75rem 0 0.25rem; font-size: var(--fs-body); }
 .memory-panel textarea { width: 100%; min-height: 5rem; }
-.skills { list-style: none; margin: 0.5rem 0; padding: 0; display: grid; gap: 0.5rem; max-height: 16rem; overflow-y: auto; }
+.skills { list-style: none; margin: 0.5rem 0; padding: 0; display: grid; gap: 0.5rem; min-width: 0; }
 .skills p { margin: 0.125rem 0 0; }
 .memory-panel h4 { margin: 0.625rem 0 0.25rem; font-size: var(--fs-body-sm); }
 /* #248 memory entries: the assistant's own text, kept as written (line breaks included). */
@@ -985,10 +985,11 @@ textarea:where(:not(.openui-root *)) { font-family: var(--font-ui); font-size: v
 .memory-editor .actions { display: flex; gap: 0.5rem; }
 .memory-episodes { list-style: none; margin: 0.25rem 0 0.5rem; padding: 0; display: grid; gap: 0.375rem; }
 .memory-episodes li { display: flex; align-items: flex-start; justify-content: space-between; gap: 0.5rem; padding: 0.375rem 0.625rem; border: 1px solid var(--hair); border-radius: var(--r-sm); background: var(--canvas); }
-.skill-row { display: grid; gap: 0.25rem; }
+.skill-row { display: grid; gap: 0.25rem; min-width: 0; overflow-wrap: anywhere; }
 .skill-row[data-unavailable="true"] { opacity: 0.78; }
-.skill-head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
-.skill-req { font-size: 0.85em; }
+.skill-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 0.25rem 0.5rem; min-width: 0; }
+.skill-head > div { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.skill-req { font-size: 0.85em; overflow-wrap: anywhere; }
 
 /* Knowledge base in Settings. */
 .knowledge-panel summary { cursor: pointer; }
@@ -997,16 +998,20 @@ textarea:where(:not(.openui-root *)) { font-family: var(--font-ui); font-size: v
 .knowledge-panel textarea { width: 100%; min-height: 4rem; }
 .knowledge-search { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0.5rem; margin: 0.5rem 0; }
 .knowledge-hits ul, .knowledge-collections, .knowledge-docs ul { list-style: none; margin: 0.375rem 0; padding: 0; display: grid; gap: 0.5rem; }
-.knowledge-hits li, .knowledge-collections > li { padding: 0.5rem 0.625rem; border: 1px solid var(--hair); border-radius: var(--r-sm); background: var(--canvas); }
-.knowledge-col-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 0.5rem; }
+.knowledge-hits li, .knowledge-collections > li { padding: 0.5rem 0.625rem; border: 1px solid var(--hair); border-radius: var(--r-sm); background: var(--canvas); overflow-wrap: anywhere; }
+.knowledge-col-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 0.5rem; }
+.knowledge-col-head > div:first-child { flex: 1 1 12rem; min-width: 0; overflow-wrap: anywhere; }
 .knowledge-col-head .actions { display: flex; flex-wrap: wrap; gap: 0.25rem; }
-.knowledge-docs { margin-top: 0.5rem; padding-top: 0.5rem; border-top: 1px solid var(--hair); display: grid; gap: 0.5rem; }
+.knowledge-docs { margin-top: 0.5rem; padding-top: 0.5rem; border-top: 1px solid var(--hair); display: grid; gap: 0.5rem; min-width: 0; }
+.knowledge-docs ul li { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 0.25rem 0.5rem; min-width: 0; overflow-wrap: anywhere; }
+.knowledge-docs ul li > span { min-width: 0; }
 
 /* Per-chat scratchpad notes in the extras drawer. */
 .notes-panel summary { cursor: pointer; }
 .notes-panel textarea { width: 100%; min-height: 5rem; margin: 0.25rem 0; }
 .notes-plan { margin: 0.375rem 0; padding: 0.375rem 0.625rem; border: 1px solid var(--hair); border-radius: var(--r-sm); background: var(--canvas); }
 .notes-tasks { list-style: none; margin: 0.375rem 0; padding: 0; display: grid; gap: 0.25rem; }
+.notes-tasks li { display: flex; align-items: baseline; gap: 0.375rem; overflow-wrap: anywhere; }
 
 .job-history { margin-top: 0.375rem; padding-top: 0.375rem; border-top: 1px solid var(--hair); }
 .job-history ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.375rem; }
@@ -1036,6 +1041,7 @@ textarea:where(:not(.openui-root *)) { font-family: var(--font-ui); font-size: v
 /* #105 scheduled tasks, in the account menu. */
 .jobs-panel summary { cursor: pointer; }
 .jobs { list-style: none; margin: 0.5rem 0; padding: 0; display: grid; gap: 0.75rem; }
+.jobs li { min-width: 0; overflow-wrap: anywhere; }
 .jobs .actions { display: flex; flex-wrap: wrap; gap: 0.25rem; }
 .jobs-panel textarea { width: 100%; min-height: 4rem; }
 

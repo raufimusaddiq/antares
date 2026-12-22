@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { disable, enable, loadNotifications, setMode, deviceStatus, unsupportedReason, type Device, type MissingReason, type Mode, type Notifications as State } from "./push";
 
 const SAYS: Record<string, string> = {
@@ -7,6 +7,13 @@ const SAYS: Record<string, string> = {
   FEATURE_NOT_CONFIGURED: "Notifications are not set up on this server.",
   TOO_MANY_DEVICES: "Too many devices. Turn notifications off on one first.",
   NETWORK: "Could not reach Antares. Check your connection.",
+};
+
+const LOAD_SAYS: Record<string, string> = {
+  RATE_LIMITED: "Too many requests. Wait a moment and try again.",
+  NOT_FOUND: "Notification settings were not found for this account.",
+  FEATURE_NOT_CONFIGURED: "Notifications are not set up on this server.",
+  CAPABILITY_UNAVAILABLE: "Notifications are not set up on this server.",
 };
 
 const MISSING: Record<MissingReason, string> = {
@@ -22,26 +29,38 @@ export function Notifications({ page = false }: { page?: boolean } = {}) {
   const [state, setState] = useState<State | null>(null);
   const [device, setDevice] = useState<Device | null>(null);
   const [missing, setMissing] = useState<MissingReason | null>(null);
-  const [loadFailed, setLoadFailed] = useState(false);
+  const [loadError, setLoadError] = useState("");
+  const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
   const unsupported = unsupportedReason();
+  const readSeq = useRef(0);
 
   const refresh = useCallback(async () => {
+    const seq = ++readSeq.current;
+    setLoading(true);
     const r = await loadNotifications();
+    if (seq !== readSeq.current) return;
     if (!r.ok) {
-      setLoadFailed(true);
+      setLoading(false);
+      setLoadError(LOAD_SAYS[r.code] ?? "Could not load notification settings.");
       return;
     }
-    setLoadFailed(false);
+    setLoadError("");
     setState(r.value);
     const s = await deviceStatus(r.value);
+    if (seq !== readSeq.current) return;
     setDevice(s.device);
     setMissing(s.missing);
+    setLoading(false);
   }, []);
 
   useEffect(() => {
     if (open) void refresh();
+    return () => {
+      readSeq.current += 1;
+      setLoading(false);
+    };
   }, [open, refresh]);
 
   const run = async (f: () => Promise<{ ok: boolean; code?: string }>) => {
@@ -64,8 +83,13 @@ export function Notifications({ page = false }: { page?: boolean } = {}) {
         <section className="notify-panel" aria-label="Notifications">
           {unsupported ? (
             <p className="label">{unsupported}</p>
-          ) : loadFailed ? (
-            <p className="label">Could not load notification settings.</p>
+          ) : loadError ? (
+            <p className="notice" role="alert">
+              {loadError}{" "}
+              <button type="button" className="quiet" disabled={loading || busy} onClick={() => void refresh()}>
+                Try again
+              </button>
+            </p>
           ) : !state ? (
             <p className="label">Loading…</p>
           ) : !state.configured ? (
