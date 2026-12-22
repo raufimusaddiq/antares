@@ -163,6 +163,32 @@ export default function Editor({ post, email, onPost, onSettings, onPublish, onB
   const docked = phone && typing;
   const toolbarRef = useRef<HTMLDivElement>(null);
   useKeyboardOffset(toolbarRef, docked, rootRef);
+  // While the dock is up, keep the caret's line in the room above it (the keyboard may cover all the space below).
+  useEffect(() => {
+    if (!docked || !editor) return;
+    const run = () => {
+      try {
+        const bar = toolbarRef.current;
+        if (!bar) return;
+        const rect = bar.getBoundingClientRect();
+        if (rect.height <= 0) return; // no layout (jsdom)
+        const top = rect.top;
+        const vv = window.visualViewport;
+        const limit = Math.min(top, vv ? vv.offsetTop + vv.height : window.innerHeight) - 12;
+        const { top: y, bottom } = editor.view.coordsAtPos(editor.state.selection.from);
+        if (bottom <= 0 && y <= 0) return; // no layout (jsdom)
+        if (bottom > limit) window.scrollBy(0, bottom - limit);
+        else if (y < 8) window.scrollBy(0, y - 8);
+      } catch {
+        // no layout (jsdom)
+      }
+    };
+    const id = typeof requestAnimationFrame === "function" ? requestAnimationFrame(run) : (setTimeout(run, 0), 0);
+    return () => {
+      if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(id);
+      else clearTimeout(id);
+    };
+  }, [docked, editor]);
   const bridge = useMemo(() => (editor ? makeBridge(editor) : null), [editor]);
   useEffect(() => {
     onBridge?.(bridge);

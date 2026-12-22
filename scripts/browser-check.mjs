@@ -133,7 +133,7 @@ function transcript(rich) {
 const DATA = { [PLAIN]: transcript(false), [RICH]: transcript(true) };
 const b64 = (s) => Buffer.from(s).toString("base64url");
 
-const state = { manyPosts: false, visitor: false, meState: "ACTIVE", noWriting: false, log: [], delayMs: 15, models: false, admin: false, email: "reader@example.test", budgetReached: false, emptyList: false, hold: false, assets: new Map(), deleted: [], sent: [], failNextUpload: false, runs: new Map(), blogCheck: false, takedown: false, notices: [], posts: null, models: null, ai: null, progress: null, progressAnchor: null };
+const state = { manyPosts: false, visitor: false, meState: "ACTIVE", noWriting: false, log: [], delayMs: 15, models: false, admin: false, email: "reader@example.test", budgetReached: false, emptyList: false, hold: false, assets: new Map(), deleted: [], sent: [], failNextUpload: false, runs: new Map(), blogCheck: false, takedown: false, notices: [], posts: null, models: null, ai: null, progress: null, progressAnchor: null, entryPost: false };
 // A slow runner answers later than a fast one. MOCK_DELAY_MS adds that latency to the image endpoints of the mock (upload, delete, send) so
 // the ordering a slow CI runner produces can be reproduced on demand. Unset (the default) the mock answers at once.
 const MOCK_DELAY = Number(process.env.MOCK_DELAY_MS || 0);
@@ -215,6 +215,7 @@ function api(req, res, url) {
   if (url.pathname === `/api/blog/posts/${BLOG_CHECKING_ID}/check` && req.method === "GET") return send(200, runningCheck());
   if (url.pathname === `/api/blog/posts/${BLOG_ID}` && req.method === "PUT") return send(200, { ...blogPost(), latestVersion: 4 });
   // Spec 003: the discovery checks ask for a page, a limit or a search; the older checks keep their one post.
+  if (url.pathname === "/api/public/blog/posts" && state.entryPost) return send(200, [{ slug: "entry-post", title: "Mapping the quiet streets of a city", summary: "A summary with " + "words ".repeat(30), coverUrl: "", authorName: "A Writer With A Rather Long Display Name", publishedAt: "2026-12-18T01:00:00Z" }]);
   if (url.pathname === "/api/public/blog/posts" && (state.manyPosts || ["page", "limit", "q"].some((k) => url.searchParams.has(k)))) {
     const q = (url.searchParams.get("q") || "").toLowerCase();
     const limit = Math.min(20, Number(url.searchParams.get("limit")) || 20);
@@ -222,7 +223,7 @@ function api(req, res, url) {
     const all = Array.from({ length: 45 }, (_, i) => ({ slug: `disc-${i + 1}`, title: i === 0 ? "Averyveryverylongtitlewithoutanyspacesatallsoitcannotwrapnormally" : `Discovery post ${i + 1}`, summary: `Summary of discovery post ${i + 1} with some words to wrap`, coverUrl: "", authorName: i === 0 ? "Averyveryverylongdisplaynamewithoutanyspacesatall" : i % 2 ? "Dion S." : "Maya R.", publishedAt: "2026-11-08T01:00:00Z" })).filter((p) => !q || p.title.toLowerCase().includes(q));
     return send(200, all.slice((page - 1) * limit, page * limit));
   }
-  if (url.pathname === "/api/public/blog/posts") return send(200, [{ slug: "first-post", title: "A long title that has to wrap on a phone without pushing the page sideways", summary: "A summary with " + "words ".repeat(30), coverUrl: "", authorName: "A Writer With A Rather Long Display Name", publishedAt: "2026-11-08T01:00:00Z" }]);
+  if (url.pathname === "/api/public/blog/posts") return send(200, [state.entryPost ? { slug: "entry-post", title: "Mapping the quiet streets of a city", summary: "A summary with " + "words ".repeat(30), coverUrl: "", authorName: "A Writer With A Rather Long Display Name", publishedAt: "2026-12-18T01:00:00Z" } : { slug: "first-post", title: "A long title that has to wrap on a phone without pushing the page sideways", summary: "A summary with " + "words ".repeat(30), coverUrl: "", authorName: "A Writer With A Rather Long Display Name", publishedAt: "2026-11-08T01:00:00Z" }]);
   // A post of ordinary content, for the Share checks (the first-post above carries hostile content on purpose).
   if (url.pathname === "/api/public/blog/posts/share-post") return send(200, SHARE_POST);
   // The story picture's samples (spec 002 quickstart step 6): one post per awkward case.
@@ -518,7 +519,8 @@ async function mobileBudget(browser) {
       const closedH = await logH();
       await page.screenshot({ path: path.join(outDir, `budget-${w}-after-toggle.png`) });
       check(`mobile budget ${w}px, the toggle closes the options and the conversation grows back`, (await toggle.getAttribute("aria-expanded")) === "false" && !(await page.evaluate(() => document.querySelector("#chat-extras").classList.contains("open"))) && closedH > openH + 20, `log ${Math.round(openH)} -> ${Math.round(closedH)}px`);
-      check(`mobile budget ${w}px, the closed toggle still reports the limit`, (await toggle.innerText()).includes("token limit reached"));
+      const closedNotice = await page.locator(".limit-notice").innerText();
+      check(`mobile budget ${w}px, the closed options still report the limit`, (await toggle.innerText()).trim() === "Options" && closedNotice.includes("Token limit reached"), JSON.stringify({ toggle: (await toggle.innerText()).trim(), notice: closedNotice }));
       const m = await page.evaluate(measure);
       const v = verdicts(m, false, false, 1, false);
       check(`mobile budget ${w}px, layout with the options closed`, v.length === 0, v.slice(0, 3).join("; "));
@@ -617,8 +619,8 @@ async function desktopRowTitle(browser) {
   await row.locator(".item").evaluate((a) => { a.firstChild.textContent = "A very long chat title that keeps going well past the width of the side rail "; });
   await row.hover();
   const m = await row.evaluate((li) => {
-    const a = li.querySelector(".item"), b = li.querySelector("button.row-more"), cs = getComputedStyle(a);
-    return { titleEnd: a.getBoundingClientRect().right - parseFloat(cs.paddingRight), btn: b.getBoundingClientRect().left, shown: getComputedStyle(b).visibility === "visible", clipped: a.scrollWidth > a.clientWidth };
+    const t = li.querySelector(".item-title"), b = li.querySelector("button.row-more"), cs = getComputedStyle(t);
+    return { titleEnd: t.getBoundingClientRect().right, btn: b.getBoundingClientRect().left, shown: getComputedStyle(b).visibility === "visible", clipped: t.scrollWidth > t.clientWidth && cs.overflow === "hidden" && cs.textOverflow === "ellipsis" };
   });
   check("desktop layout, a hovered row's long title ends before its actions button", m.shown && m.clipped && m.titleEnd <= m.btn + 1, JSON.stringify(m));
   await ctx.close();
@@ -690,7 +692,8 @@ async function startingCard(browser) {
         const heading = document.querySelector(".chat-home .write h1");
         const h = heading ? heading.getBoundingClientRect() : null;
         const s = sky ? sky.getBoundingClientRect() : null;
-        const clash = [dock, side].some((o) => o && Math.min(write.right, o.right) - Math.max(write.left, o.left) > 2 && Math.min(write.bottom, o.bottom) - Math.max(write.top, o.top) > 2);
+        const topbar = r(".chat-home > .chat-topbar");
+        const clash = [side, topbar].some((o) => o && Math.min(write.right, o.right) - Math.max(write.left, o.left) > 2 && Math.min(write.bottom, o.bottom) - Math.max(write.top, o.top) > 2);
         return { inPane: write.left >= pane.left - 1 && write.right <= pane.right + 1 && write.top >= pane.top - 20 && write.bottom <= pane.bottom + 1, clash, artHidden: sky?.getAttribute("aria-hidden") === "true", headingInside: h ? h.left >= write.left && h.right <= write.right && h.top >= write.top && h.bottom <= write.bottom : false, skyInside: s ? s.left >= write.left && s.right <= write.right && s.top >= write.top && s.bottom <= write.bottom : false, composerInside: dock ? dock.left >= write.left - 1 && dock.right <= write.right + 1 && dock.top >= write.top && dock.bottom <= write.bottom : false, overflowX: document.documentElement.scrollWidth - innerWidth };
       });
       await page.screenshot({ path: path.join(outDir, `starting-card-${label}.png`) });
@@ -1265,8 +1268,8 @@ async function shareImage(browser) {
   for (const mode of ["Full answer", "Summary"]) {
     await page.locator('button[data-control="image"]').last().click();
     await page.waitForSelector("dialog.share-image");
-    if (mode === "Summary") await page.getByRole("button", { name: "Summary", exact: true }).click();
-    await page.waitForSelector("dialog.share-image img", { timeout: 15000 });
+    if (mode === "Summary") await page.getByRole("button", { name: "Generate summary", exact: true }).click();
+    await page.waitForSelector(`dialog.share-image img[alt*="${mode === "Summary" ? "summary" : "full answer"}"]`, { timeout: 15000 });
     await page.waitForTimeout(300);
     // The blob: address cannot be fetched (the page's connect-src is 'self'), but it can be drawn: the hash is of the decoded pixels.
     const r = await page.evaluate(async () => {
@@ -1654,10 +1657,25 @@ async function editorToolbar(browser) {
     await page.waitForTimeout(150);
     await page.focus(".ProseMirror");
     await page.waitForTimeout(200);
-    const dock = () => page.evaluate(() => { const b = document.querySelector(".blog-toolbar"); const r = b.getBoundingClientRect(); const cs = getComputedStyle(b); const btns = [...b.querySelectorAll("button")].map((x) => x.getBoundingClientRect()); return { docked: b.classList.contains("blog-toolbar-docked"), position: cs.position, bottom: Math.round(innerHeight - r.bottom), height: Math.round(r.height), oneRow: new Set(btns.map((x) => Math.round(x.top))).size === 1, short: btns.filter((x) => x.height < 43.5).length, scrolls: b.scrollWidth > b.clientWidth, left: Math.round(r.left), right: Math.round(r.right), vw: innerWidth }; });
+    const dock = () => page.evaluate(() => {
+      const b = document.querySelector(".blog-toolbar"), r = b.getBoundingClientRect(), cs = getComputedStyle(b);
+      const btns = [...b.querySelectorAll("button")].map((x) => x.getBoundingClientRect());
+      const prose = document.querySelector(".ProseMirror");
+      let lineAbove = false;
+      if (prose) {
+        const walker = document.createTreeWalker(prose, NodeFilter.SHOW_TEXT);
+        for (let n = walker.nextNode(); n && !lineAbove; n = walker.nextNode()) {
+          if (!n.textContent.trim()) continue;
+          const range = document.createRange();
+          range.selectNodeContents(n);
+          for (const q of range.getClientRects()) if (q.width > 1 && q.height > 1 && q.top >= 0 && q.bottom <= r.top + 1) { lineAbove = true; break; }
+        }
+      }
+      return { docked: b.classList.contains("blog-toolbar-docked"), position: cs.position, grid: cs.display === "grid", bottom: Math.round(innerHeight - r.bottom), height: Math.round(r.height), short: btns.filter((x) => x.height < 43.5).length, scrolls: b.scrollWidth > b.clientWidth, allVisible: btns.length >= 11 && btns.every((x) => x.width > 0 && x.height > 0 && x.left >= r.left - 1 && x.right <= r.right + 1 && x.top >= r.top - 1 && x.bottom <= r.bottom + 1 && x.left >= 0 && x.right <= innerWidth), lineAbove, left: Math.round(r.left), right: Math.round(r.right), vw: innerWidth };
+    });
     const d1 = await dock();
     if (w <= 640) {
-      check(`editor toolbar, ${label} ${scheme}: while typing on a phone the toolbar is one row docked right above the keyboard`, d1.docked && d1.position === "fixed" && Math.abs(d1.bottom - 300) <= 2 && d1.oneRow && d1.height <= 72 && d1.short === 0 && d1.left === 0 && d1.right === d1.vw, JSON.stringify(d1));
+      check(`editor toolbar, ${label} ${scheme}: while typing on a phone the toolbar wraps on a grid directly above the keyboard, all buttons visible, no sideways scroll, a text line visible above it`, d1.docked && d1.position === "fixed" && Math.abs(d1.bottom - 300) <= 2 && d1.grid && !d1.scrolls && d1.allVisible && d1.lineAbove && d1.height <= 112 && d1.short === 0 && d1.left === 0 && d1.right === d1.vw, JSON.stringify(d1));
       await page.evaluate(() => { window.__vv.height = innerHeight - 250; window.__vv.dispatchEvent(new Event("resize")); });
       await page.waitForTimeout(100);
       const d2 = await dock();
@@ -1720,7 +1738,7 @@ async function aiEditor(browser) {
       const first = await page.evaluate(() => { const r = (sel) => { const q = document.querySelector(sel)?.getBoundingClientRect(); return q ? { left: q.left, right: q.right, top: q.top, bottom: q.bottom } : null; }; return { bar: r(".blog-bar"), pub: r("[data-publish]"), panel: r(".blog-panel") }; });
       await page.evaluate(() => { document.querySelector(".blog-toolbar").scrollIntoView({ block: "start" }); });
       await page.waitForTimeout(100);
-      const lay = await page.evaluate((first) => {
+      const lay = await page.evaluate(({ first, w: devW }) => {
         const r = (sel) => { const q = document.querySelector(sel)?.getBoundingClientRect(); return q ? { left: q.left, right: q.right, top: q.top, bottom: q.bottom } : null; };
         const hit = (a, b) => !!a && !!b && a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1;
         const panel = r(".blog-panel"), bar2 = r(".blog-toolbar");
@@ -1728,13 +1746,14 @@ async function aiEditor(browser) {
         let overlap = 0;
         for (let i = 0; i < els.length; i++) for (let j = i + 1; j < els.length; j++) if (hit(els[i].getBoundingClientRect(), els[j].getBoundingClientRect())) overlap++;
         const panelBtns = [...document.querySelectorAll(".blog-panel button")].filter((e) => e.getBoundingClientRect().width > 0);
+        const closeBtns = panelBtns.filter((b) => /Close/i.test((b.getAttribute("aria-label") ?? b.textContent ?? "").trim()));
         const cs = getComputedStyle(document.querySelector(".blog-panel"));
-        return { panelOverBar: hit(first.panel, first.bar), panelOverToolbar: hit(panel, bar2), panelOverPublish: hit(first.panel, first.pub), overlap, short: panelBtns.filter((b) => b.getBoundingClientRect().height < 43.5).length, overflowX: document.documentElement.scrollWidth - document.documentElement.clientWidth, widened: innerWidth, cards: document.querySelectorAll(".suggestion").length, gone: document.querySelectorAll(".suggestion-gone").length, head: document.querySelector("#blog-panel-h")?.textContent, position: cs.position, topRadius: cs.borderTopLeftRadius, closeButton: !![...document.querySelectorAll(".blog-panel button")].find((b) => /Close/.test(b.getAttribute("aria-label") ?? b.textContent ?? "")), sheet: innerWidth < 1200 };
-      }, first);
+        return { panelOverBar: hit(first.panel, first.bar), panelOverToolbar: hit(panel, bar2), panelOverPublish: hit(first.panel, first.pub), overlap, short: panelBtns.filter((b) => b.getBoundingClientRect().height < 43.5).length, overflowX: document.documentElement.scrollWidth - document.documentElement.clientWidth, widened: innerWidth - devW, cards: document.querySelectorAll(".suggestion").length, gone: document.querySelectorAll(".suggestion-gone").length, head: document.querySelector("#blog-panel-h")?.textContent, position: cs.position, topRadius: cs.borderTopLeftRadius, closeButtons: closeBtns.length, closeLabelled: closeBtns.length === 1 && closeBtns.every((b) => !!((b.getAttribute("aria-label") ?? "").trim() || (b.textContent ?? "").trim())), sheet: innerWidth < 1200 };
+      }, { first, w });
       void top1; void hit;
-      check(`ai editor, ${label} ${scheme}: the panel is the design's (a bottom sheet with rounded corners on a phone, a side panel on a wide screen) with no extra Close button`, lay.position === "fixed" && (!lay.sheet || parseFloat(lay.topRadius) >= 16) && !lay.closeButton, JSON.stringify(lay));
+      check(`ai editor, ${label} ${scheme}: the panel is the design's (a bottom sheet with rounded corners on a phone, a side panel on a wide screen) with one labelled Close`, lay.position === "fixed" && (!lay.sheet || parseFloat(lay.topRadius) >= 16) && lay.closeButtons === 1 && lay.closeLabelled, JSON.stringify(lay));
       check(`ai editor, ${label} ${scheme}: three suggestions, the one about missing words says it no longer applies; the panel covers neither the bar, the toolbar (scrolled clear) nor Publish`, lay.cards === 3 && lay.gone === 1 && !lay.panelOverBar && !lay.panelOverToolbar && !lay.panelOverPublish && lay.head === "Suggestions (3)", JSON.stringify(lay));
-      check(`ai editor, ${label} ${scheme}: no button overlaps another, targets are at least 44 px, the page fits`, lay.overlap === 0 && lay.short === 0 && lay.overflowX <= 0 && lay.widened === w, JSON.stringify(lay));
+      check(`ai editor, ${label} ${scheme}: no button overlaps another, targets are at least 44 px, the page fits`, lay.overlap === 0 && lay.short === 0 && lay.overflowX <= 0 && lay.widened <= 0, JSON.stringify(lay));
       await page.screenshot({ path: path.join(outDir, `ai-editor-suggestions-${label}-${scheme}.png`), fullPage: false });
       check(`ai editor, ${label} ${scheme}: the draft is still exactly as written before any accept`, (await body(page)) === original);
       await page.getByRole("button", { name: "Accept suggestion 1" }).click();
@@ -1931,7 +1950,7 @@ async function blogDiscovery(browser) {
       await page.waitForSelector(".blog-cards .blog-card", { timeout: 8000 });
       await page.waitForTimeout(500);
       const first = await page.locator(".blog-card").count();
-      const back = await page.getByRole("link", { name: "Back to Antares" }).count();
+      const back = await page.getByRole("link", { name: "Back to chat" }).count();
       await page.screenshot({ path: path.join(outDir, `discovery-list-first-${label}-${scheme}.png`), fullPage: true });
       await page.getByRole("button", { name: "Show more" }).click();
       await page.locator(".blog-card").nth(20).waitFor({ timeout: 5000 }).catch(() => {});
@@ -1947,7 +1966,7 @@ async function blogDiscovery(browser) {
       const top = await page.evaluate(() => { window.scrollTo(0, 0); return { display: getComputedStyle(document.body).display, headerTop: Math.round(document.querySelector(".blog-public-head")?.getBoundingClientRect().top ?? -1) }; });
       check(`blog discovery list, ${label} ${scheme}: the page hangs from the top of the screen (not centred in a grid that can leave a band above a short page)`, top.display !== "grid" && top.headerTop === 0, JSON.stringify(top));
       const f = await fits(page, w);
-      check(`blog discovery list, ${label} ${scheme}: 20 posts, Show more adds the next page, a search narrows it, no match is said, Clear restores it, Back to Antares is there`,
+      check(`blog discovery list, ${label} ${scheme}: 20 posts, Show more adds the next page, a search narrows it, no match is said, Clear restores it, Back to chat is there`,
         first === 20 && more === 40 && hits === 1 && none > 0 && back === 1 && f.widened <= 0 && f.overflowX <= 0, JSON.stringify({ first, more, hits, none, back, ...f }));
       await page.screenshot({ path: path.join(outDir, `discovery-list-${label}-${scheme}.png`), fullPage: true });
       await page.goto(base + "/blog");
@@ -1986,6 +2005,127 @@ async function blogDiscoveryShort(browser) {
       } finally { state.visitor = false; state.meState = "ACTIVE"; }
     }
   }
+}
+
+// ONLY=entry: Scorpius entry screens (audit J): sign-in, waiting and empty chat at 1440x900 and 390x844, light
+// and dark, matching mockups/a-*.png, plus sign-in on short phones (Google button fully visible without scrolling).
+async function entryScreens(browser) {
+  state.entryPost = true;
+  const CTA = { "desktop": 597, "phone": 503, "390x520": 327, "320x420": 285, "568x320": 194 };
+  const WAIT = { "desktop": 613, "phone": 521 };
+  const HOME = { desktop: { sky: 191, h1: 362, composer: 453, starters: 627 }, phone: { sky: 201, h1: 342, composer: 400, starters: 564 } };
+  const only401 = (errs) => errs.filter((e) => !/status of 401/.test(e));
+  const fits = (page, w) => page.evaluate((devW) => ({ widened: innerWidth - devW, overflowX: document.documentElement.scrollWidth - document.documentElement.clientWidth, scrollHeight: document.documentElement.scrollHeight, vh: innerHeight }), w);
+  const boxOf = (sel) => { const e = document.querySelector(sel); if (!e) return null; const r = e.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, width: r.width, height: r.height }; };
+  for (const [label, w, h] of [["desktop", 1440, 900], ["phone", 390, 844]]) {
+    for (const scheme of ["light", "dark"]) {
+      // 1. Empty chat.
+      state.emptyList = true;
+      try {
+        const { ctx, page, consoleErrors, external } = await openPage(browser, { viewport: { width: w, height: h }, colorScheme: scheme, ...(label === "phone" ? { deviceScaleFactor: 2, isMobile: true, hasTouch: true } : {}) });
+        await page.goto(base + "/");
+        await page.waitForSelector(".chat-home .write .composer", { timeout: 8000 });
+        await page.waitForTimeout(300);
+        const m = await page.evaluate((devW) => {
+          const box = (sel) => { const e = document.querySelector(sel); if (!e) return null; const r = e.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, width: r.width, height: r.height }; };
+          const starters = [...document.querySelectorAll(".chat-home .write .starters button")];
+          const rects = starters.map((b) => b.getBoundingClientRect());
+          let overlap = 0;
+          for (let i = 0; i < rects.length; i++) for (let j = i + 1; j < rects.length; j++) { const a = rects[i], b = rects[j]; if (a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1) overlap++; }
+          return {
+            widened: innerWidth - devW, overflowX: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+            scrollHeight: document.documentElement.scrollHeight, vh: innerHeight,
+            sky: box(".chat-home .write .sky"), h1: box(".chat-home .write h1"), composer: box(".chat-home .write .composer"), starters: box(".chat-home .write .starters"),
+            h1Text: document.querySelector(".chat-home .write h1")?.textContent?.trim(), artHidden: document.querySelector(".chat-home .write .sky")?.getAttribute("aria-hidden") === "true",
+            starterCount: starters.length, starterClipped: starters.filter((b) => b.scrollWidth > b.clientWidth + 1 || b.scrollHeight > b.clientHeight + 1).map((b) => b.textContent.trim()), overlap,
+            pane: box(".pane"), side: getComputedStyle(document.querySelector(".side") ?? document.body).display,
+          };
+        }, w);
+        await page.screenshot({ path: path.join(outDir, `entry-home-${label}-${scheme}.png`) });
+        const near = (v, ref) => v != null && Math.abs(v - ref) <= 4;
+        check(`entry home, ${label} ${scheme}: art, heading, composer and all starters are visible, centred at the mockup positions, and the page fits`,
+          m.h1Text === "What can I help with?" && m.artHidden && m.sky && m.sky.width > 100 && m.sky.height > 40 && m.h1 && m.composer && m.starters && m.starterCount === 4 && m.starterClipped.length === 0 && m.overlap === 0 && m.widened <= 0 && m.overflowX <= 0 && m.composer.left >= m.pane.left - 1 && m.composer.right <= m.pane.right + 1 && near(m.sky.top, HOME[label].sky) && near(m.h1.top, HOME[label].h1) && near(m.composer.top, HOME[label].composer) && near(m.starters.top, HOME[label].starters),
+          JSON.stringify(m));
+        check(`entry home, ${label} ${scheme}: no console error or off-origin request`, consoleErrors.length === 0 && external.length === 0, consoleErrors.concat(external).join(" | "));
+        await ctx.close();
+      } finally { state.emptyList = false; }
+      // 2. Sign-in.
+      state.visitor = true;
+      try {
+        const { ctx, page, consoleErrors, external } = await openPage(browser, { viewport: { width: w, height: h }, colorScheme: scheme, ...(label === "phone" ? { deviceScaleFactor: 2, isMobile: true, hasTouch: true } : {}) });
+        await page.goto(base + "/");
+        await page.waitForSelector(".entry .signin-action", { timeout: 8000 });
+        await page.waitForSelector(".edition a.article", { timeout: 8000 }).catch(() => {});
+        await page.waitForTimeout(350);
+        const m = await page.evaluate((devW) => {
+          const box = (sel) => { const e = document.querySelector(sel); if (!e) return null; const r = e.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, width: r.width, height: r.height }; };
+          const cta = box(".entry .signin-action"), sky = box(".entry .sky"), h1 = box(".entry .welcome h1"), card = box(".edition a.article"), intro = box(".entry .intro"), privacy = box(".entry .privacy");
+          return { widened: innerWidth - devW, overflowX: document.documentElement.scrollWidth - document.documentElement.clientWidth, scrollHeight: document.documentElement.scrollHeight, vh: innerHeight,
+            cta, ctaBottom: cta?.bottom, sky, h1, h1Text: document.querySelector(".entry .welcome h1")?.textContent?.trim(), card, intro, privacy,
+            order: cta && h1 && privacy && card ? h1.bottom < intro.top + 1 && intro.bottom <= cta.top + 1 && cta.bottom <= privacy.top + 1 && privacy.bottom < card.top : false,
+            glass: getComputedStyle(document.querySelector(".entry .signin-action")).backgroundColor, cardText: card ? Math.round(card.width) : 0 };
+        }, w);
+        await page.screenshot({ path: path.join(outDir, `entry-signin-${label}-${scheme}.png`) });
+        check(`entry sign-in, ${label} ${scheme}: sky, heading, intro, Google action, privacy and latest post in order; Google action at the reference position (bottom ${CTA[label]}px ±4)`,
+          m.h1Text === "Sign in to Antares" && m.sky && m.sky.width > 100 && m.h1 && m.intro && m.cta && m.privacy && m.card && m.order && m.cardText > 250 && Math.abs(m.ctaBottom - CTA[label]) <= 4 && m.widened <= 0 && m.overflowX <= 0,
+          JSON.stringify({ ...m, ctaBottom: Math.round(m.ctaBottom * 10) / 10 }));
+        check(`entry sign-in, ${label} ${scheme}: no console error beyond the visitor's 401, no off-origin request`, only401(consoleErrors).length === 0 && external.length === 0, consoleErrors.concat(external).join(" | "));
+        await ctx.close();
+      } finally { state.visitor = false; }
+      // 3. Waiting for approval.
+      state.meState = "PENDING";
+      try {
+        const { ctx, page, consoleErrors, external } = await openPage(browser, { viewport: { width: w, height: h }, colorScheme: scheme, ...(label === "phone" ? { deviceScaleFactor: 2, isMobile: true, hasTouch: true } : {}) });
+        await page.goto(base + "/");
+        await page.waitForSelector(".entry .wait-actions .signin-action", { timeout: 8000 });
+        await page.waitForSelector(".edition a.article", { timeout: 8000 }).catch(() => {});
+        await page.waitForTimeout(350);
+        const m = await page.evaluate((devW) => {
+          const box = (sel) => { const e = document.querySelector(sel); if (!e) return null; const r = e.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, width: r.width, height: r.height }; };
+          const refresh = box(".entry .wait-actions .signin-action"), sky = box(".entry .sky"), h1 = box(".entry .welcome h1"), card = box(".edition a.article"), signout = box(".entry .wait-actions .blog-link"), intro = box(".entry .intro");
+          const idEl = document.querySelector(".entry .welcome > .identity");
+          const identity = idEl ? { ...(box(".entry .welcome > .identity")), margin: parseFloat(getComputedStyle(idEl).marginTop) || 0 } : null;
+          return { widened: innerWidth - devW, overflowX: document.documentElement.scrollWidth - document.documentElement.clientWidth, scrollHeight: document.documentElement.scrollHeight, vh: innerHeight,
+            refresh, refreshBottom: refresh?.bottom, sky, h1, h1Text: document.querySelector(".entry .welcome h1")?.textContent?.trim(), card, signout, intro, identity,
+            order: refresh && h1 && intro && card ? h1.bottom < intro.top + 1 && intro.bottom <= refresh.top + 1 && refresh.bottom <= card.top : false };
+        }, w);
+        await page.screenshot({ path: path.join(outDir, `entry-waiting-${label}-${scheme}.png`) });
+        // The required identity line under Refresh and Sign out is absent from the mockup fixture; in the centred
+        // frame it lifts the actions by half its height, so the reference allows for it.
+        const identityShift = m.identity ? (m.identity.height + m.identity.margin) / 2 : 0;
+        check(`entry waiting, ${label} ${scheme}: sky, heading, intro, Refresh and Sign out, identity and latest post in order; Refresh at the mockup position (bottom ${WAIT[label]}px ±4, adjusted for the identity line)`,
+          m.h1Text === "Waiting for approval" && m.sky && m.sky.width > 100 && m.h1 && m.intro && m.refresh && m.signout && m.identity && m.card && m.order && Math.abs(m.refreshBottom - (WAIT[label] - identityShift)) <= 4 && m.widened <= 0 && m.overflowX <= 0,
+          JSON.stringify({ ...m, refreshBottom: Math.round(m.refreshBottom * 10) / 10, expected: Math.round((WAIT[label] - identityShift) * 10) / 10 }));
+        check(`entry waiting, ${label} ${scheme}: no console error or off-origin request`, consoleErrors.length === 0 && external.length === 0, consoleErrors.concat(external).join(" | "));
+        await ctx.close();
+      } finally { state.meState = "ACTIVE"; }
+    }
+  }
+  // Short phones: the Google button must be fully visible without scrolling.
+  for (const [label, w, h] of [["short phone", 390, 520], ["very short", 320, 420], ["landscape", 568, 320]]) {
+    for (const scheme of ["light", "dark"]) {
+      state.visitor = true;
+      try {
+        const { ctx, page, consoleErrors, external } = await openPage(browser, { viewport: { width: w, height: h }, colorScheme: scheme, ...(w < 700 ? { deviceScaleFactor: 2, isMobile: true, hasTouch: true } : {}) });
+        await page.goto(base + "/");
+        await page.waitForSelector(".entry .signin-action", { timeout: 8000 });
+        await page.waitForTimeout(300);
+        const m = await page.evaluate((devW) => {
+          window.scrollTo(0, 0);
+          const b = (sel) => { const e = document.querySelector(sel); if (!e) return null; const r = e.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, width: r.width, height: r.height }; };
+          const cta = b(".entry .signin-action"), h1 = b(".entry .welcome h1"), sky = b(".entry .sky");
+          return { widened: innerWidth - devW, overflowX: document.documentElement.scrollWidth - document.documentElement.clientWidth, scrollX, scrollY, vw: innerWidth, vh: innerHeight, cta, ctaBottom: cta?.bottom, h1, h1Text: document.querySelector(".entry .welcome h1")?.textContent?.trim(), sky };
+        }, w);
+        await page.screenshot({ path: path.join(outDir, `entry-signin-${w}x${h}-${scheme}.png`) });
+        check(`entry sign-in, ${label} ${w}x${h} ${scheme}: the Google button is fully visible without scrolling, nothing sideways or cut off above`,
+          m.h1Text === "Sign in to Antares" && m.cta && m.cta.top >= 0 && m.cta.bottom <= m.vh + 0.5 && m.cta.left >= 0 && m.cta.right <= m.vw + 0.5 && m.h1 && m.h1.top >= 0 && m.h1.bottom <= m.vh && m.sky && m.widened <= 0 && m.overflowX <= 0 && m.scrollY === 0 && m.scrollX === 0 && Math.abs(m.ctaBottom - CTA[`${w}x${h}`]) <= 4,
+          JSON.stringify({ ...m, ctaBottom: Math.round(m.ctaBottom * 100) / 100 }));
+        check(`entry sign-in, ${label} ${w}x${h} ${scheme}: no console error beyond the visitor's 401, no off-origin request`, only401(consoleErrors).length === 0 && external.length === 0, consoleErrors.concat(external).join(" | "));
+        await ctx.close();
+      } finally { state.visitor = false; }
+    }
+  }
+  state.entryPost = false;
 }
 
 // ONLY=runtime-update: the Assistant runtime card on Capabilities at 320, 390, 820 and 1280 px, light and dark: the verified state, the one-click
@@ -2044,6 +2184,7 @@ try {
   if (!only || only === "admin-a11y") await adminA11y(browser);
   if (!only || only === "writing-rules") await writingRules(browser);
   if (!only || only === "runtime-update") await runtimeUpdate(browser);
+  if (!only || only === "entry") await entryScreens(browser);
   if (!only || only === "editor-toolbar") await editorToolbar(browser);
   if (!only || only === "ai-editor") await aiEditor(browser);
   if (!only || only === "blog-editor" || only === "share-preview") await shareSettings(browser);

@@ -193,9 +193,11 @@ export function VirtualList<T>({ items, itemKey, render, footer, label, hasMore,
   const onScroll = useCallback(() => {
     const el = scroller.current;
     if (!el) return;
-    // At the true bottom (1px rounding) follow resumes; any upward departure stops auto-pinning at once,
-    // while the Jump button waits for the 24px threshold.
-    follow.current = atBottom(el.scrollTop, el.clientHeight, el.scrollHeight, 1);
+    // Drop follow only on an upward move, never because content grew after our own pin but before its
+    // scroll event arrived; at the true bottom (1px rounding) follow resumes. Jump waits for 24px.
+    const prev = placed.current;
+    if (prev && el.scrollTop < prev.scrollTop - 0.5) follow.current = false;
+    else if (atBottom(el.scrollTop, el.clientHeight, el.scrollHeight, 1)) follow.current = true;
     setShowJump(!follow.current && !atBottom(el.scrollTop, el.clientHeight, el.scrollHeight));
     setTop(el.scrollTop);
     maybeLoadMore();

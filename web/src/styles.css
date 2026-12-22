@@ -394,6 +394,7 @@ button.danger:where(:not(.openui-root *)):hover:not(:disabled) { background: col
 .row-menu [role="menuitem"].danger { background: transparent; border-color: transparent; color: var(--danger); }
 .row-menu [role="menuitem"].danger:hover:not([aria-disabled="true"]) { background: color-mix(in srgb, var(--danger) 8%, transparent); color: var(--danger); }
 
+.conversation { display: flex; flex-direction: column; flex: 1 1 auto; min-width: 0; min-height: 0; }
 .pane { grid-area: pane; display: flex; flex-direction: column; min-width: 0; min-height: 0; position: relative; padding: 0 2rem; }
 /* Slim 52px conversation top bar (desktop). */
 .chat-topbar { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; flex: none; min-height: 3.25rem; margin: 0 -2rem 0; padding: 0.5rem 1.5rem; border-bottom: 1px solid var(--hair); background: var(--canvas); }

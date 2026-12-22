@@ -1871,10 +1871,10 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
           {(ownTemplates.length > 0
             ? ownTemplates.map((t) => ({ id: t.id, name: t.name, body: t.body }))
             : [
-                { id: "s-compare", name: "Compare technical options", body: "Compare the trade-offs, performance, and cost of " },
-                { id: "s-draft", name: "Draft & tighten writing", body: "Tighten and improve the clarity of this draft:\n\n" },
-                { id: "s-debug", name: "Debug code or SQL", body: "Help me find and fix the bug in this code:\n\n" },
-                { id: "s-viz", name: "Summarize & visualize data", body: "Summarize the key findings and show a clear comparison table:\n\n" },
+                { id: "s-compare", name: "Compare options", body: "Compare the trade-offs, performance, and cost of " },
+                { id: "s-draft", name: "Tighten a draft", body: "Tighten and improve the clarity of this draft:\n\n" },
+                { id: "s-debug", name: "Debug code", body: "Help me find and fix the bug in this code:\n\n" },
+                { id: "s-viz", name: "Visualize data", body: "Summarize the key findings and show a clear comparison table:\n\n" },
               ]
           ).map((t) => (
             <li key={t.id}>
