@@ -216,6 +216,13 @@ func classifyUpstream(status int, raw []byte) *mediaError {
 	}
 }
 
+func classifyJobUpstream(status int, raw []byte) *mediaError {
+	if status == http.StatusNotFound {
+		return &mediaError{code: reasonUnknown, msg: "The video is no longer available from the provider, which may still have charged for it."}
+	}
+	return classifyUpstream(status, raw)
+}
+
 // classifyJobFailure reads the documented failure_code first; failure_reason is free text, usually Indonesian.
 func classifyJobFailure(status, failureCode, reason string) *mediaError {
 	switch failureCode {
@@ -340,7 +347,7 @@ func endedEarly(ctx context.Context, lateMsg string) *mediaError {
 
 func (k *KenariClient) release() { <-k.sem }
 
-func (k *KenariClient) sleep(ctx context.Context, attempt int) error {
+func (k *KenariClient) sleep(ctx context.Context, attempt int, lateMsg string) error {
 	d := k.retryBackoff * time.Duration(attempt)
 	if d > maxRetryBackoff {
 		d = maxRetryBackoff
@@ -349,7 +356,7 @@ func (k *KenariClient) sleep(ctx context.Context, attempt int) error {
 	defer t.Stop()
 	select {
 	case <-ctx.Done():
-		return endedEarly(ctx, "")
+		return endedEarly(ctx, lateMsg)
 	case <-t.C:
 		return nil
 	}
@@ -635,7 +642,7 @@ pollLoop:
 			if pollFailures >= maxConsecutiveRetry {
 				return nil, "", jobID, lastPollErr
 			}
-			if err := k.sleep(callCtx, pollFailures); err != nil {
+			if err := k.sleep(callCtx, pollFailures, videoLateMsg); err != nil {
 				return nil, "", jobID, err
 			}
 			continue
@@ -646,13 +653,13 @@ pollLoop:
 			if pollFailures >= maxConsecutiveRetry {
 				return nil, "", jobID, lastPollErr
 			}
-			if err := k.sleep(callCtx, pollFailures); err != nil {
+			if err := k.sleep(callCtx, pollFailures, videoLateMsg); err != nil {
 				return nil, "", jobID, err
 			}
 			continue
 		}
 		if pStatus < 200 || pStatus >= 300 {
-			return nil, "", jobID, classifyUpstream(pStatus, pRaw)
+			return nil, "", jobID, classifyJobUpstream(pStatus, pRaw)
 		}
 		pollFailures = 0
 		var job struct {
@@ -691,7 +698,7 @@ pollLoop:
 			if dlFailures >= maxConsecutiveRetry {
 				return nil, "", jobID, lastDLErr
 			}
-			if err := k.sleep(callCtx, dlFailures); err != nil {
+			if err := k.sleep(callCtx, dlFailures, videoLateMsg); err != nil {
 				return nil, "", jobID, err
 			}
 			continue
@@ -702,13 +709,13 @@ pollLoop:
 			if dlFailures >= maxConsecutiveRetry {
 				return nil, "", jobID, lastDLErr
 			}
-			if err := k.sleep(callCtx, dlFailures); err != nil {
+			if err := k.sleep(callCtx, dlFailures, videoLateMsg); err != nil {
 				return nil, "", jobID, err
 			}
 			continue
 		}
 		if cStatus < 200 || cStatus >= 300 {
-			return nil, "", jobID, classifyUpstream(cStatus, clip)
+			return nil, "", jobID, classifyJobUpstream(cStatus, clip)
 		}
 		if len(clip) == 0 {
 			return nil, "", jobID, &mediaError{code: reasonProviderError, msg: "The video provider returned empty video data."}

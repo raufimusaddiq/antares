@@ -226,7 +226,7 @@ func TestNoDailyLimitsByDefault(t *testing.T) {
 func TestUnclearCreationOutcomeCounts(t *testing.T) {
 	const imageCost = int64(125_000_000)
 	const videoCost = int64(4_000_000_000)
-	const models = `{"data":[{"id":"agnes-image-2-5-flash:free","pricing_lines":[{"billable":"output_image","endpoint":"images","micro_idr":125000000,"unit":"image","variant":null}]},{"id":"veo-3.1-lite","video_durations":[8],"video_resolutions":["720p"],"pricing_lines":[{"billable":"output_video","endpoint":"videos","micro_idr":500000000,"unit":"second","variant":"720p"}]}]}`
+	const models = `{"data":[{"id":"agnes-image-2-5-flash:free","modalities":{"input":["text"]},"pricing_lines":[{"billable":"output_image","endpoint":"images","micro_idr":125000000,"unit":"image","variant":null}]},{"id":"veo-3.1-lite","modalities":{"input":["text"]},"video_durations":[8],"video_resolutions":["720p"],"pricing_lines":[{"billable":"output_video","endpoint":"videos","micro_idr":500000000,"unit":"second","variant":"720p"}]}]}`
 	outcomes := []struct {
 		name    string
 		mode    string
@@ -293,7 +293,7 @@ func TestUnclearCreationOutcomeCounts(t *testing.T) {
 					base := dead.URL
 					dead.Close()
 					dir := t.TempDir()
-					store, err := NewStore(dir, "", "")
+					store, err := NewStore(dir)
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -305,11 +305,10 @@ func TestUnclearCreationOutcomeCounts(t *testing.T) {
 					ts := httptest.NewServer(srv)
 					t.Cleanup(ts.Close)
 					h = &harness{srv: srv, store: store, dataDir: dir, ts: ts}
-					if kind == "video" {
-						if cached, ok := parseMediaModels([]byte(models)); ok {
-							h.srv.mcp.kenari.prices.models = cached
-							h.srv.mcp.kenari.prices.next = time.Now().Add(time.Hour)
-						}
+					if cached, ok := parseMediaModels([]byte(models)); ok {
+						h.srv.mcp.kenari.prices.models = cached
+						h.srv.mcp.kenari.prices.read = time.Now()
+						h.srv.mcp.kenari.prices.next = time.Now().Add(time.Hour)
 					}
 				} else {
 					opts := KenariOptions{}
@@ -383,9 +382,9 @@ func TestUnclearCreationOutcomeCounts(t *testing.T) {
 			hooks := jobHooks{Accepted: func() { accepted.Add(1) }}
 			var callErr error
 			if kind == "image" {
-				_, _, callErr = k.GenerateImageJob(context.Background(), "agnes-image-2-5-flash:free", "a cat", "1:1", hooks)
+				_, _, callErr = k.GenerateImageJob(context.Background(), "a cat", "1:1", hooks)
 			} else {
-				_, _, _, callErr = k.GenerateVideoJob(context.Background(), "veo-3.1-lite", "a cat", "16:9", "720p", nil, hooks)
+				_, _, _, callErr = k.GenerateVideoJob(context.Background(), "a cat", "16:9", "720p", nil, hooks)
 			}
 			var u unclearCreate
 			if callErr == nil || errors.As(callErr, &u) || accepted.Load() != 0 || posts.Load() != 0 {
@@ -408,9 +407,9 @@ func TestUnclearCreationOutcomeCounts(t *testing.T) {
 			hooks := jobHooks{Accepted: func() { accepted.Add(1) }}
 			var callErr error
 			if kind == "image" {
-				_, _, callErr = k.GenerateImageJob(ctx, "agnes-image-2-5-flash:free", "a cat", "1:1", hooks)
+				_, _, callErr = k.GenerateImageJob(ctx, "a cat", "1:1", hooks)
 			} else {
-				_, _, _, callErr = k.GenerateVideoJob(ctx, "veo-3.1-lite", "a cat", "16:9", "720p", nil, hooks)
+				_, _, _, callErr = k.GenerateVideoJob(ctx, "a cat", "16:9", "720p", nil, hooks)
 			}
 			var u unclearCreate
 			if callErr == nil || errors.As(callErr, &u) || accepted.Load() != 0 || posts.Load() != 0 {

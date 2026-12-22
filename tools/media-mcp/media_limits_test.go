@@ -641,3 +641,86 @@ func (l *lockedWriter) Write(p []byte) (int, error) {
 	defer l.mu.Unlock()
 	return l.w.Write(p)
 }
+
+func TestVideoJobGoneIsJobLevelMessage(t *testing.T) {
+	const goneMsg = "The video is no longer available from the provider, which may still have charged for it."
+	for _, tc := range []struct {
+		name     string
+		creation bool
+		poll404  bool
+		dl404    bool
+		want     string
+		counted  int
+	}{
+		{"creation", true, false, false, "model is unavailable", 0},
+		{"poll", false, true, false, goneMsg, 1},
+		{"download", false, false, true, goneMsg, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			up := http.NewServeMux()
+			up.HandleFunc("POST /videos/generations", func(w http.ResponseWriter, r *http.Request) {
+				if tc.creation {
+					w.WriteHeader(http.StatusNotFound)
+					_, _ = w.Write([]byte(`{"error":{"code":"model_not_found"}}`))
+					return
+				}
+				writeJSON(w, http.StatusOK, map[string]any{"id": "vid_gone"})
+			})
+			up.HandleFunc("GET /videos/{id}", func(w http.ResponseWriter, r *http.Request) {
+				if tc.poll404 {
+					w.WriteHeader(http.StatusNotFound)
+					_, _ = w.Write([]byte(`{"error":{"code":"model_not_found"}}`))
+					return
+				}
+				writeJSON(w, http.StatusOK, map[string]any{"status": "done"})
+			})
+			up.HandleFunc("GET /videos/{id}/content", func(w http.ResponseWriter, r *http.Request) {
+				if tc.dl404 {
+					w.WriteHeader(http.StatusNotFound)
+					_, _ = w.Write([]byte(`{"error":{"code":"model_not_found"}}`))
+					return
+				}
+				w.Header().Set("Content-Type", "video/mp4")
+				_, _ = w.Write(sampleMP4)
+			})
+			h := newHarnessWithOptions(t, up, KenariOptions{})
+			tok, _ := MintTenantToken(testTokenSecret, "u_alice001")
+			text, isErr, raw := callTool(t, h.ts.URL, tok, "video_generate", map[string]any{"prompt": "p"})
+			if !isErr || !strings.Contains(text, tc.want) {
+				t.Fatalf("text=%q raw=%s want %q", text, raw, tc.want)
+			}
+			if u := spent(t, h.store, "u_alice001"); int(u.Videos) != tc.counted {
+				t.Fatalf("videos counted=%d want %d", u.Videos, tc.counted)
+			}
+		})
+	}
+}
+
+func TestVideoRetryPauseDeadlineUsesLateMessage(t *testing.T) {
+	for _, mode := range []string{"poll", "download"} {
+		t.Run(mode, func(t *testing.T) {
+			up := http.NewServeMux()
+			up.HandleFunc("POST /videos/generations", func(w http.ResponseWriter, r *http.Request) {
+				writeJSON(w, http.StatusOK, map[string]any{"id": "vid_sleep"})
+			})
+			up.HandleFunc("GET /videos/{id}", func(w http.ResponseWriter, r *http.Request) {
+				if mode == "poll" {
+					w.WriteHeader(http.StatusServiceUnavailable)
+					return
+				}
+				writeJSON(w, http.StatusOK, map[string]any{"status": "done"})
+			})
+			up.HandleFunc("GET /videos/{id}/content", func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(http.StatusServiceUnavailable)
+			})
+			h := newHarnessWithOptions(t, up, KenariOptions{
+				CallTimeout: 350 * time.Millisecond, PollInterval: time.Millisecond, RetryBackoff: 100 * time.Millisecond,
+			})
+			tok, _ := MintTenantToken(testTokenSecret, "u_alice001")
+			text, isErr, raw := callTool(t, h.ts.URL, tok, "video_generate", map[string]any{"prompt": "p"})
+			if !isErr || !strings.Contains(text, videoLateMsg) {
+				t.Fatalf("text=%q raw=%s want %q", text, raw, videoLateMsg)
+			}
+		})
+	}
+}
