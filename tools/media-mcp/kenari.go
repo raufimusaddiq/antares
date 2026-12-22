@@ -34,6 +34,7 @@ type KenariClient struct {
 	sem          chan struct{}
 	pollInterval time.Duration
 	pollDeadline time.Duration
+	prices       mediaPrices
 }
 
 // KenariOptions configures timeouts and transport overrides (for tests).
