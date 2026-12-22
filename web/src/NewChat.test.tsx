@@ -1,6 +1,6 @@
-﻿// @vitest-environment jsdom
+// @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describeCode, type ChatSummary } from "./chatApi";
 
 const api = vi.hoisted(() => ({
@@ -13,6 +13,7 @@ const api = vi.hoisted(() => ({
   getRun: vi.fn(),
   cancelRun: vi.fn(),
   getRunPrompts: vi.fn(),
+  getQueue: vi.fn(),
 }));
 const drafts = vi.hoisted(() => ({ listOwnTemplates: vi.fn() }));
 
@@ -56,6 +57,7 @@ beforeEach(() => {
   api.getMessages.mockResolvedValue(page());
   api.getRun.mockResolvedValue({ ok: false, code: "NOT_FOUND" });
   api.getRunPrompts.mockResolvedValue(ok([])); // unmocked, a live run's prompt list hits the real network and fails as a stray alert
+  api.getQueue.mockResolvedValue(ok({ items: [], paused: "", started: null }));
   drafts.listOwnTemplates.mockResolvedValue([]);
 });
 afterEach(() => {
@@ -79,7 +81,7 @@ describe("New chat", () => {
     expect(api.createChat).not.toHaveBeenCalled();
     expect(sidebarItems()).toEqual(["-"]); // the old chat is still there, nothing new is listed or selected
     expect(screen.queryByText("hi there")).toBeNull();
-    expect(screen.getByText("Start a conversation below.")).toBeTruthy();
+    expect(screen.queryByText("Start a conversation below.")).toBeNull();
     expect(document.activeElement?.id).toBe("composer-input");
 
     fireEvent.change(document.getElementById("composer-input")!, { target: { value: "first" } });
@@ -162,7 +164,7 @@ describe("New chat", () => {
     fireEvent.submit(document.querySelector("form.composer")!);
     await waitFor(() => expect(api.deleteChat).toHaveBeenCalledWith("c2"));
     await waitFor(() => expect(sidebarItems()).toEqual(["-"]));
-    expect(screen.getByText("Start a conversation below.")).toBeTruthy();
+    expect(screen.queryByText("Start a conversation below.")).toBeNull();
     expect((document.getElementById("composer-input") as HTMLTextAreaElement).value).toBe("first");
     expect(screen.getByRole("alert").textContent).toBe(describeCode("BUDGET_REACHED"));
 
@@ -214,9 +216,91 @@ describe("New chat", () => {
     expect((document.getElementById("composer-input") as HTMLTextAreaElement).value).toBe("Summarise the text below.");
   });
 
+  it("shows up to four personal template shortcuts at home and keeps all entries in My templates", async () => {
+    drafts.listOwnTemplates.mockResolvedValue(Array.from({ length: 6 }, (_, i) => ({ id: "t" + i, name: "template " + i, body: "Body " + i })));
+    await mount([]);
+    await screen.findByRole("button", { name: "template 0" });
+    expect(document.querySelectorAll(".chat-home .write .starters li")).toHaveLength(4);
+    expect(screen.getByText("My templates (6)")).toBeTruthy();
+    expect(screen.getAllByRole("button", { name: /^Edit template / })).toHaveLength(6);
+  });
+
+  it("gives the four built-in starters decorative icons and keeps the prompt bodies", async () => {
+    await mount([]);
+    const builtIns = document.querySelectorAll(".chat-home .write .starters button");
+    expect(builtIns).toHaveLength(4);
+    expect([...builtIns].every((b) => b.querySelector('svg[aria-hidden="true"]'))).toBe(true);
+    expect([...builtIns].map((b) => b.textContent)).toEqual(["Compare options", "Tighten a draft", "Debug code", "Visualize data"]);
+    fireEvent.click(builtIns[0]);
+    expect((document.getElementById("composer-input") as HTMLTextAreaElement).value).toBe("Compare the trade-offs, performance, and cost of ");
+  });
+
+  it("keeps personal template names plain without the built-in glyphs", async () => {
+    drafts.listOwnTemplates.mockResolvedValue([{ id: "t1", name: "my list", body: "Body" }]);
+    await mount([]);
+    const own = await screen.findByRole("button", { name: "my list" });
+    expect(own.textContent).toBe("my list");
+    expect(own.querySelector("svg")).toBeNull();
+  });
+
+  it("empty home omits the repeated title and idle badge while keeping the phone controls named", async () => {
+    await mount([]);
+    expect(screen.queryByText("New conversation")).toBeNull();
+    expect(screen.queryByText("Ready")).toBeNull();
+    const topbar = document.querySelector(".chat-topbar")!;
+    const chats = within(topbar as HTMLElement).getByRole("button", { name: "Chats — open sidebar" });
+    expect(chats.textContent).toBe("Chats");
+    const newChat = within(topbar as HTMLElement).getByRole("button", { name: "New chat" });
+    expect(newChat.textContent).toBe("New chat");
+  });
+
+  it("opening an existing conversation restores the title and Ready status", async () => {
+    await mount([chat("c1", { title: "Old talk" })]);
+    fireEvent.click(screen.getByRole("link", { name: "Old talk" }));
+    expect(await screen.findByRole("heading", { name: "Old talk" })).toBeTruthy();
+    expect(screen.getByText("Ready")).toBeTruthy();
+  });
+
   it("shows no starters when the user has saved none", async () => {
     await mount([]);
     expect(screen.queryByRole("list", { name: "Your templates" })).toBeNull();
+  });
+
+  it("keeps one composer instance and the draft when New chat is pressed again on the empty chat", async () => {
+    await mount([]);
+    const box = document.getElementById("composer-input") as HTMLTextAreaElement;
+    fireEvent.change(box, { target: { value: "keep this draft" } });
+    fireEvent.click(newChatButton());
+    expect(document.getElementById("composer-input")).toBe(box);
+    expect(box.value).toBe("keep this draft");
+    expect(api.createChat).not.toHaveBeenCalled();
+  });
+
+  it("shows the sky and welcome heading in the empty chat and not on a conversation with history", async () => {
+    await mount([]);
+    expect(screen.getByText("What can I help with?")).toBeTruthy();
+    expect(document.querySelector("main.chat-home .write .sky")).toBeTruthy();
+  });
+
+  it("hides the sky and welcome heading when opening a chat with history", async () => {
+    api.getMessages.mockResolvedValue(page(["hello", "hi there"]));
+    await mount([chat("c1", { title: "Old talk" })]);
+    await screen.findByText("hi there");
+    expect(screen.queryByText("What can I help with?")).toBeNull();
+    expect(document.querySelector("main.chat-home")).toBeNull();
+    expect(document.querySelector(".sky")).toBeNull();
+  });
+
+  it("removes the art and heading once the first message exists", async () => {
+    await mount([]);
+    api.createChat.mockResolvedValue(ok(chat("c2")));
+    api.sendMessage.mockResolvedValue(ok({ runId: "r9", status: "PENDING" }));
+    api.getMessages.mockResolvedValue(page(["first"]));
+    fireEvent.change(document.getElementById("composer-input")!, { target: { value: "first" } });
+    fireEvent.submit(document.querySelector("form.composer")!);
+    await waitFor(() => expect(screen.queryByText("What can I help with?")).toBeNull());
+    expect(document.querySelector(".sky")).toBeNull();
+    expect(screen.getByText("first")).toBeTruthy();
   });
 });
 
@@ -231,7 +315,8 @@ describe("SSE refusals", () => {
     act(() => source.onerror?.());
     expect(await screen.findByText("Live updates disconnected. The run is still active. Reconnect to resume updates.")).toBeTruthy();
     expect(api.getRun).toHaveBeenCalledWith("r1");
-    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Resend message" })).toBeNull();
+    expect(document.querySelector(".chat-topbar-status")?.textContent).toBe("Live updates disconnected");
     expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
     expect(api.cancelRun).not.toHaveBeenCalled();
     expect(api.sendMessage).not.toHaveBeenCalled();
@@ -241,13 +326,15 @@ describe("SSE refusals", () => {
   });
 
   it("still reports a confirmed run failure after a stream refusal", async () => {
+    api.getMessages.mockResolvedValue(page(["first question"]));
     api.getRun.mockResolvedValue(ok({ runId: "r1", status: "FAILED" }));
     await mount([chat("c1", { title: "Busy", activeRunId: "r1" })]);
     await waitFor(() => expect(FakeSource.all).toHaveLength(1));
     FakeSource.all[0].readyState = FakeSource.CLOSED;
     act(() => FakeSource.all[0].onerror?.());
     expect(await screen.findByText("This response did not finish: the assistant reported an error.")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Resend message" })).toBeTruthy();
+    expect(document.querySelector(".chat-topbar-status")?.textContent).toBe("Reply failed");
     expect(screen.queryByRole("button", { name: "Reconnect" })).toBeNull();
   });
 });

@@ -44,6 +44,10 @@ export function saveAppearance(a: Appearance): void {
 /** Sets the attributes styles.css reads; the defaults are no attribute at all, so nothing changes until a choice is made. */
 export function applyAppearance(a: Appearance, root: HTMLElement = document.documentElement): void {
   const set = (name: string, value: string | null) => (value === null ? root.removeAttribute(name) : root.setAttribute(name, value));
+  const color = a.theme === "system" ? null : a.theme === "dark" ? "#131210" : "#f6f3ec";
+  root.ownerDocument?.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]').forEach((meta) => {
+    meta.content = color ?? (meta.media.includes("dark") ? "#131210" : "#f6f3ec");
+  });
   set("data-theme", a.theme === "system" ? null : a.theme);
   set("data-openui-theme", a.theme === "system" ? null : a.theme); // OpenUI blocks follow the same choice
   // Native controls (checkbox, textarea, select) follow the chosen theme, not the OS: a light theme on a dark OS

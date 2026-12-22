@@ -100,7 +100,12 @@ export const measure = async (scope) => {
     lg.scrollTop = lg.scrollHeight;
     const turns = lg.querySelectorAll(".turn");
     const last = turns[turns.length - 1];
-    if (last) { const a = last.getBoundingClientRect(); const b = lg.getBoundingClientRect(); newestInView = a.bottom <= b.bottom + 2 && (a.top >= b.top - 2 || a.height > b.height); }
+    if (last) {
+      const a = last.getBoundingClientRect(), b = lg.getBoundingClientRect(), cs = getComputedStyle(lg);
+      const pt = parseFloat(cs.paddingTop) || 0, pb = parseFloat(cs.paddingBottom) || 0;
+      const top = b.top + pt, bottom = b.bottom - pb, innerH = bottom - top;
+      newestInView = a.bottom <= bottom + 2 && (a.top >= top - 2 || a.height > innerH);
+    }
     lg.scrollTop = st;
   }
   const q = (s) => document.querySelector(s);

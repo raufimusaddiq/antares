@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ChatSummary } from "./chatApi";
 
-const api = vi.hoisted(() => ({ listChats: vi.fn(), createChat: vi.fn(), getMessages: vi.fn(), sendMessage: vi.fn(), getRun: vi.fn(), cancelRun: vi.fn() }));
+const api = vi.hoisted(() => ({ listChats: vi.fn(), createChat: vi.fn(), getMessages: vi.fn(), sendMessage: vi.fn(), getRun: vi.fn(), cancelRun: vi.fn(), getQueue: vi.fn() }));
 const media = vi.hoisted(() => ({ getImageInput: vi.fn(), uploadImage: vi.fn(), sendMessageWithImages: vi.fn(), deleteAsset: vi.fn() }));
 
 vi.mock("./chatApi", async (orig) => ({ ...(await orig<typeof import("./chatApi")>()), ...api }));
@@ -53,6 +53,7 @@ beforeEach(() => {
   URL.createObjectURL = vi.fn(() => "blob:thumb");
   URL.revokeObjectURL = vi.fn();
   media.deleteAsset.mockResolvedValue(true);
+  api.getQueue.mockResolvedValue(ok({ items: [], paused: "", started: null }));
   api.sendMessage.mockResolvedValue(ok({ runId: "r1", status: "PENDING" }));
 });
 afterEach(() => {
@@ -102,7 +103,8 @@ describe("image paste, chip and send (#108 image acceptance, MEDIA-EXT-001/002)"
     await act(async () => {});
     expect(screen.queryByText("Attach image")).toBeNull();
     paste([png()]);
-    expect((await screen.findByRole("alert")).textContent).toMatch(/does not accept images/);
+    const notice = await screen.findByText(/does not accept images/);
+    expect(notice.getAttribute("role")).toBe("alert");
     expect(media.uploadImage).not.toHaveBeenCalled();
     // Text still sends, through the unchanged path.
     fireEvent.change(box(), { target: { value: "hello" } });
@@ -118,7 +120,8 @@ describe("image paste, chip and send (#108 image acceptance, MEDIA-EXT-001/002)"
     await act(async () => {});
     expect(screen.queryByText("Attach image")).toBeNull();
     paste([png()]);
-    expect((await screen.findByRole("alert")).textContent).toMatch(/cannot be confirmed/);
+    const notice = await screen.findByText(/cannot be confirmed/);
+    expect(notice.getAttribute("role")).toBe("alert");
   });
 
   it("the empty new-chat screen refuses pasted and dropped images: no upload, no chip", async () => {
@@ -287,7 +290,7 @@ describe("retry after reload or navigation", () => {
     await mountWith([{ ...chat("c1"), activeRunId: "r1" }], { c1: [turn(0, "look at this", att())] }, {});
     await waitFor(() => expect(FakeSource.all).toHaveLength(1));
     fail();
-    fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Resend message" }));
     await waitFor(() => expect(media.sendMessageWithImages).toHaveBeenCalledTimes(1));
     expect(media.sendMessageWithImages.mock.calls[0]).toEqual(["c1", "look at this", expect.any(String), [ID]]);
     expect(api.sendMessage).not.toHaveBeenCalled();
@@ -311,7 +314,7 @@ describe("retry after reload or navigation", () => {
     const src = FakeSource.all.find((s) => s.url.includes("r2"))!;
     src.readyState = FakeSource.CLOSED;
     act(() => src.onerror?.());
-    fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Resend message" }));
     await waitFor(() => expect(api.sendMessage).toHaveBeenCalledTimes(1));
     expect(api.sendMessage.mock.calls[0].slice(0, 2)).toEqual(["c2", "beta"]);
     expect(media.sendMessageWithImages).toHaveBeenCalledTimes(1); // only the original alpha send
@@ -321,7 +324,7 @@ describe("retry after reload or navigation", () => {
     await mountWith([{ ...chat("c1"), activeRunId: "r1" }], { c1: [turn(0, "what is this?\n[image]")] }, {});
     await waitFor(() => expect(FakeSource.all).toHaveLength(1));
     fail();
-    fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Return to draft" }));
     expect((await screen.findAllByText(/could not be matched/))[0]).toBeTruthy();
     expect(box().value).toContain("what is this?");
     expect(api.sendMessage).not.toHaveBeenCalled();
@@ -332,7 +335,7 @@ describe("retry after reload or navigation", () => {
     await mountWith([{ ...chat("c1"), activeRunId: "r1" }], { c1: [turn(0, "look", att(false))] }, {});
     await waitFor(() => expect(FakeSource.all).toHaveLength(1));
     fail();
-    fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Return to draft" }));
     expect((await screen.findAllByText(/no longer available/))[0]).toBeTruthy();
     expect(box().value).toBe("look");
     expect(api.sendMessage).not.toHaveBeenCalled();
@@ -366,7 +369,7 @@ describe("literal [image] text survives the history parse", () => {
     render(<Chat email="a@example.test" onSignOut={() => {}} />);
     await waitFor(() => expect(FakeSource.all).toHaveLength(1));
     fail();
-    fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Resend message" }));
     await waitFor(() => expect(media.sendMessageWithImages).toHaveBeenCalledTimes(1));
     expect(media.sendMessageWithImages.mock.calls[0]).toEqual(["c1", "explain [image]", expect.any(String), [ID]]);
   });

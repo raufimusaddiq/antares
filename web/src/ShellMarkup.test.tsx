@@ -37,20 +37,23 @@ describe("shell markup", () => {
     expect(account.contains(document.getElementById(menu.getAttribute("aria-controls") ?? ""))).toBe(true);
   });
 
-  it("shows the starting card as real markup, with the decorative tag hidden from assistive technology", async () => {
+  it("shows the empty chat as real markup, with the decorative sky hidden from assistive technology", async () => {
     render(<Chat email="a@example.test" onSignOut={() => {}} />);
-    await screen.findByText("Start a conversation below.");
+    await screen.findByText("What can I help with?");
     const pane = document.querySelector("main.pane")!;
     expect(pane.classList.contains("empty")).toBe(true);
-    const hero = pane.querySelector(".hero")!;
-    expect(hero.querySelector(".hero-tag")?.getAttribute("aria-hidden")).toBe("true");
-    expect(hero.querySelector("p.hero-text")?.textContent).toBe("Start a conversation below.");
+    expect(pane.classList.contains("chat-home")).toBe(true);
+    const write = pane.querySelector(".write")!;
+    expect(write.querySelector(".sky")?.getAttribute("aria-hidden")).toBe("true");
+    expect(write.querySelector("h1")?.textContent).toBe("What can I help with?");
+    expect(write.querySelector("form.composer")).toBeTruthy();
   });
 
   it("keeps every icon decorative: the buttons are named by their text", async () => {
     render(<Chat email="a@example.test" onSignOut={() => {}} />);
     await waitFor(() => expect(screen.queryByText("Loading…")).toBeNull());
-    for (const name of ["New chat", "Search", "Menu", "Sign out"]) expect(screen.getByRole("button", { name })).toBeTruthy();
+    for (const name of ["New chat", "Menu", "Sign out"]) expect(screen.getAllByRole("button", { name }).length).toBeGreaterThan(0);
+    expect(screen.getByRole("searchbox", { name: "Search conversations" })).toBeTruthy();
     for (const el of document.querySelectorAll("[data-icon]")) expect((el.textContent ?? "").trim().length, el.outerHTML.slice(0, 80)).toBeGreaterThan(0);
   });
 

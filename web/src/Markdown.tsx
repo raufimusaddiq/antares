@@ -1,4 +1,4 @@
-import { memo, useState, type ReactNode } from "react";
+import { memo, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 // A small Markdown subset rendered straight to React elements. There is no HTML
 // parsing and no dangerouslySetInnerHTML anywhere: every character of model
@@ -181,6 +181,73 @@ function same(a: Block, b: Block): boolean {
 // content, so finished blocks are not re-rendered per token. Comparison walks the block's
 // strings directly; it allocates nothing. (The line scan itself is linear and cheap;
 // React reconciliation was the cost.)
+function MarkdownTable({ b, k }: { b: Extract<Block, { t: "table" }>; k: string }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [stacked, setStacked] = useState(false);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const measure = () => {
+      const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+      const need = b.head.length * 7 * rem;
+      const next = el.clientWidth > 0 && el.clientWidth + 0.5 < need;
+      setStacked((was) => (was === next ? was : next));
+    };
+    measure();
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : null;
+    ro?.observe(el);
+    window.addEventListener("resize", measure);
+    const mo = typeof MutationObserver !== "undefined" ? new MutationObserver(measure) : null;
+    mo?.observe(document.documentElement, { attributes: true, attributeFilter: ["data-text", "style", "class"] });
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener("resize", measure);
+      mo?.disconnect();
+    };
+  }, [b.head.length]);
+  return (
+    <div ref={ref} className={stacked ? "tablewrap stacked" : "tablewrap"} tabIndex={0} role="region" aria-label="Table">
+      <table role={stacked ? "table" : undefined}>
+        <thead role={stacked ? "rowgroup" : undefined}>
+          <tr role={stacked ? "row" : undefined}>
+            {b.head.map((c, j) =>
+              stacked ? (
+                <th key={j} scope="col" role="columnheader">
+                  {inline(c, `${k}-h${j}`)}
+                </th>
+              ) : (
+                <th key={j}>{inline(c, `${k}-h${j}`)}</th>
+              ),
+            )}
+          </tr>
+        </thead>
+        <tbody role={stacked ? "rowgroup" : undefined}>
+          {b.rows.map((r, j) =>
+            stacked ? (
+              <tr key={j} role="row">
+                {r.map((c, m) => (
+                  <td key={m} role="cell">
+                    <span className="cell-label" aria-hidden="true">
+                      {b.head[m] != null ? inline(b.head[m], `${k}-l${j}-${m}`) : ""}
+                    </span>
+                    <span className="cell-value">{inline(c, `${k}-${j}-${m}`)}</span>
+                  </td>
+                ))}
+              </tr>
+            ) : (
+              <tr key={j}>
+                {r.map((c, m) => (
+                  <td key={m}>{inline(c, `${k}-${j}-${m}`)}</td>
+                ))}
+              </tr>
+            ),
+          )}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 const BlockView = memo(function BlockView({ b, id }: { b: Block; id: string }) {
   return renderBlock(b, id);
 }, (p, n) => p.id === n.id && same(p.b, n.b));
@@ -200,28 +267,7 @@ function renderBlock(b: Block, k: string): ReactNode {
     case "code":
       return <CodeBlock text={b.text} lang={b.lang} />;
     case "table":
-      return (
-        <div className="tablewrap" tabIndex={0} role="region" aria-label="Table">
-          <table>
-            <thead>
-              <tr>
-                {b.head.map((c, j) => (
-                  <th key={j}>{inline(c, `${k}-h${j}`)}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {b.rows.map((r, j) => (
-                <tr key={j}>
-                  {r.map((c, m) => (
-                    <td key={m}>{inline(c, `${k}-${j}-${m}`)}</td>
-                  ))}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      );
+      return <MarkdownTable b={b} k={k} />;
     case "quote":
       return <blockquote>{lines(b.text, k)}</blockquote>;
     case "ul":

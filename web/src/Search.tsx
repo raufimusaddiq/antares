@@ -34,6 +34,8 @@ export interface SearchState {
   page: SearchPage | null;
   /** An error code from the API vocabulary; the words come from describeCode. */
   error: string;
+  /** A failed continuation: the loaded page, params and cursor stay, and this retries inline. */
+  moreError?: string;
   loading: boolean;
   /** The box holds words the server would refuse (too short): nothing was sent. */
   tooShort?: boolean;
@@ -105,10 +107,19 @@ export function SearchResults({ state, onOpen, onMore }: { state: SearchState; o
           {partial} of {chats} conversations are only partly indexed (they are too long). Text in the unindexed part cannot be found.
         </p>
       )}
-      {page.nextCursor && (
-        <button type="button" className="quiet" disabled={loading} onClick={onMore}>
-          {loading ? "Loading…" : "More results"}
-        </button>
+      {state.moreError ? (
+        <p className="notice" role="alert">
+          More results unavailable: {describeCode(state.moreError)}{" "}
+          <button type="button" className="quiet" disabled={loading} onClick={onMore}>
+            {loading ? "Loading…" : "Try again"}
+          </button>
+        </p>
+      ) : (
+        page.nextCursor && (
+          <button type="button" className="quiet" disabled={loading} onClick={onMore}>
+            {loading ? "Loading…" : "More results"}
+          </button>
+        )
       )}
     </div>
   );
@@ -120,7 +131,6 @@ export function SearchPanel({ current, onOpen }: { current: string | null; onOpe
   const [thisChat, setThisChat] = useState(false);
   const [role, setRole] = useState<"" | "user" | "assistant">("");
   const [state, setState] = useState<SearchState>({ query: "", page: null, error: "", loading: false, params: null });
-  const [open, setOpen] = useState(false); // phone layout only: the box and its results fold into the strip
   const seq = useRef(0); // only the newest request may write: an older answer arriving late is dropped
 
   // A new search reads the box; "More results" (cursor given) repeats the stored params, because the
@@ -134,16 +144,23 @@ export function SearchPanel({ current, onOpen }: { current: string | null; onOpe
       return;
     }
     const mine = ++seq.current;
-    setState((s) => ({ query: q, page: cursor ? s.page : null, error: "", loading: true, params }));
+    setState((s) => ({ query: q, page: cursor ? s.page : null, error: "", moreError: "", loading: true, params: cursor && s.params ? s.params : params }));
     void searchChats(q, { chatId: params.chatId, role: params.role, cursor }).then((r) => {
       if (mine !== seq.current) return;
       if (!r.ok) {
-        setState({ query: q, page: null, error: r.code, loading: false, params: null });
+        if (cursor) {
+          setState((s) =>
+            s.page && s.params
+              ? { ...s, loading: false, moreError: r.code }
+              : { query: q, page: null, error: r.code, loading: false, params: null },
+          );
+        } else setState({ query: q, page: null, error: r.code, loading: false, params: null });
         return;
       }
       setState((s) => ({
         query: q,
         error: "",
+        moreError: "",
         loading: false,
         params,
         page: cursor && s.page ? { ...r.value, results: [...s.page.results, ...r.value.results] } : r.value,
@@ -159,10 +176,7 @@ export function SearchPanel({ current, onOpen }: { current: string | null; onOpe
   };
 
   return (
-    <section className={open ? "search open" : "search"} aria-label="Search conversations">
-      <button type="button" className="quiet search-toggle" data-icon="search" aria-expanded={open} aria-controls="search-body" onClick={() => setOpen((o) => !o)}>
-        {open ? "Close search" : "Search"}
-      </button>
+    <section className="search" aria-label="Search conversations">
       <div id="search-body" className="search-body">
       <form role="search" onSubmit={onSubmit}>
         <label htmlFor="search-input" className="sr">

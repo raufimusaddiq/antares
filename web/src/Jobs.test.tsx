@@ -71,8 +71,78 @@ describe("scheduled tasks", () => {
     const { container } = render(<JobsPanel />);
     open(container);
     await screen.findByText("Morning digest");
-    fireEvent.click(screen.getByRole("button", { name: "History" }));
+    fireEvent.click(screen.getByRole("button", { name: "History of Morning digest" }));
     await screen.findByText("Digest ready");
+  });
+
+  it("shows a failed history read as an alert with its own retry, not an empty history", async () => {
+    let runs = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (path: string) => {
+        if (path === "/api/jobs") return json(200, { jobs: [job], max: 10 });
+        if (path === "/api/jobs/0123456789ab/runs") {
+          runs += 1;
+          if (runs === 1) return json(503, { error: { code: "BACKEND_UNAVAILABLE", message: "x" } });
+          return json(200, { runs: [{ id: "r1", startedAt: "2026-12-06T09:00:00Z", finishedAt: "2026-12-06T09:00:05Z", status: "success", result: "Digest ready" }] });
+        }
+        return json(404, { error: { code: "NOT_FOUND", message: "x" } });
+      }),
+    );
+    const { container } = render(<JobsPanel />);
+    open(container);
+    await screen.findByText("Morning digest");
+    fireEvent.click(screen.getByRole("button", { name: "History of Morning digest" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("unavailable");
+    expect(screen.queryByText("No runs recorded yet.")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await screen.findByText("Digest ready");
+    expect(runs).toBe(2);
+  });
+
+  it("keeps each job's history loading state and short wrapped actions with object-specific names", async () => {
+    const other = { ...job, id: "abcdef012345", name: "Evening digest" };
+    let releaseFirst!: (r: Response) => void;
+    let releaseSecond!: (r: Response) => void;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (path: string) => {
+        if (path === "/api/jobs") return json(200, { jobs: [job, other], max: 10 });
+        if (path === "/api/jobs/0123456789ab/runs") return new Promise<Response>((r) => (releaseFirst = r));
+        if (path === "/api/jobs/abcdef012345/runs") return new Promise<Response>((r) => (releaseSecond = r));
+        return json(404, { error: { code: "NOT_FOUND", message: "x" } });
+      }),
+    );
+    const { container } = render(<JobsPanel />);
+    open(container);
+    await screen.findByText("Morning digest");
+    fireEvent.click(screen.getByRole("button", { name: "History of Morning digest" }));
+    await waitFor(() => expect(releaseFirst).toBeDefined());
+    fireEvent.click(screen.getByRole("button", { name: "History of Evening digest" }));
+    await waitFor(() => expect(releaseSecond).toBeDefined());
+    releaseFirst(json(200, { runs: [] }));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.getAllByText("Loading history…")).toHaveLength(1);
+    releaseSecond(json(200, { runs: [] }));
+    await screen.findByText("No runs recorded yet.");
+  });
+
+  it("names long job actions accessibly while keeping short visible verbs", async () => {
+    const long = "A".repeat(100);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (path: string) => {
+        if (path === "/api/jobs") return json(200, { jobs: [{ ...job, name: long }], max: 10 });
+        return json(200, {});
+      }),
+    );
+    const { container } = render(<JobsPanel />);
+    open(container);
+    await screen.findByText(long);
+    expect(screen.getByRole("button", { name: `Pause ${long}` }).textContent).toBe("Pause");
+    expect(screen.getByRole("button", { name: `Run ${long} now` }).textContent).toBe("Run now");
+    expect(screen.getByRole("button", { name: `History of ${long}` }).textContent).toBe("History");
+    expect(screen.getByRole("button", { name: `Delete ${long}` }).textContent).toBe("Delete");
   });
 });
 

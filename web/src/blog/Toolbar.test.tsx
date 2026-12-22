@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import Editor from "./Editor";
 import type { Post } from "./types";
@@ -44,6 +44,18 @@ describe("the formatting toolbar", () => {
     expect(pressed("Bold")).toBe("false");
     // buttons that are not toggles carry no state
     expect(screen.getByRole("button", { name: "Image" }).hasAttribute("aria-pressed")).toBe(false);
+    // directional keyboard navigation stays inside the toolbar
+    const bold = screen.getByRole("button", { name: "Bold" });
+    const italic = screen.getByRole("button", { name: "Italic" });
+    bold.focus();
+    fireEvent.keyDown(bold, { key: "ArrowRight" });
+    expect(document.activeElement).toBe(italic);
+    fireEvent.keyDown(italic, { key: "ArrowLeft" });
+    expect(document.activeElement).toBe(bold);
+    fireEvent.keyDown(bold, { key: "End" });
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Divider" }));
+    fireEvent.keyDown(document.activeElement!, { key: "Home" });
+    expect(document.activeElement).toBe(bold);
   });
 });
 
@@ -64,13 +76,16 @@ describe("the phone toolbar while typing", () => {
     mm(true);
     const v = vv(window.innerHeight - 300);
     vi.stubGlobal("fetch", async () => new Response("{}", { status: 500 }));
-    render(<Editor {...props} />);
+    const { container } = render(<Editor {...props} />);
     const bar = await screen.findByRole("toolbar", { name: "Formatting" });
+    bar.getBoundingClientRect = () => ({ height: 106, width: 390, top: 0, left: 0, right: 390, bottom: 106, x: 0, y: 0, toJSON() {} }) as DOMRect;
     expect(bar.classList.contains("blog-toolbar-docked")).toBe(false);
     const text = document.querySelector(".ProseMirror") as HTMLElement;
     await act(async () => text.focus());
     await waitFor(() => expect(bar.classList.contains("blog-toolbar-docked")).toBe(true));
     expect(bar.style.getPropertyValue("--kb")).toBe("300px");
+    expect(bar.style.getPropertyValue("--dock-h")).toBe("106px");
+    expect((container.querySelector("main") as HTMLElement).style.getPropertyValue("--dock-h")).toBe("106px");
     await act(async () => {
       v.height = window.innerHeight - 280;
       v.dispatchEvent(new Event("resize"));
@@ -79,6 +94,7 @@ describe("the phone toolbar while typing", () => {
     await act(async () => text.blur());
     await waitFor(() => expect(bar.classList.contains("blog-toolbar-docked")).toBe(false));
     await waitFor(() => expect(bar.style.getPropertyValue("--kb")).toBe(""));
+    expect((container.querySelector("main") as HTMLElement).style.getPropertyValue("--dock-h")).toBe("");
   });
 
   it("a tap on a toolbar button does not take the focus away from the text", async () => {

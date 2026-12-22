@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { describeCode, describePrice, getChatModel, getModels, getModelVisibility, putChatModel, putModelVisibility, type ModelCatalog, type ModelChoice, type ModelEntry } from "./chatApi";
 import { grouped } from "./format";
 
@@ -43,13 +43,54 @@ export function ModelPicker({
   const loadFailed = listRead.kind === "failed" || (listRead.kind === "loading" && listRead.failedBefore);
   const [readTick, setReadTick] = useState(0);
   // The open picker floats over the conversation: Escape or a press outside it closes it, like the account menu.
+  const [open, setOpen] = useState(false);
   const box = useRef<HTMLDetailsElement | null>(null);
+  const place = useCallback(() => {
+    const d = box.current;
+    if (!d?.open) return;
+    const menu = d.querySelector<HTMLElement>(".model-menu");
+    const summary = d.querySelector<HTMLElement>("summary");
+    const composer = d.closest<HTMLElement>(".composer");
+    if (!menu || !summary || !composer) return;
+    const vv = window.visualViewport;
+    const vTop = vv ? vv.offsetTop : 0;
+    const vBottom = vv ? vv.offsetTop + vv.height : window.innerHeight;
+    const vLeft = vv ? vv.offsetLeft : 0;
+    const vRight = vv ? vv.offsetLeft + vv.width : window.innerWidth;
+    const sr = summary.getBoundingClientRect();
+    const cr = composer.getBoundingClientRect();
+    if (!sr.height && !cr.width) return;
+    const topbar = document.querySelector<HTMLElement>(".chat-topbar");
+    const topBound = Math.max(vTop, topbar ? topbar.getBoundingClientRect().bottom : vTop) + 8;
+    const clearance = 8;
+    const aboveBottom = sr.top - clearance;
+    const belowTop = sr.bottom + clearance;
+    const aboveSpace = Math.max(0, aboveBottom - topBound);
+    const belowSpace = Math.max(0, vBottom - clearance - belowTop);
+    const placeBelow = belowSpace > aboveSpace;
+    const maxHeight = Math.max(0, Math.min(30 * 16, placeBelow ? belowSpace : aboveSpace));
+    const width = Math.max(0, Math.min(cr.width, vRight - vLeft - clearance * 2));
+    const left = Math.min(Math.max(cr.left, vLeft + clearance), Math.max(vLeft + clearance, vRight - clearance - width));
+    Object.assign(menu.style, {
+      position: "fixed",
+      left: `${Math.round(left)}px`,
+      right: "auto",
+      bottom: "auto",
+      width: `${Math.round(width)}px`,
+      maxHeight: `${Math.floor(maxHeight)}px`,
+      top: "0px",
+    });
+    const height = menu.offsetHeight;
+    const top = placeBelow ? belowTop : Math.max(topBound, aboveBottom - height);
+    menu.style.top = `${Math.round(top)}px`;
+  }, []);
   useEffect(() => {
     const away = (e: Event) => {
       const d = box.current;
       if (!d?.open) return;
       if (e.type === "keydown" ? (e as KeyboardEvent).key !== "Escape" : d.contains(e.target as Node)) return;
       d.open = false;
+      setOpen(false);
       if (e.type === "keydown") d.querySelector("summary")?.focus();
     };
     document.addEventListener("pointerdown", away);
@@ -59,6 +100,41 @@ export function ModelPicker({
       document.removeEventListener("keydown", away);
     };
   }, []);
+  useLayoutEffect(() => {
+    if (open) place();
+  }, [open, place, catalog, query, showHidden, msg, choice]);
+  useEffect(() => {
+    if (!open) return;
+    const d = box.current;
+    const composer = d?.closest<HTMLElement>(".composer");
+    let frame = 0;
+    const schedule = () => {
+      if (frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        place();
+      });
+    };
+    place();
+    window.addEventListener("resize", schedule);
+    window.addEventListener("scroll", schedule, true);
+    window.visualViewport?.addEventListener("resize", schedule);
+    window.visualViewport?.addEventListener("scroll", schedule);
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(schedule) : null;
+    if (ro) {
+      if (composer) ro.observe(composer);
+      const menu = d?.querySelector(".model-menu");
+      if (menu) ro.observe(menu);
+    }
+    return () => {
+      if (frame) cancelAnimationFrame(frame);
+      window.removeEventListener("resize", schedule);
+      window.removeEventListener("scroll", schedule, true);
+      window.visualViewport?.removeEventListener("resize", schedule);
+      window.visualViewport?.removeEventListener("scroll", schedule);
+      ro?.disconnect();
+    };
+  }, [open, place]);
   // Only the newest catalogue request may answer: an older one that lands last must not replace it.
   const loadSeq = useRef(0);
 
@@ -213,6 +289,12 @@ export function ModelPicker({
     const q = query.trim().toLowerCase();
     return (catalog?.providers ?? []).map((p) => ({ ...p, models: p.models.filter((m) => (showHidden || !m.hidden || m.id === choice?.model) && (!q || `${p.name} ${m.id}`.toLowerCase().includes(q))) }));
   }, [catalog, query, showHidden, choice?.model]);
+  const catalogueModels = catalog?.providers.flatMap((p) => p.models) ?? [];
+  const catalogueEmpty = catalog !== null && catalogueModels.length === 0;
+  const queryText = query.trim();
+  const visibleGroups = shown.filter((p) => p.models.length > 0 || (!p.available && (catalog?.providers.find((o) => o.slug === p.slug)?.models.length ?? 0) === 0));
+  const hiddenMatches = !showHidden && queryText !== "" && (catalog?.providers ?? []).some((p) => p.models.some((m) => m.hidden && `${p.name} ${m.id}`.toLowerCase().includes(queryText.toLowerCase())));
+  const allHidden = !showHidden && catalogueModels.length > 0 && catalogueModels.every((m) => m.hidden);
 
   // The chip beside the composer (#164): the saved model and effort, or the assistant's default named as such.
   // "Model:" stays in the text (and so the accessible name) as a prefix the phone layout can hide: on a narrow chip
@@ -228,12 +310,34 @@ export function ModelPicker({
   const current = catalog?.providers.flatMap((p) => p.models).find((m) => m.id === choice?.model);
 
   return (
-    <details ref={box} className="usage model-picker" onToggle={(e) => e.currentTarget.open && load(true)}>
-      <summary>
+    <details
+      ref={box}
+      className="usage model-picker"
+      onToggle={(e) => {
+        const next = e.currentTarget.open;
+        setOpen(next);
+        if (next) {
+          const menu = e.currentTarget.querySelector<HTMLElement>(".model-menu");
+          if (menu) menu.scrollTop = 0;
+          load(true);
+          place();
+        }
+      }}
+    >
+      <summary title={name || undefined}>
         {name ? (
           <>
             <span className="model-prefix">Model: </span>
-            {name}
+            <span className="model-choice">
+              {choice === null && catalog?.default ? (
+                <>
+                  <span className="model-default-short">Default</span>
+                  <span className="model-default-full">{name}</span>
+                </>
+              ) : (
+                name
+              )}
+            </span>
           </>
         ) : (
           "Model"
@@ -274,8 +378,20 @@ export function ModelPicker({
               </small>
             </p>
           )}
-          {catalog.providers.every((p) => p.models.length === 0) && <p>The catalogue lists no models for this assistant.</p>}
-          {shown.map((p) => (
+          {choice !== undefined && name && <p className="model-current">Current model: {name}</p>}
+          {catalogueEmpty && <p>The catalogue lists no models for this assistant.</p>}
+          {!catalogueEmpty && visibleGroups.every((p) => p.models.length === 0) && (
+            <p className="label">
+              {queryText !== ""
+                ? hiddenMatches
+                  ? "No visible models match your search. Check Show hidden models to include hidden models."
+                  : "No models match your search."
+                : allHidden
+                  ? "All models are hidden. Check Show hidden models to see them."
+                  : "No models are available to show."}
+            </p>
+          )}
+          {visibleGroups.map((p) => (
             <fieldset key={p.slug}>
               <legend>
                 {p.name}

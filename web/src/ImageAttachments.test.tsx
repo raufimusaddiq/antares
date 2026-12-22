@@ -90,11 +90,15 @@ describe("ImageStrip", () => {
     );
     expect(screen.getAllByText("photo.png")).toHaveLength(2);
     expect(screen.getAllByText(/PNG · 2 KiB/)).toHaveLength(2);
+    expect(document.querySelectorAll('[data-media="detail"]')).toHaveLength(2);
     expect(screen.getByRole("progressbar").getAttribute("value")).toBe("0.3");
     expect(screen.getByRole("alert").textContent).toMatch(/Could not reach/);
-    fireEvent.click(screen.getByText("Retry"));
+    fireEvent.click(screen.getByRole("button", { name: "Retry photo.png" }));
     expect(onRetry).toHaveBeenCalledWith("b");
-    fireEvent.click(screen.getAllByText("Remove")[0]);
+    const removes = screen.getAllByRole("button", { name: "Remove photo.png" });
+    expect(removes).toHaveLength(2);
+    for (const b of removes) expect(b.querySelector("svg")).toBeTruthy();
+    fireEvent.click(removes[0]);
     expect(onRemove).toHaveBeenCalledWith("a");
   });
 });
@@ -110,6 +114,25 @@ describe("media previews", () => {
     expect(screen.getByText("Download").getAttribute("href")).toBe("/api/assets/abc");
     fireEvent.keyDown(document, { key: "Escape" });
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("returns focus to the opener and dismisses only from the backdrop or Close", () => {
+    render(<SentImage att={{ assetId: "abc", mediaType: "image/png", available: true }} index={0} />);
+    const opener = screen.getByRole("button", { name: "Open Image 1 you sent" });
+    opener.focus();
+    fireEvent.click(opener);
+    const dialog = screen.getByRole("dialog");
+    expect(dialog.tagName).toBe("DIALOG");
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Close" }));
+    fireEvent.click(dialog.querySelector("img")!);
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    fireEvent.click(dialog);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(opener);
+    fireEvent.click(opener);
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(opener);
   });
 
   it("says a deleted or unreadable image is gone instead of showing a broken picture", () => {

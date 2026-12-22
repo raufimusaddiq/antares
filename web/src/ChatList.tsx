@@ -72,25 +72,10 @@ export function ChatList(props: {
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [status, setStatus] = useState("");
   const [showArchive, setShowArchive] = useState(false);
-  // On a phone the list is a drawer behind this toggle; a wide screen always shows it.
-  const [listOpen, setListOpen] = useState(false);
-  const listId = useId();
   const [archive, setArchive] = useState<{ state: "loading" | "ready" | "error"; chats: ChatSummary[]; next: string; message: string }>({ state: "loading", chats: [], next: "", message: "" });
   const trigger = useRef<HTMLElement | null>(null);
   const toggleRef = useRef<HTMLButtonElement>(null);
   const toggled = useRef(false);
-  const chatsToggle = useRef<HTMLButtonElement>(null);
-  // Escape closes the phone drawer and hands focus back to the button that opened it.
-  useEffect(() => {
-    if (!listOpen) return;
-    const onKey = (e: globalThis.KeyboardEvent) => {
-      if (e.key !== "Escape" || e.defaultPrevented) return;
-      setListOpen(false);
-      chatsToggle.current?.focus();
-    };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [listOpen]);
   // The toggle moves between the end of the list and the archive's header, so keyboard focus follows it.
   useEffect(() => {
     if (toggled.current) toggleRef.current?.focus();
@@ -140,14 +125,17 @@ export function ChatList(props: {
         onClick={(e) => {
           if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
           e.preventDefault();
-          setListOpen(false);
           onAfterOpen?.();
           onOpen(c);
         }}
       >
-        {label(c)}
-        {c.pinned && <span className="tag"> Pinned</span>}
-        {c.deleteFailed && <span className="tag warn"> Delete failed</span>}
+        <span className="item-title">{label(c)}</span>
+        {(c.pinned || c.deleteFailed) && (
+          <span className="item-tags">
+            {c.pinned && <span className="tag">Pinned</span>}
+            {c.deleteFailed && <span className="tag warn">Delete failed</span>}
+          </span>
+        )}
       </a>
       <button
         type="button"
@@ -157,7 +145,11 @@ export function ChatList(props: {
         aria-expanded={menu?.chat.id === c.id}
         onClick={(e) => (menu?.chat.id === c.id ? closeMenu(true) : openMenu(c, e.currentTarget))}
       >
-        <span aria-hidden="true">⋯</span>
+        <svg className="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+          <circle cx="5" cy="12" r="1.75" />
+          <circle cx="12" cy="12" r="1.75" />
+          <circle cx="19" cy="12" r="1.75" />
+        </svg>
       </button>
     </li>
   );
@@ -188,10 +180,7 @@ export function ChatList(props: {
           </button>,
           slot,
         )}
-      <button ref={chatsToggle} type="button" className="quiet chats-toggle" data-icon="chevron" aria-expanded={listOpen} aria-controls={listId} onClick={() => setListOpen((o) => !o)}>
-        Chats
-      </button>
-      <ul id={listId} className={listOpen ? "open" : undefined}>
+      <ul>
         {groupChats(chats).flatMap((g) => [
           <li key={`group-${g.title}`} className="side-group" aria-hidden="true">
             {g.title}
@@ -227,7 +216,7 @@ export function ChatList(props: {
       <p className="sr" role="status" aria-live="polite">
         {status}
       </p>
-      {menu && (
+      {menu && createPortal(
         <ChatMenu
           chat={menu.chat}
           at={menu}
@@ -252,7 +241,8 @@ export function ChatList(props: {
             closeMenu(false);
             void run(actions.archive(c, !c.archived), `${c.archived ? "Restored" : "Archived"} ${label(c)}.`).then(() => restoreFocus(trigger.current));
           }}
-        />
+        />,
+        document.body,
       )}
       {dialog?.kind === "rename" && (
         <RenameDialog

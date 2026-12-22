@@ -2,7 +2,9 @@
 // Behaviour of the phone-layout toggles (#138). jsdom applies no CSS, so this proves the state, ARIA and keyboard
 // contract only; the layout itself is checked in a real browser by scripts/browser-check.mjs (ONLY=mobile-layout).
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 
 const api = vi.hoisted(() => ({ listChats: vi.fn(), getMessages: vi.fn(), getRun: vi.fn(), getUsage: vi.fn() }));
 vi.mock("./chatApi", async (orig) => ({ ...(await orig<typeof import("./chatApi")>()), ...api }));
@@ -38,8 +40,11 @@ describe("phone layout toggles", () => {
     fireEvent.click(menu);
     expect(menu.getAttribute("aria-expanded")).toBe("true");
     expect(panel?.classList.contains("open")).toBe(true);
-    fireEvent.keyDown(screen.getByRole("button", { name: "Sign out" }), { key: "Escape" });
+    const signOut = screen.getByRole("button", { name: "Sign out" });
+    signOut.focus();
+    fireEvent.keyDown(signOut, { key: "Escape" });
     expect(menu.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(menu);
   });
 
   it("closes the menu on a press outside the header", async () => {
@@ -52,29 +57,38 @@ describe("phone layout toggles", () => {
     expect(menu.getAttribute("aria-expanded")).toBe("false");
   });
 
-  it("folds the search box behind a toggle and keeps the form in the document", async () => {
+  it("keeps the search box in the rail without a toggle or hidden state", async () => {
     await mount();
-    const toggle = screen.getByRole("button", { name: "Search" });
-    const body = document.getElementById(toggle.getAttribute("aria-controls") ?? "");
-    expect(toggle.getAttribute("aria-expanded")).toBe("false");
-    expect(body?.contains(screen.getByRole("searchbox"))).toBe(true);
-    fireEvent.click(toggle);
-    expect(screen.getByRole("button", { name: "Close search" }).getAttribute("aria-expanded")).toBe("true");
-    expect(document.querySelector(".search")?.classList.contains("open")).toBe(true);
+    expect(screen.queryByRole("button", { name: "Search" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Close search" })).toBeNull();
+    expect(screen.getByRole("searchbox", { name: "Search conversations" })).toBeTruthy();
+    expect(document.querySelector(".search")?.classList.contains("open")).toBe(false);
+    expect(document.querySelector(".search-toggle")).toBeNull();
   });
 
-  it("opens and closes the mobile slide-over drawer and returns focus on Escape", async () => {
+  it("focuses Close sidebar on open, makes the conversation inert, traps Tab and returns focus on Escape", async () => {
     api.listChats.mockResolvedValue(ok({ chats: [{ id: "c1", title: "Talk", createdAt: "", updatedAt: "", activeRunId: "" }], nextCursor: "" }));
     await mount();
     const app = document.querySelector(".chat-app")!;
-    const openBtn = screen.getByRole("button", { name: "Open sidebar" });
+    const pane = document.querySelector("main.pane")!;
+    const openBtn = screen.getByRole("button", { name: /open sidebar$/i });
     expect(app.getAttribute("data-drawer")).toBeNull();
     expect(openBtn.getAttribute("aria-expanded")).toBe("false");
     fireEvent.click(openBtn);
     expect(app.getAttribute("data-drawer")).toBe("open");
     expect(openBtn.getAttribute("aria-expanded")).toBe("true");
+    const closeBtn = screen.getByRole("button", { name: "Close sidebar" });
+    expect(document.activeElement).toBe(closeBtn);
+    expect(pane.hasAttribute("inert")).toBe(true);
+    const last = screen.getByRole("button", { name: "Show archived" });
+    last.focus();
+    fireEvent.keyDown(last, { key: "Tab" });
+    expect(document.activeElement).toBe(closeBtn);
+    fireEvent.keyDown(closeBtn, { key: "Tab", shiftKey: true });
+    expect(document.activeElement).toBe(last);
     fireEvent.keyDown(document.body, { key: "Escape" });
     expect(app.getAttribute("data-drawer")).toBeNull();
+    expect(pane.hasAttribute("inert")).toBe(false);
     expect(document.activeElement).toBe(openBtn);
     // Choosing a chat closes the drawer as well.
     fireEvent.click(openBtn);
@@ -83,29 +97,88 @@ describe("phone layout toggles", () => {
     expect(app.getAttribute("data-drawer")).toBeNull();
   });
 
-  it("opens the conversation list as a drawer and closes it when a conversation is chosen", async () => {
+  it("keeps the conversation list in the rail without a separate Chats toggle", async () => {
     api.listChats.mockResolvedValue(ok({ chats: [{ id: "c1", title: "Talk", createdAt: "", updatedAt: "", activeRunId: "" }], nextCursor: "" }));
     await mount();
-    const toggle = screen.getByRole("button", { name: "Chats" });
-    const list = document.getElementById(toggle.getAttribute("aria-controls") ?? "");
-    expect(toggle.getAttribute("aria-expanded")).toBe("false");
-    expect(list?.classList.contains("open")).toBe(false);
-    fireEvent.click(toggle);
-    expect(toggle.getAttribute("aria-expanded")).toBe("true");
-    expect(list?.classList.contains("open")).toBe(true);
-    fireEvent.click(within(list!).getByRole("link", { name: "Talk" }));
-    expect(list?.classList.contains("open")).toBe(false);
+    expect(screen.queryByRole("button", { name: "Chats" })).toBeNull();
+    expect(document.querySelector(".chats-toggle")).toBeNull();
     expect(screen.getByRole("link", { name: "Talk" }).getAttribute("title")).toBe("Talk");
+    expect(document.querySelector("nav.side ul")?.classList.contains("open")).toBe(false);
   });
 
-  it("closes the chat drawer on Escape and returns focus to the Chats toggle", async () => {
+  it("closes only the top layer on Escape: the account Menu before the drawer", async () => {
     await mount();
-    const toggle = screen.getByRole("button", { name: "Chats" });
-    fireEvent.click(toggle);
-    expect(toggle.getAttribute("aria-expanded")).toBe("true");
-    fireEvent.keyDown(document.body, { key: "Escape" });
-    expect(toggle.getAttribute("aria-expanded")).toBe("false");
-    expect(document.activeElement).toBe(toggle);
+    const app = document.querySelector(".chat-app")!;
+    fireEvent.click(screen.getByRole("button", { name: /open sidebar$/i }));
+    const menu = screen.getByRole("button", { name: "Menu" });
+    fireEvent.click(menu);
+    const signOut = screen.getByRole("button", { name: "Sign out" });
+    signOut.focus();
+    fireEvent.keyDown(signOut, { key: "Escape" });
+    expect(menu.getAttribute("aria-expanded")).toBe("false");
+    expect(app.getAttribute("data-drawer")).toBe("open");
+    expect(document.activeElement).toBe(menu);
+    fireEvent.keyDown(menu, { key: "Escape" });
+    expect(app.getAttribute("data-drawer")).toBeNull();
+  });
+
+  it("closes a row menu on Escape without closing the drawer, and renders it in the body portal", async () => {
+    api.listChats.mockResolvedValue(ok({ chats: [{ id: "c1", title: "Talk", createdAt: "", updatedAt: "", activeRunId: "" }], nextCursor: "" }));
+    await mount();
+    const app = document.querySelector(".chat-app")!;
+    fireEvent.click(screen.getByRole("button", { name: /open sidebar$/i }));
+    const more = screen.getByRole("button", { name: "Actions for Talk" });
+    fireEvent.click(more);
+    const menu = screen.getByRole("menu", { name: "Actions for Talk" });
+    expect(menu.closest(".side")).toBeNull();
+    fireEvent.keyDown(menu, { key: "Escape" });
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(app.getAttribute("data-drawer")).toBe("open");
+    expect(document.activeElement).toBe(more);
+  });
+
+  it("keeps Settings above the drawer on Escape and restores focus to Menu after its Close button unmounts it", async () => {
+    await mount();
+    const app = document.querySelector(".chat-app")!;
+    fireEvent.click(screen.getByRole("button", { name: /open sidebar$/i }));
+    const menu = screen.getByRole("button", { name: "Menu" });
+    fireEvent.click(menu);
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    const close = screen.getByRole("button", { name: "Close settings" });
+    fireEvent.keyDown(close, { key: "Escape" });
+    expect(app.getAttribute("data-drawer")).toBe("open");
+    expect(screen.getByRole("button", { name: "Close settings" })).toBeTruthy();
+    fireEvent.click(close);
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Close settings" })).toBeNull());
+    expect(app.getAttribute("data-drawer")).toBe("open");
+    expect(document.activeElement).toBe(menu);
+  });
+
+  it("falls back to the visible drawer opener when Settings was opened from the address", async () => {
+    window.history.replaceState(null, "", "/?settings=general");
+    try {
+      await mount();
+      fireEvent.click(screen.getByRole("button", { name: "Close settings" }));
+      await waitFor(() => expect(screen.queryByRole("button", { name: "Close settings" })).toBeNull());
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: /open sidebar$/i }));
+    } finally {
+      window.history.replaceState(null, "", "/");
+    }
+  });
+
+  it("reveals the active chat link when the drawer opens", async () => {
+    api.listChats.mockResolvedValue(ok({ chats: [{ id: "c1", title: "Talk", createdAt: "", updatedAt: "", activeRunId: "" }], nextCursor: "" }));
+    const seen: HTMLElement[] = [];
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function (this: HTMLElement) { seen.push(this); };
+    try {
+      await mount();
+      seen.length = 0;
+      fireEvent.click(screen.getByRole("button", { name: /open sidebar$/i }));
+      expect(seen.some((el) => el.matches('a.item[aria-current="page"]'))).toBe(true);
+    } finally {
+      Element.prototype.scrollIntoView = original;
+    }
   });
 
   it("puts the per-chat options behind a toggle", async () => {
@@ -132,9 +205,24 @@ describe("phone layout toggles", () => {
     fireEvent.click(toggle);
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
     expect(drawer()?.classList.contains("open")).toBe(false); // the log can grow back
-    expect(toggle.textContent).toContain("token limit reached"); // the closed toggle still says why
+    expect(toggle.textContent).toBe("Options"); // the fixed toggle label does not carry the reason
+    expect(document.querySelector(".limit-notice")?.textContent).toContain("Token limit reached"); // the visible line still says why
     fireEvent.click(toggle);
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
     expect(drawer()?.classList.contains("open")).toBe(true);
+  });
+});
+
+describe("history drawer styles", () => {
+  const css = readFileSync(join(__dirname, "styles.css"), "utf8");
+  it("exempts the open drawer from keyboard hiding and fits it to the visible height", () => {
+    expect(css).toContain(':root[data-keyboard="open"] .chat-app:not([data-drawer="open"]) > .side { display: none; }');
+    expect(css).toContain("height: calc(var(--keyboard-h, 100dvh) - 9rem)");
+    expect(css).not.toContain(".search.open");
+  });
+  it("sizes rail search to the rail and keeps status separate from the truncating title", () => {
+    expect(css).toContain(".side .search { display: block; width: 100%; max-width: 100%; min-width: 0; }");
+    expect(css).toContain(".side .item-title { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }");
+    expect(css).toContain(".side .item-tags { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 0.25rem; min-width: 0; }");
   });
 });

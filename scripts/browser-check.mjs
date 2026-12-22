@@ -132,8 +132,19 @@ function transcript(rich) {
 }
 const DATA = { [PLAIN]: transcript(false), [RICH]: transcript(true) };
 const b64 = (s) => Buffer.from(s).toString("base64url");
+const CUSTOM_TABLE_ANSWER = "Here is the monthly cost table.\n\n| model | `estimated_monthly_cost_idr` | monthly_usd | requests | tokens |\n|---|---:|---:|---:|---:|\n| alpha | Rp 154.000 | 9.5 | 1.200 | 40.000 |\n| beta | Rp 95.000 | 5.9 | 800 | 25.000 |";
+const CUSTOM_TABLE_TURNS = [
+  { seq: 0, role: "user", text: "Show the monthly cost table" },
+  { seq: 1, role: "assistant", text: CUSTOM_TABLE_ANSWER },
+];
+const KENARI_USAGE = {
+  state: "OK", source: "kenari.id: GET /v1/account/balance, /v1/account/quota, /v1/usage", scope: "shared-account", fetchedAt: "2026-10-25T10:00:00Z", stale: false,
+  balance: { state: "OK", data: { balanceMicroIdr: 25000000000, reservedMicroIdr: 1500000, availableMicroIdr: 24998500000, currency: "IDR" } },
+  quota: { state: "OK", data: { alertPct: 80, coupon: null, plan: { name: "Indie", windows: [{ key: "week", budgetRp: 75000, usedRp: 12000, remainingRp: 63000, usedFrac: 0.16, resetsAt: "2026-10-30T07:12:00Z" }] } } },
+  usage: { state: "OK", data: { start: 1788300000, end: 1790892000, rows: [{ model: "gemini-3-1-flash", billingKind: "payg", requests: 120, promptTokens: 480000, completionTokens: 96000, cachedPromptTokens: 0, cacheWritePromptTokens: 0, costMicroIdr: 15400000, catalogMicroIdr: 15400000 }], total: { requests: 120, promptTokens: 480000, completionTokens: 96000, cachedPromptTokens: 0, cacheWritePromptTokens: 0, costMicroIdr: 15400000, catalogMicroIdr: 15400000 } } },
+};
 
-const state = { manyPosts: false, visitor: false, meState: "ACTIVE", noWriting: false, log: [], delayMs: 15, models: false, admin: false, email: "reader@example.test", budgetReached: false, emptyList: false, hold: false, assets: new Map(), deleted: [], sent: [], failNextUpload: false, runs: new Map(), blogCheck: false, takedown: false, notices: [], posts: null, models: null, ai: null, progress: null, progressAnchor: null };
+const state = { manyPosts: false, visitor: false, meState: "ACTIVE", noWriting: false, log: [], delayMs: 15, models: false, admin: false, email: "reader@example.test", budgetReached: false, emptyList: false, hold: false, assets: new Map(), deleted: [], sent: [], failNextUpload: false, runs: new Map(), blogCheck: false, takedown: false, notices: [], posts: null, models: null, ai: null, progress: null, progressAnchor: null, entryPost: false, entryLong: false, entryDelayMs: 0, jobsTab: false, logoutFail: false, logoutDelayMs: 0, logoutStarted: false, notifications: false, templates: [], longModel: false, manyChats: false, customTable: false, held: [] };
 // A slow runner answers later than a fast one. MOCK_DELAY_MS adds that latency to the image endpoints of the mock (upload, delete, send) so
 // the ordering a slow CI runner produces can be reproduced on demand. Unset (the default) the mock answers at once.
 const MOCK_DELAY = Number(process.env.MOCK_DELAY_MS || 0);
@@ -149,6 +160,15 @@ function api(req, res, url) {
   state.log.push(`${req.method} ${url.pathname}${url.search}`);
   if (req.method === "POST" && /^\/api\/chats\/[^/]+\/messages\/\d+\/summary$/.test(url.pathname)) return send(200, { summary: "# Hosting yourself costs less\n- Seats scale with headcount\n- A small server is cheap until someone patches it" });
   if (url.pathname === "/api/me") return state.visitor ? send(401, {}) : send(200, { email: state.email, displayName: "Reader", requestedAt: "", state: state.meState, ...(state.admin ? { canAdmin: true } : {}) });
+  if (state.notifications && url.pathname === "/api/me/notifications" && req.method === "GET") return send(200, { configured: true, mode: "off", devices: [] });
+  if (url.pathname === "/api/auth/logout" && req.method === "POST") {
+    req.resume(); state.logoutStarted = true;
+    const fail = state.logoutFail;
+    return void setTimeout(() => {
+      if (fail) return send(503, { error: { code: "INTERNAL", message: "x", requestId: "r" } });
+      res.writeHead(204); res.end();
+    }, state.logoutDelayMs);
+  }
   // The blog (specs/001-blog-cms-openui-publish): the same shapes the Go server documents, with text that tries to push a
   // phone sideways (a long unbroken address, a long code line).
   if (url.pathname === "/api/blog/capabilities") return send(200, { writing: !state.noWriting, check: state.blogCheck === true, webSearch: state.blogCheck === true });
@@ -215,6 +235,10 @@ function api(req, res, url) {
   if (url.pathname === `/api/blog/posts/${BLOG_CHECKING_ID}/check` && req.method === "GET") return send(200, runningCheck());
   if (url.pathname === `/api/blog/posts/${BLOG_ID}` && req.method === "PUT") return send(200, { ...blogPost(), latestVersion: 4 });
   // Spec 003: the discovery checks ask for a page, a limit or a search; the older checks keep their one post.
+  if (url.pathname === "/api/public/blog/posts" && state.entryPost) {
+    const title = state.entryLong ? "Self-hosting an assistant for a small team: what it really costs once you count the hours, the tokens and the patching nobody planned for" : "Mapping the quiet streets of a city";
+    return later(state.entryDelayMs, () => send(200, [{ slug: "entry-post", title, summary: "A summary with " + "words ".repeat(30), coverUrl: "", authorName: "A Writer With A Rather Long Display Name", publishedAt: "2026-12-18T01:00:00Z" }]));
+  }
   if (url.pathname === "/api/public/blog/posts" && (state.manyPosts || ["page", "limit", "q"].some((k) => url.searchParams.has(k)))) {
     const q = (url.searchParams.get("q") || "").toLowerCase();
     const limit = Math.min(20, Number(url.searchParams.get("limit")) || 20);
@@ -222,7 +246,7 @@ function api(req, res, url) {
     const all = Array.from({ length: 45 }, (_, i) => ({ slug: `disc-${i + 1}`, title: i === 0 ? "Averyveryverylongtitlewithoutanyspacesatallsoitcannotwrapnormally" : `Discovery post ${i + 1}`, summary: `Summary of discovery post ${i + 1} with some words to wrap`, coverUrl: "", authorName: i === 0 ? "Averyveryverylongdisplaynamewithoutanyspacesatall" : i % 2 ? "Dion S." : "Maya R.", publishedAt: "2026-11-08T01:00:00Z" })).filter((p) => !q || p.title.toLowerCase().includes(q));
     return send(200, all.slice((page - 1) * limit, page * limit));
   }
-  if (url.pathname === "/api/public/blog/posts") return send(200, [{ slug: "first-post", title: "A long title that has to wrap on a phone without pushing the page sideways", summary: "A summary with " + "words ".repeat(30), coverUrl: "", authorName: "A Writer With A Rather Long Display Name", publishedAt: "2026-11-08T01:00:00Z" }]);
+  if (url.pathname === "/api/public/blog/posts") return send(200, [state.entryPost ? { slug: "entry-post", title: "Mapping the quiet streets of a city", summary: "A summary with " + "words ".repeat(30), coverUrl: "", authorName: "A Writer With A Rather Long Display Name", publishedAt: "2026-12-18T01:00:00Z" } : { slug: "first-post", title: "A long title that has to wrap on a phone without pushing the page sideways", summary: "A summary with " + "words ".repeat(30), coverUrl: "", authorName: "A Writer With A Rather Long Display Name", publishedAt: "2026-11-08T01:00:00Z" }]);
   // A post of ordinary content, for the Share checks (the first-post above carries hostile content on purpose).
   if (url.pathname === "/api/public/blog/posts/share-post") return send(200, SHARE_POST);
   // The story picture's samples (spec 002 quickstart step 6): one post per awkward case.
@@ -237,6 +261,7 @@ function api(req, res, url) {
   if (url.pathname === "/api/quota")
     return send(200, { state: "OK", plan: "Studio", windows: [{ key: "week", usedFrac: 0.365, resetsAt: "2026-11-03T05:08:00Z" }, { key: "month", usedFrac: 0.92, resetsAt: "2026-11-19T05:08:00Z" }] });
   // The admin user list (#215): a long name, a long email and every kind of status.
+  if (state.admin && url.pathname === "/api/admin/kenari-usage" && req.method === "GET") return send(200, KENARI_USAGE);
   if (state.admin && url.pathname === "/api/admin/users")
     return send(200, {
       users: [
@@ -278,6 +303,7 @@ function api(req, res, url) {
     });
     return;
   }
+  if (/^\/api\/runs\/[0-9a-f]{32}\/steer$/.test(url.pathname) && req.method === "POST") { req.resume(); return send(200, { accepted: true }); }
   am = /^\/api\/runs\/([0-9a-f]{32})\/events$/.exec(url.pathname);
   if (am && state.runs.has(am[1])) {
     const r = state.runs.get(am[1]);
@@ -291,20 +317,29 @@ function api(req, res, url) {
       all.push({ seq: all.length, role: "assistant", text: `Received ${r.ids.length} image(s) and: ${r.input}` });
     }
     ev("run.started", {});
+    const output = `Received ${r.ids.length} image(s) and: ${r.input}`;
     // ONLY=phone-shots holds the reply open, so the composer shows Steer and Queue beside Send.
-    if (state.hold) return void ev("assistant.delta", { text: "Working on it" });
-    ev("assistant.delta", { text: `Received ${r.ids.length} image(s) and: ${r.input}` });
-    ev("run.completed", { status: "COMPLETED", output: `Received ${r.ids.length} image(s) and: ${r.input}` });
+    if (state.hold) {
+      ev("assistant.delta", { text: "Working on it" });
+      state.held.push(() => { ev("run.completed", { status: "COMPLETED", output }); res.end(); });
+      return;
+    }
+    ev("assistant.delta", { text: output });
+    ev("run.completed", { status: "COMPLETED", output });
     return void res.end();
   }
   am = /^\/api\/runs\/([0-9a-f]{32})$/.exec(url.pathname);
   if (am) return state.runs.has(am[1]) ? send(200, { runId: am[1], status: "COMPLETED" }) : send(404, { error: { code: "NOT_FOUND", message: "x", requestId: "r" } });
   if (url.pathname === "/api/chats") {
     if (state.emptyList) return send(200, { chats: [], nextCursor: "" });
+    if (state.customTable) return send(200, { chats: [{ id: PLAIN, title: "Custom table", createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z", activeRunId: "" }], nextCursor: "" });
     const c = (id, title) => ({ id, title, createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z", activeRunId: "" });
-    return send(200, { chats: [c(PLAIN, "Plain conversation"), c(RICH, "Rich conversation")], nextCursor: "" });
+    const chats = [c(PLAIN, "Plain conversation"), c(RICH, "Rich conversation")];
+    if (state.manyChats) chats.unshift(...Array.from({ length: 18 }, (_, i) => c((i + 1).toString(16).padStart(32, "0"), `Earlier chat ${i + 1}`)));
+    return send(200, { chats, nextCursor: "" });
   }
   const m = /^\/api\/chats\/([0-9a-f]{32})\/messages$/.exec(url.pathname);
+  if (m && state.customTable && m[1] === PLAIN) return send(200, { messages: CUSTOM_TABLE_TURNS, nextCursor: "", total: CUSTOM_TABLE_TURNS.length });
   if (m && DATA[m[1]]) {
     const all = DATA[m[1]];
     const cur = url.searchParams.get("cursor");
@@ -315,10 +350,10 @@ function api(req, res, url) {
     return void setTimeout(reply, state.delayMs);
   }
   // The rest of what the chat screen reads on load, with the real response shapes, so no failure notice distorts the layout.
-  if (url.pathname === "/api/capabilities") return send(200, { capabilities: [...(state.models ? [{ id: "models", label: "Models", status: "available" }] : []), ...(state.hold ? [{ id: "steer", label: "Steer", status: "available" }] : [])], toolsets: [], providers: [], skills: [] });
+  if (url.pathname === "/api/capabilities") return send(200, { capabilities: [...(state.models ? [{ id: "models", label: "Models", status: "available" }] : []), ...(state.hold ? [{ id: "steer", label: "Steer", status: "available" }] : []), ...(state.jobsTab ? [{ id: "jobs", label: "Scheduled tasks", status: "available" }] : [])], toolsets: [], providers: [], skills: [] });
   // ONLY=shots shows the model picker with a long catalogue, as in production.
   if (state.models && url.pathname === "/api/models") {
-    const model = (i) => ({ id: `model-${String(i).padStart(2, "0")}-${["flash", "pro", "mini", "vision"][i % 4]}`, available: true, hidden: false, reasoning: i % 3 === 0, reasoningEfforts: i % 3 === 0 ? ["low", "high"] : [], modalities: { input: i % 4 === 3 ? ["text", "image"] : ["text"], output: ["text"] }, contextWindow: 128000, price: null });
+    const model = (i) => ({ id: state.longModel && i === 1 ? "litellm-reasoning-preview-2026-12-16-with-extended-context" : `model-${String(i).padStart(2, "0")}-${["flash", "pro", "mini", "vision"][i % 4]}`, available: true, hidden: false, reasoning: i % 3 === 0, reasoningEfforts: i % 3 === 0 ? ["low", "high"] : [], modalities: { input: i % 4 === 3 ? ["text", "image"] : ["text"], output: ["text"] }, contextWindow: 128000, price: null });
     return send(200, { source: "literouter", fetchedAt: "2026-10-28T08:00:00Z", stale: false, default: { provider: "custom", model: "model-00-flash" }, unsupported: {}, providers: [{ slug: "custom", name: "Kenari", available: true, models: Array.from({ length: 40 }, (_, i) => model(i)) }] });
   }
   // Settings → Memory & skills (#248): what the assistant remembers, with a long entry that must wrap.
@@ -329,7 +364,17 @@ function api(req, res, url) {
     const c = (runs, input, output, cacheRead = 0, unreported = 0) => ({ runs, unreported, input, output, cacheRead });
     return send(200, { days: 7, since: "2026-10-23", currency: "IDR", costsAvailable: true, costSince: "2026-10-23", total: t(37, 1267791, 34914, 12000, 5500), byModel: [{ model: "minimax-m3-1-flash", ...t(37, 1267791, 34914, 12000, 5500) }], byChat: [{ chatId: PLAIN, title: "Kemampuan yang Bisa Dibantu", deleted: false, ...c(5, 340000, 6743, 100) }, { chatId: RICH, title: "Saran Game untuk Weekend", deleted: false, ...c(1, 38000, 1047, 10) }, { chatId: "", title: "", deleted: true, ...c(29, 830000, 21168, 50, 9) }], byDay: Array.from({ length: 7 }, (_, i) => ({ day: `2026-10-${23 + i}`, ...t(i * 2, 40000 * i * i, 1000 * i, 100 * i, 100 * i) })) });
   }
-  if (url.pathname === "/api/me/templates") return send(200, { templates: [] });
+  if (url.pathname === "/api/me/templates" && req.method === "GET") return send(200, { templates: state.templates });
+  if (url.pathname === "/api/me/templates" && req.method === "POST") {
+    let raw = ""; req.on("data", (d) => (raw += d));
+    req.on("end", () => { const b = JSON.parse(raw || "{}"); const t = { id: hex32(), name: b.name, body: b.body }; state.templates.push(t); send(201, t); }); return;
+  }
+  const tpl = /^\/api\/me\/templates\/([0-9a-f]{32})$/.exec(url.pathname);
+  if (tpl && req.method === "PUT") {
+    let raw = ""; req.on("data", (d) => (raw += d));
+    req.on("end", () => { const b = JSON.parse(raw || "{}"); const t = state.templates.find((x) => x.id === tpl[1]); if (!t) return send(404, { error: { code: "NOT_FOUND", message: "x", requestId: "r" } }); t.name = b.name; t.body = b.body; send(200, t); }); return;
+  }
+  if (tpl && req.method === "DELETE") { state.templates = state.templates.filter((x) => x.id !== tpl[1]); res.writeHead(204); return void res.end(); }
   if (url.pathname === "/api/blog/capabilities") return send(200, { writing: true, check: state.blogCheck === true, webSearch: state.blogCheck === true });
   if (url.pathname === "/api/blog/limits") return send(200, BLOG_LIMITS);
   if (/^\/api\/(me\/new-chat-draft|chats\/[0-9a-f]{32}\/draft)$/.test(url.pathname)) {
@@ -518,7 +563,8 @@ async function mobileBudget(browser) {
       const closedH = await logH();
       await page.screenshot({ path: path.join(outDir, `budget-${w}-after-toggle.png`) });
       check(`mobile budget ${w}px, the toggle closes the options and the conversation grows back`, (await toggle.getAttribute("aria-expanded")) === "false" && !(await page.evaluate(() => document.querySelector("#chat-extras").classList.contains("open"))) && closedH > openH + 20, `log ${Math.round(openH)} -> ${Math.round(closedH)}px`);
-      check(`mobile budget ${w}px, the closed toggle still reports the limit`, (await toggle.innerText()).includes("token limit reached"));
+      const closedNotice = await page.locator(".limit-notice").innerText();
+      check(`mobile budget ${w}px, the closed options still report the limit`, (await toggle.innerText()).trim() === "Options" && closedNotice.includes("Token limit reached"), JSON.stringify({ toggle: (await toggle.innerText()).trim(), notice: closedNotice }));
       const m = await page.evaluate(measure);
       const v = verdicts(m, false, false, 1, false);
       check(`mobile budget ${w}px, layout with the options closed`, v.length === 0, v.slice(0, 3).join("; "));
@@ -617,8 +663,8 @@ async function desktopRowTitle(browser) {
   await row.locator(".item").evaluate((a) => { a.firstChild.textContent = "A very long chat title that keeps going well past the width of the side rail "; });
   await row.hover();
   const m = await row.evaluate((li) => {
-    const a = li.querySelector(".item"), b = li.querySelector("button.row-more"), cs = getComputedStyle(a);
-    return { titleEnd: a.getBoundingClientRect().right - parseFloat(cs.paddingRight), btn: b.getBoundingClientRect().left, shown: getComputedStyle(b).visibility === "visible", clipped: a.scrollWidth > a.clientWidth };
+    const t = li.querySelector(".item-title"), b = li.querySelector("button.row-more"), cs = getComputedStyle(t);
+    return { titleEnd: t.getBoundingClientRect().right, btn: b.getBoundingClientRect().left, shown: getComputedStyle(b).visibility === "visible", clipped: t.scrollWidth > t.clientWidth && cs.overflow === "hidden" && cs.textOverflow === "ellipsis" };
   });
   check("desktop layout, a hovered row's long title ends before its actions button", m.shown && m.clipped && m.titleEnd <= m.btn + 1, JSON.stringify(m));
   await ctx.close();
@@ -681,19 +727,21 @@ async function startingCard(browser) {
     for (const [label, opts] of [["desktop", { viewport: { width: 1280, height: 800 } }], ["phone", { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true }]]) {
       const { ctx, page } = await openPage(browser, opts);
       await page.goto(base + "/");
-      await page.waitForSelector(".hero");
+      await page.waitForSelector(".chat-home .write .composer");
       await page.waitForTimeout(200);
       const m = await page.evaluate(() => {
         const r = (q) => { const e = document.querySelector(q); return e ? e.getBoundingClientRect() : null; };
-        const hero = r(".hero"), pane = r(".pane"), dock = r(".composer"), side = r(".side");
-        const tag = document.querySelector(".hero-tag");
-        const text = document.querySelector(".hero-text");
-        const clash = [dock, side].some((o) => o && Math.min(hero.right, o.right) - Math.max(hero.left, o.left) > 2 && Math.min(hero.bottom, o.bottom) - Math.max(hero.top, o.top) > 2);
-        const t = text.getBoundingClientRect();
-        return { inPane: hero.left >= pane.left - 1 && hero.right <= pane.right + 1 && hero.top >= pane.top - 20 && hero.bottom <= dock.top + 1, clash, tagHidden: tag.getAttribute("aria-hidden") === "true", textInside: t.left >= hero.left && t.right <= hero.right && t.bottom <= hero.bottom, overflowX: document.documentElement.scrollWidth - innerWidth };
+        const write = r(".chat-home .write"), pane = r(".pane"), dock = r(".chat-home .composer"), side = r(".side");
+        const sky = document.querySelector(".chat-home .write .sky");
+        const heading = document.querySelector(".chat-home .write h1");
+        const h = heading ? heading.getBoundingClientRect() : null;
+        const s = sky ? sky.getBoundingClientRect() : null;
+        const topbar = r(".chat-home > .chat-topbar");
+        const clash = [side, topbar].some((o) => o && Math.min(write.right, o.right) - Math.max(write.left, o.left) > 2 && Math.min(write.bottom, o.bottom) - Math.max(write.top, o.top) > 2);
+        return { inPane: write.left >= pane.left - 1 && write.right <= pane.right + 1 && write.top >= pane.top - 20 && write.bottom <= pane.bottom + 1, clash, artHidden: sky?.getAttribute("aria-hidden") === "true", headingInside: h ? h.left >= write.left && h.right <= write.right && h.top >= write.top && h.bottom <= write.bottom : false, skyInside: s ? s.left >= write.left && s.right <= write.right && s.top >= write.top && s.bottom <= write.bottom : false, composerInside: dock ? dock.left >= write.left - 1 && dock.right <= write.right + 1 && dock.top >= write.top && dock.bottom <= write.bottom : false, overflowX: document.documentElement.scrollWidth - innerWidth };
       });
       await page.screenshot({ path: path.join(outDir, `starting-card-${label}.png`) });
-      check(`starting card, ${label}: inside the conversation area, covers nothing, its tag is decorative`, m.inPane && !m.clash && m.tagHidden && m.textInside && m.overflowX <= 0, JSON.stringify(m));
+      check(`starting card, ${label}: inside the conversation area, covers nothing, its art is decorative`, m.inPane && !m.clash && m.artHidden && m.headingInside && m.skyInside && m.composerInside && m.overflowX <= 0, JSON.stringify(m));
       await ctx.close();
     }
   } finally {
@@ -1264,8 +1312,8 @@ async function shareImage(browser) {
   for (const mode of ["Full answer", "Summary"]) {
     await page.locator('button[data-control="image"]').last().click();
     await page.waitForSelector("dialog.share-image");
-    if (mode === "Summary") await page.getByRole("button", { name: "Summary", exact: true }).click();
-    await page.waitForSelector("dialog.share-image img", { timeout: 15000 });
+    if (mode === "Summary") await page.getByRole("button", { name: "Generate summary", exact: true }).click();
+    await page.waitForSelector(`dialog.share-image img[alt*="${mode === "Summary" ? "summary" : "full answer"}"]`, { timeout: 15000 });
     await page.waitForTimeout(300);
     // The blob: address cannot be fetched (the page's connect-src is 'self'), but it can be drawn: the hash is of the decoded pixels.
     const r = await page.evaluate(async () => {
@@ -1653,10 +1701,25 @@ async function editorToolbar(browser) {
     await page.waitForTimeout(150);
     await page.focus(".ProseMirror");
     await page.waitForTimeout(200);
-    const dock = () => page.evaluate(() => { const b = document.querySelector(".blog-toolbar"); const r = b.getBoundingClientRect(); const cs = getComputedStyle(b); const btns = [...b.querySelectorAll("button")].map((x) => x.getBoundingClientRect()); return { docked: b.classList.contains("blog-toolbar-docked"), position: cs.position, bottom: Math.round(innerHeight - r.bottom), height: Math.round(r.height), oneRow: new Set(btns.map((x) => Math.round(x.top))).size === 1, short: btns.filter((x) => x.height < 43.5).length, scrolls: b.scrollWidth > b.clientWidth, left: Math.round(r.left), right: Math.round(r.right), vw: innerWidth }; });
+    const dock = () => page.evaluate(() => {
+      const b = document.querySelector(".blog-toolbar"), r = b.getBoundingClientRect(), cs = getComputedStyle(b);
+      const btns = [...b.querySelectorAll("button")].map((x) => x.getBoundingClientRect());
+      const prose = document.querySelector(".ProseMirror");
+      let lineAbove = false;
+      if (prose) {
+        const walker = document.createTreeWalker(prose, NodeFilter.SHOW_TEXT);
+        for (let n = walker.nextNode(); n && !lineAbove; n = walker.nextNode()) {
+          if (!n.textContent.trim()) continue;
+          const range = document.createRange();
+          range.selectNodeContents(n);
+          for (const q of range.getClientRects()) if (q.width > 1 && q.height > 1 && q.top >= 0 && q.bottom <= r.top + 1) { lineAbove = true; break; }
+        }
+      }
+      return { docked: b.classList.contains("blog-toolbar-docked"), position: cs.position, grid: cs.display === "grid", bottom: Math.round(innerHeight - r.bottom), height: Math.round(r.height), short: btns.filter((x) => x.height < 43.5).length, scrolls: b.scrollWidth > b.clientWidth, allVisible: btns.length >= 11 && btns.every((x) => x.width > 0 && x.height > 0 && x.left >= r.left - 1 && x.right <= r.right + 1 && x.top >= r.top - 1 && x.bottom <= r.bottom + 1 && x.left >= 0 && x.right <= innerWidth), lineAbove, left: Math.round(r.left), right: Math.round(r.right), vw: innerWidth };
+    });
     const d1 = await dock();
     if (w <= 640) {
-      check(`editor toolbar, ${label} ${scheme}: while typing on a phone the toolbar is one row docked right above the keyboard`, d1.docked && d1.position === "fixed" && Math.abs(d1.bottom - 300) <= 2 && d1.oneRow && d1.height <= 72 && d1.short === 0 && d1.left === 0 && d1.right === d1.vw, JSON.stringify(d1));
+      check(`editor toolbar, ${label} ${scheme}: while typing on a phone the toolbar wraps on a grid directly above the keyboard, all buttons visible, no sideways scroll, a text line visible above it`, d1.docked && d1.position === "fixed" && Math.abs(d1.bottom - 300) <= 2 && d1.grid && !d1.scrolls && d1.allVisible && d1.lineAbove && d1.height <= 112 && d1.short === 0 && d1.left === 0 && d1.right === d1.vw, JSON.stringify(d1));
       await page.evaluate(() => { window.__vv.height = innerHeight - 250; window.__vv.dispatchEvent(new Event("resize")); });
       await page.waitForTimeout(100);
       const d2 = await dock();
@@ -1719,7 +1782,7 @@ async function aiEditor(browser) {
       const first = await page.evaluate(() => { const r = (sel) => { const q = document.querySelector(sel)?.getBoundingClientRect(); return q ? { left: q.left, right: q.right, top: q.top, bottom: q.bottom } : null; }; return { bar: r(".blog-bar"), pub: r("[data-publish]"), panel: r(".blog-panel") }; });
       await page.evaluate(() => { document.querySelector(".blog-toolbar").scrollIntoView({ block: "start" }); });
       await page.waitForTimeout(100);
-      const lay = await page.evaluate((first) => {
+      const lay = await page.evaluate(({ first, w: devW }) => {
         const r = (sel) => { const q = document.querySelector(sel)?.getBoundingClientRect(); return q ? { left: q.left, right: q.right, top: q.top, bottom: q.bottom } : null; };
         const hit = (a, b) => !!a && !!b && a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1;
         const panel = r(".blog-panel"), bar2 = r(".blog-toolbar");
@@ -1727,13 +1790,14 @@ async function aiEditor(browser) {
         let overlap = 0;
         for (let i = 0; i < els.length; i++) for (let j = i + 1; j < els.length; j++) if (hit(els[i].getBoundingClientRect(), els[j].getBoundingClientRect())) overlap++;
         const panelBtns = [...document.querySelectorAll(".blog-panel button")].filter((e) => e.getBoundingClientRect().width > 0);
+        const closeBtns = panelBtns.filter((b) => /Close/i.test((b.getAttribute("aria-label") ?? b.textContent ?? "").trim()));
         const cs = getComputedStyle(document.querySelector(".blog-panel"));
-        return { panelOverBar: hit(first.panel, first.bar), panelOverToolbar: hit(panel, bar2), panelOverPublish: hit(first.panel, first.pub), overlap, short: panelBtns.filter((b) => b.getBoundingClientRect().height < 43.5).length, overflowX: document.documentElement.scrollWidth - document.documentElement.clientWidth, widened: innerWidth, cards: document.querySelectorAll(".suggestion").length, gone: document.querySelectorAll(".suggestion-gone").length, head: document.querySelector("#blog-panel-h")?.textContent, position: cs.position, topRadius: cs.borderTopLeftRadius, closeButton: !![...document.querySelectorAll(".blog-panel button")].find((b) => /Close/.test(b.getAttribute("aria-label") ?? b.textContent ?? "")), sheet: innerWidth < 1200 };
-      }, first);
+        return { panelOverBar: hit(first.panel, first.bar), panelOverToolbar: hit(panel, bar2), panelOverPublish: hit(first.panel, first.pub), overlap, short: panelBtns.filter((b) => b.getBoundingClientRect().height < 43.5).length, overflowX: document.documentElement.scrollWidth - document.documentElement.clientWidth, widened: innerWidth - devW, cards: document.querySelectorAll(".suggestion").length, gone: document.querySelectorAll(".suggestion-gone").length, head: document.querySelector("#blog-panel-h")?.textContent, position: cs.position, topRadius: cs.borderTopLeftRadius, closeButtons: closeBtns.length, closeLabelled: closeBtns.length === 1 && closeBtns.every((b) => !!((b.getAttribute("aria-label") ?? "").trim() || (b.textContent ?? "").trim())), sheet: innerWidth < 1200 };
+      }, { first, w });
       void top1; void hit;
-      check(`ai editor, ${label} ${scheme}: the panel is the design's (a bottom sheet with rounded corners on a phone, a side panel on a wide screen) with no extra Close button`, lay.position === "fixed" && (!lay.sheet || parseFloat(lay.topRadius) >= 16) && !lay.closeButton, JSON.stringify(lay));
+      check(`ai editor, ${label} ${scheme}: the panel is the design's (a bottom sheet with rounded corners on a phone, a side panel on a wide screen) with one labelled Close`, lay.position === "fixed" && (!lay.sheet || parseFloat(lay.topRadius) >= 16) && lay.closeButtons === 1 && lay.closeLabelled, JSON.stringify(lay));
       check(`ai editor, ${label} ${scheme}: three suggestions, the one about missing words says it no longer applies; the panel covers neither the bar, the toolbar (scrolled clear) nor Publish`, lay.cards === 3 && lay.gone === 1 && !lay.panelOverBar && !lay.panelOverToolbar && !lay.panelOverPublish && lay.head === "Suggestions (3)", JSON.stringify(lay));
-      check(`ai editor, ${label} ${scheme}: no button overlaps another, targets are at least 44 px, the page fits`, lay.overlap === 0 && lay.short === 0 && lay.overflowX <= 0 && lay.widened === w, JSON.stringify(lay));
+      check(`ai editor, ${label} ${scheme}: no button overlaps another, targets are at least 44 px, the page fits`, lay.overlap === 0 && lay.short === 0 && lay.overflowX <= 0 && lay.widened <= 0, JSON.stringify(lay));
       await page.screenshot({ path: path.join(outDir, `ai-editor-suggestions-${label}-${scheme}.png`), fullPage: false });
       check(`ai editor, ${label} ${scheme}: the draft is still exactly as written before any accept`, (await body(page)) === original);
       await page.getByRole("button", { name: "Accept suggestion 1" }).click();
@@ -1865,16 +1929,17 @@ async function blogDiscovery(browser) {
     try {
       const { ctx, page, consoleErrors, external } = await openPage(browser, ctxOpts);
       await page.goto(base + "/");
-      await page.waitForSelector(".latest-posts a", { timeout: 8000 }).catch(() => {});
+      await page.waitForSelector(".edition a.article", { timeout: 8000 }).catch(() => {});
       await page.waitForTimeout(500); // the cards have eased in
-      const cards = await page.locator(".latest-posts a").count();
-      const read = await page.locator('a.read-blog[href="/b"]').count();
-      const order = await page.evaluate(() => { const b = [...document.querySelectorAll("a.btn")]; return b.map((a) => a.textContent.trim()); });
+      const cards = await page.locator(".edition a.article").count();
+      const read = await page.locator('a.blog-link[href="/b"]').count();
+      const signin = await page.locator('a.signin-action[href="/api/auth/google/start"]').count();
+      const order = await page.evaluate(() => { const b = [...document.querySelectorAll(".entry-main .signin-action, .entry-main .edition a.article")]; return b.map((a) => a.textContent.trim()); });
       const f = await fits(page, w);
-      check(`blog discovery sign-in, ${label} ${scheme}: three latest-post cards, the Read the blog button, the sign-in action first, and the page fits the device`,
-        cards === 3 && read === 1 && /Sign in/.test(order[0] || "") && f.widened <= 0 && f.overflowX <= 0, JSON.stringify({ cards, read, order, ...f }));
+      check(`blog discovery sign-in, ${label} ${scheme}: one latest-post card, the secondary Read the blog link, the sign-in action first, and the page fits the device`,
+        cards === 1 && read === 1 && signin === 1 && /Sign in/.test(order[0] || "") && f.widened <= 0 && f.overflowX <= 0, JSON.stringify({ cards, read, signin, order, ...f }));
       await page.screenshot({ path: path.join(outDir, `discovery-signin-${label}-${scheme}.png`) });
-      const href = await page.locator(".latest-posts a").first().getAttribute("href");
+      const href = await page.locator(".edition a.article").first().getAttribute("href");
       check(`blog discovery sign-in, ${label} ${scheme}: a card opens its post`, href === "/b/disc-1" || /^\/b\//.test(href || ""), String(href));
       check(`blog discovery sign-in, ${label} ${scheme}: no console error beyond the visitor's 401, no off-origin request`, only401(consoleErrors, 1).length === 0 && external.length === 0, consoleErrors.concat(external).join(" | "));
       await ctx.close();
@@ -1884,12 +1949,12 @@ async function blogDiscovery(browser) {
     try {
       const { ctx, page, consoleErrors, external } = await openPage(browser, ctxOpts);
       await page.goto(base + "/");
-      await page.waitForSelector(".latest-posts a", { timeout: 8000 }).catch(() => {});
-      const cards = await page.locator(".latest-posts a").count();
-      const read = await page.locator('a.read-blog[href="/b"]').count();
+      await page.waitForSelector(".edition a.article", { timeout: 8000 }).catch(() => {});
+      const cards = await page.locator(".edition a.article").count();
+      const read = await page.locator('a.blog-link[href="/b"]').count();
       const chatControls = await page.locator("textarea, .composer").count();
       const f = await fits(page, w);
-      check(`blog discovery waiting screen, ${label} ${scheme}: the cards and Read the blog show, there is no chat, the page fits`, cards === 3 && read === 1 && chatControls === 0 && f.widened <= 0 && f.overflowX <= 0, JSON.stringify({ cards, read, chatControls, ...f }));
+      check(`blog discovery waiting screen, ${label} ${scheme}: the card and Read the blog show, there is no chat, the page fits`, cards === 1 && read === 1 && chatControls === 0 && f.widened <= 0 && f.overflowX <= 0, JSON.stringify({ cards, read, chatControls, ...f }));
       await page.screenshot({ path: path.join(outDir, `discovery-waiting-${label}-${scheme}.png`) });
       check(`blog discovery waiting screen, ${label} ${scheme}: no console error or off-origin request`, consoleErrors.length === 0 && external.length === 0, consoleErrors.concat(external).join(" | "));
       await ctx.close();
@@ -1929,7 +1994,7 @@ async function blogDiscovery(browser) {
       await page.waitForSelector(".blog-cards .blog-card", { timeout: 8000 });
       await page.waitForTimeout(500);
       const first = await page.locator(".blog-card").count();
-      const back = await page.getByRole("link", { name: "Back to Antares" }).count();
+      const back = await page.getByRole("link", { name: "Back to chat" }).count();
       await page.screenshot({ path: path.join(outDir, `discovery-list-first-${label}-${scheme}.png`), fullPage: true });
       await page.getByRole("button", { name: "Show more" }).click();
       await page.locator(".blog-card").nth(20).waitFor({ timeout: 5000 }).catch(() => {});
@@ -1945,7 +2010,7 @@ async function blogDiscovery(browser) {
       const top = await page.evaluate(() => { window.scrollTo(0, 0); return { display: getComputedStyle(document.body).display, headerTop: Math.round(document.querySelector(".blog-public-head")?.getBoundingClientRect().top ?? -1) }; });
       check(`blog discovery list, ${label} ${scheme}: the page hangs from the top of the screen (not centred in a grid that can leave a band above a short page)`, top.display !== "grid" && top.headerTop === 0, JSON.stringify(top));
       const f = await fits(page, w);
-      check(`blog discovery list, ${label} ${scheme}: 20 posts, Show more adds the next page, a search narrows it, no match is said, Clear restores it, Back to Antares is there`,
+      check(`blog discovery list, ${label} ${scheme}: 20 posts, Show more adds the next page, a search narrows it, no match is said, Clear restores it, Back to chat is there`,
         first === 20 && more === 40 && hits === 1 && none > 0 && back === 1 && f.widened <= 0 && f.overflowX <= 0, JSON.stringify({ first, more, hits, none, back, ...f }));
       await page.screenshot({ path: path.join(outDir, `discovery-list-${label}-${scheme}.png`), fullPage: true });
       await page.goto(base + "/blog");
@@ -1967,23 +2032,144 @@ async function blogDiscoveryShort(browser) {
       try {
         const { ctx, page, consoleErrors } = await openPage(browser, { viewport: { width: w, height: h }, ...(w < 700 ? { deviceScaleFactor: 2, isMobile: true, hasTouch: true } : {}) });
         await page.goto(base + "/");
-        await page.waitForSelector(".latest-posts a", { timeout: 8000 }).catch(() => {});
+        await page.waitForSelector(".edition a.article", { timeout: 8000 }).catch(() => {});
         await page.waitForTimeout(500);
         const m = await page.evaluate((devW) => {
-          const top = document.querySelector(".screen h1")?.getBoundingClientRect().top ?? -1;
-          const btn = document.querySelector("a.read-blog");
+          const top = document.querySelector(".entry h1")?.getBoundingClientRect().top ?? -1;
+          const btn = document.querySelector(".edition a.article");
           window.scrollTo(0, document.documentElement.scrollHeight);
           const b = btn ? btn.getBoundingClientRect() : { bottom: 99999 };
-          const cards = [...document.querySelectorAll(".latest-posts a")].map((a) => { const r = a.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth; });
+          const cards = [...document.querySelectorAll(".edition a.article")].map((a) => { const r = a.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth; });
           return { widened: innerWidth - devW, overflowX: document.documentElement.scrollWidth - document.documentElement.clientWidth, top, btnBottom: Math.round(b.bottom), vh: innerHeight, cardsInside: cards.every(Boolean), cards: cards.length };
         }, w);
         check(`blog discovery ${meState ? "waiting" : "sign-in"}, ${label} ${w}x${h}: nothing sideways, the top is not cut off, the last button can be scrolled to, every card is inside`,
-          m.widened <= 0 && m.overflowX <= 0 && m.top >= 0 && m.btnBottom <= m.vh && m.cardsInside && m.cards === 3, JSON.stringify(m));
+          m.widened <= 0 && m.overflowX <= 0 && m.top >= 0 && m.btnBottom <= m.vh && m.cardsInside && m.cards === 1, JSON.stringify(m));
         await page.screenshot({ path: path.join(outDir, `discovery-short-${meState ? "waiting" : "signin"}-${w}x${h}.png`), fullPage: true });
         await ctx.close();
       } finally { state.visitor = false; state.meState = "ACTIVE"; }
     }
   }
+}
+
+// ONLY=entry: Scorpius entry screens (audit J): sign-in, waiting and empty chat at 1440x900 and 390x844, light
+// and dark, matching mockups/a-*.png, plus sign-in on short phones (Google button fully visible without scrolling).
+async function entryScreens(browser) {
+  state.entryPost = true;
+  const CTA = { "desktop": 597, "phone": 503, "390x520": 327, "320x420": 285, "568x320": 194 };
+  const WAIT = { "desktop": 613, "phone": 521 };
+  const HOME = { desktop: { sky: 191, h1: 362, composer: 453, starters: 627 }, phone: { sky: 201, h1: 342, composer: 400, starters: 564 } };
+  const only401 = (errs) => errs.filter((e) => !/status of 401/.test(e));
+  const fits = (page, w) => page.evaluate((devW) => ({ widened: innerWidth - devW, overflowX: document.documentElement.scrollWidth - document.documentElement.clientWidth, scrollHeight: document.documentElement.scrollHeight, vh: innerHeight }), w);
+  const boxOf = (sel) => { const e = document.querySelector(sel); if (!e) return null; const r = e.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, width: r.width, height: r.height }; };
+  for (const [label, w, h] of [["desktop", 1440, 900], ["phone", 390, 844]]) {
+    for (const scheme of ["light", "dark"]) {
+      // 1. Empty chat.
+      state.emptyList = true;
+      try {
+        const { ctx, page, consoleErrors, external } = await openPage(browser, { viewport: { width: w, height: h }, colorScheme: scheme, ...(label === "phone" ? { deviceScaleFactor: 2, isMobile: true, hasTouch: true } : {}) });
+        await page.goto(base + "/");
+        await page.waitForSelector(".chat-home .write .composer", { timeout: 8000 });
+        await page.waitForTimeout(300);
+        const m = await page.evaluate((devW) => {
+          const box = (sel) => { const e = document.querySelector(sel); if (!e) return null; const r = e.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, width: r.width, height: r.height }; };
+          const starters = [...document.querySelectorAll(".chat-home .write .starters button")];
+          const rects = starters.map((b) => b.getBoundingClientRect());
+          let overlap = 0;
+          for (let i = 0; i < rects.length; i++) for (let j = i + 1; j < rects.length; j++) { const a = rects[i], b = rects[j]; if (a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1) overlap++; }
+          return {
+            widened: innerWidth - devW, overflowX: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+            scrollHeight: document.documentElement.scrollHeight, vh: innerHeight,
+            sky: box(".chat-home .write .sky"), h1: box(".chat-home .write h1"), composer: box(".chat-home .write .composer"), starters: box(".chat-home .write .starters"),
+            h1Text: document.querySelector(".chat-home .write h1")?.textContent?.trim(), artHidden: document.querySelector(".chat-home .write .sky")?.getAttribute("aria-hidden") === "true",
+            starterCount: starters.length, starterClipped: starters.filter((b) => b.scrollWidth > b.clientWidth + 1 || b.scrollHeight > b.clientHeight + 1).map((b) => b.textContent.trim()), overlap,
+            pane: box(".pane"), side: getComputedStyle(document.querySelector(".side") ?? document.body).display,
+          };
+        }, w);
+        await page.screenshot({ path: path.join(outDir, `entry-home-${label}-${scheme}.png`) });
+        const near = (v, ref) => v != null && Math.abs(v - ref) <= 4;
+        check(`entry home, ${label} ${scheme}: art, heading, composer and all starters are visible, centred at the mockup positions, and the page fits`,
+          m.h1Text === "What can I help with?" && m.artHidden && m.sky && m.sky.width > 100 && m.sky.height > 40 && m.h1 && m.composer && m.starters && m.starterCount === 4 && m.starterClipped.length === 0 && m.overlap === 0 && m.widened <= 0 && m.overflowX <= 0 && m.composer.left >= m.pane.left - 1 && m.composer.right <= m.pane.right + 1 && near(m.sky.top, HOME[label].sky) && near(m.h1.top, HOME[label].h1) && near(m.composer.top, HOME[label].composer) && near(m.starters.top, HOME[label].starters),
+          JSON.stringify(m));
+        check(`entry home, ${label} ${scheme}: no console error or off-origin request`, consoleErrors.length === 0 && external.length === 0, consoleErrors.concat(external).join(" | "));
+        await ctx.close();
+      } finally { state.emptyList = false; }
+      // 2. Sign-in.
+      state.visitor = true;
+      try {
+        const { ctx, page, consoleErrors, external } = await openPage(browser, { viewport: { width: w, height: h }, colorScheme: scheme, ...(label === "phone" ? { deviceScaleFactor: 2, isMobile: true, hasTouch: true } : {}) });
+        await page.goto(base + "/");
+        await page.waitForSelector(".entry .signin-action", { timeout: 8000 });
+        await page.waitForSelector(".edition a.article", { timeout: 8000 }).catch(() => {});
+        await page.waitForTimeout(350);
+        const m = await page.evaluate((devW) => {
+          const box = (sel) => { const e = document.querySelector(sel); if (!e) return null; const r = e.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, width: r.width, height: r.height }; };
+          const cta = box(".entry .signin-action"), sky = box(".entry .sky"), h1 = box(".entry .welcome h1"), card = box(".edition a.article"), intro = box(".entry .intro"), privacy = box(".entry .privacy");
+          return { widened: innerWidth - devW, overflowX: document.documentElement.scrollWidth - document.documentElement.clientWidth, scrollHeight: document.documentElement.scrollHeight, vh: innerHeight,
+            cta, ctaBottom: cta?.bottom, sky, h1, h1Text: document.querySelector(".entry .welcome h1")?.textContent?.trim(), card, intro, privacy,
+            order: cta && h1 && privacy && card ? h1.bottom < intro.top + 1 && intro.bottom <= cta.top + 1 && cta.bottom <= privacy.top + 1 && privacy.bottom < card.top : false,
+            glass: getComputedStyle(document.querySelector(".entry .signin-action")).backgroundColor, cardText: card ? Math.round(card.width) : 0 };
+        }, w);
+        await page.screenshot({ path: path.join(outDir, `entry-signin-${label}-${scheme}.png`) });
+        check(`entry sign-in, ${label} ${scheme}: sky, heading, intro, Google action, privacy and latest post in order; Google action at the reference position (bottom ${CTA[label]}px ±4)`,
+          m.h1Text === "Sign in to Antares" && m.sky && m.sky.width > 100 && m.h1 && m.intro && m.cta && m.privacy && m.card && m.order && m.cardText > 250 && Math.abs(m.ctaBottom - CTA[label]) <= 4 && m.widened <= 0 && m.overflowX <= 0,
+          JSON.stringify({ ...m, ctaBottom: Math.round(m.ctaBottom * 10) / 10 }));
+        check(`entry sign-in, ${label} ${scheme}: no console error beyond the visitor's 401, no off-origin request`, only401(consoleErrors).length === 0 && external.length === 0, consoleErrors.concat(external).join(" | "));
+        await ctx.close();
+      } finally { state.visitor = false; }
+      // 3. Waiting for approval.
+      state.meState = "PENDING";
+      try {
+        const { ctx, page, consoleErrors, external } = await openPage(browser, { viewport: { width: w, height: h }, colorScheme: scheme, ...(label === "phone" ? { deviceScaleFactor: 2, isMobile: true, hasTouch: true } : {}) });
+        await page.goto(base + "/");
+        await page.waitForSelector(".entry .wait-actions .signin-action", { timeout: 8000 });
+        await page.waitForSelector(".edition a.article", { timeout: 8000 }).catch(() => {});
+        await page.waitForTimeout(350);
+        const m = await page.evaluate((devW) => {
+          const box = (sel) => { const e = document.querySelector(sel); if (!e) return null; const r = e.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, width: r.width, height: r.height }; };
+          const refresh = box(".entry .wait-actions .signin-action"), sky = box(".entry .sky"), h1 = box(".entry .welcome h1"), card = box(".edition a.article"), signout = box(".entry .wait-actions .blog-link"), intro = box(".entry .intro");
+          const idEl = document.querySelector(".entry .welcome > .identity");
+          const identity = idEl ? { ...(box(".entry .welcome > .identity")), margin: parseFloat(getComputedStyle(idEl).marginTop) || 0 } : null;
+          return { widened: innerWidth - devW, overflowX: document.documentElement.scrollWidth - document.documentElement.clientWidth, scrollHeight: document.documentElement.scrollHeight, vh: innerHeight,
+            refresh, refreshBottom: refresh?.bottom, sky, h1, h1Text: document.querySelector(".entry .welcome h1")?.textContent?.trim(), card, signout, intro, identity,
+            order: refresh && h1 && intro && card ? h1.bottom < intro.top + 1 && intro.bottom <= refresh.top + 1 && refresh.bottom <= card.top : false };
+        }, w);
+        await page.screenshot({ path: path.join(outDir, `entry-waiting-${label}-${scheme}.png`) });
+        // The required identity line under Refresh and Sign out is absent from the mockup fixture; in the centred
+        // frame it lifts the actions by half its height, so the reference allows for it.
+        const identityShift = m.identity ? (m.identity.height + m.identity.margin) / 2 : 0;
+        check(`entry waiting, ${label} ${scheme}: sky, heading, intro, Refresh and Sign out, identity and latest post in order; Refresh at the mockup position (bottom ${WAIT[label]}px ±4, adjusted for the identity line)`,
+          m.h1Text === "Waiting for approval" && m.sky && m.sky.width > 100 && m.h1 && m.intro && m.refresh && m.signout && m.identity && m.card && m.order && Math.abs(m.refreshBottom - (WAIT[label] - identityShift)) <= 4 && m.widened <= 0 && m.overflowX <= 0,
+          JSON.stringify({ ...m, refreshBottom: Math.round(m.refreshBottom * 10) / 10, expected: Math.round((WAIT[label] - identityShift) * 10) / 10 }));
+        check(`entry waiting, ${label} ${scheme}: no console error or off-origin request`, consoleErrors.length === 0 && external.length === 0, consoleErrors.concat(external).join(" | "));
+        await ctx.close();
+      } finally { state.meState = "ACTIVE"; }
+    }
+  }
+  // Short phones: the Google button must be fully visible without scrolling.
+  for (const [label, w, h] of [["short phone", 390, 520], ["very short", 320, 420], ["landscape", 568, 320]]) {
+    for (const scheme of ["light", "dark"]) {
+      state.visitor = true;
+      try {
+        const { ctx, page, consoleErrors, external } = await openPage(browser, { viewport: { width: w, height: h }, colorScheme: scheme, ...(w < 700 ? { deviceScaleFactor: 2, isMobile: true, hasTouch: true } : {}) });
+        await page.goto(base + "/");
+        await page.waitForSelector(".entry .signin-action", { timeout: 8000 });
+        await page.waitForTimeout(300);
+        const m = await page.evaluate((devW) => {
+          window.scrollTo(0, 0);
+          const b = (sel) => { const e = document.querySelector(sel); if (!e) return null; const r = e.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, width: r.width, height: r.height }; };
+          const cta = b(".entry .signin-action"), h1 = b(".entry .welcome h1"), sky = b(".entry .sky");
+          return { widened: innerWidth - devW, overflowX: document.documentElement.scrollWidth - document.documentElement.clientWidth, scrollX, scrollY, vw: innerWidth, vh: innerHeight, cta, ctaBottom: cta?.bottom, h1, h1Text: document.querySelector(".entry .welcome h1")?.textContent?.trim(), sky };
+        }, w);
+        await page.screenshot({ path: path.join(outDir, `entry-signin-${w}x${h}-${scheme}.png`) });
+        check(`entry sign-in, ${label} ${w}x${h} ${scheme}: the Google button is fully visible without scrolling, nothing sideways or cut off above`,
+          m.h1Text === "Sign in to Antares" && m.cta && m.cta.top >= 0 && m.cta.bottom <= m.vh + 0.5 && m.cta.left >= 0 && m.cta.right <= m.vw + 0.5 && m.h1 && m.h1.top >= 0 && m.h1.bottom <= m.vh && m.sky && m.widened <= 0 && m.overflowX <= 0 && m.scrollY === 0 && m.scrollX === 0 && Math.abs(m.ctaBottom - CTA[`${w}x${h}`]) <= 4,
+          JSON.stringify({ ...m, ctaBottom: Math.round(m.ctaBottom * 100) / 100 }));
+        check(`entry sign-in, ${label} ${w}x${h} ${scheme}: no console error beyond the visitor's 401, no off-origin request`, only401(consoleErrors).length === 0 && external.length === 0, consoleErrors.concat(external).join(" | "));
+        await ctx.close();
+      } finally { state.visitor = false; }
+    }
+  }
+  state.entryPost = false;
 }
 
 // ONLY=runtime-update: the Assistant runtime card on Capabilities at 320, 390, 820 and 1280 px, light and dark: the verified state, the one-click
@@ -2015,6 +2201,949 @@ async function runtimeUpdate(browser) {
   }
 }
 
+
+// ONLY=visual-fixes: final visual check items 9, 10, 11 (and the empty-home starters/header polish).
+async function visualFixes(browser) {
+  state.emptyList = true;
+  state.models = true;
+  try {
+    for (const v of [
+      { name: "390", w: 390, h: 844, big: false },
+      { name: "390-125", w: 390, h: 844, big: true },
+      { name: "320", w: 320, h: 420, big: false },
+      { name: "320-125", w: 320, h: 420, big: true },
+      { name: "390x520", w: 390, h: 520, big: false },
+      { name: "568x320", w: 568, h: 320, big: false },
+      { name: "568x320-125", w: 568, h: 320, big: true },
+    ]) {
+      const { ctx, page, consoleErrors } = await openPage(browser, { viewport: { width: v.w, height: v.h }, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+      await page.goto(base + "/");
+      await page.waitForSelector(".chat-home .write .composer", { timeout: 8000 });
+      await page.waitForFunction(() => /Default/.test(document.querySelector(".composer-bar .model-picker > summary")?.textContent ?? ""), null, { timeout: 5000 }).catch(() => {});
+      if (v.big) await page.evaluate(() => document.documentElement.setAttribute("data-text", "larger"));
+      await page.waitForTimeout(150);
+      const m = await page.evaluate(() => {
+        const box = (sel) => { const e = document.querySelector(sel); if (!e) return null; const r = e.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, width: r.width, height: r.height }; };
+        const vis = (sel) => { const e = document.querySelector(sel); if (!e) return null; const s = getComputedStyle(e); const r = e.getBoundingClientRect(); return { display: s.display, w: r.width, h: r.height }; };
+        const rectOf = (e) => { const r = e.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, width: r.width, height: r.height }; };
+        const bar = [...document.querySelectorAll(".composer-bar button:not([hidden]), .composer-bar summary")].filter((e) => getComputedStyle(e).display !== "none").map((e) => ({ text: (e.getAttribute("aria-label") || e.textContent || "").trim().replace(/\s+/g, " "), ...rectOf(e) }));
+        const summary = document.querySelector(".composer-bar .model-picker > summary");
+        const choice = summary?.querySelector(".model-choice");
+        const prefix = summary?.querySelector(".model-prefix");
+        const submit = document.querySelector('.composer-bar button[type="submit"]');
+        const composer = document.querySelector(".composer-bar")?.closest(".composer");
+        const text = document.querySelector(".composer textarea");
+        const title = document.querySelector(".chat-topbar-title");
+        const status = document.querySelector(".chat-topbar-status");
+        const chatsBtn = document.querySelector(".chat-topbar .mobile-drawer-open");
+        const newBtn = document.querySelector(".chat-topbar .mobile-new-chat");
+        const h1 = document.querySelector(".chat-home .write h1");
+        return {
+          bar, bodyW: document.documentElement.scrollWidth, vw: innerWidth,
+          summary: summary ? rectOf(summary) : null,
+          choice: choice ? rectOf(choice) : null,
+          prefix: prefix ? rectOf(prefix) : null,
+          submit: submit ? rectOf(submit) : null,
+          composer: composer ? rectOf(composer) : null,
+          textarea: text ? rectOf(text) : null,
+          title: title ? { text: title.textContent, ...rectOf(title) } : null,
+          status: status ? { text: status.textContent, ...rectOf(status) } : null,
+          chats: chatsBtn ? { name: chatsBtn.getAttribute("aria-label"), text: chatsBtn.textContent.trim(), ...rectOf(chatsBtn) } : null,
+          newChat: newBtn ? { name: newBtn.getAttribute("aria-label"), text: newBtn.textContent.trim(), ...rectOf(newBtn) } : null,
+          topbar: box(".chat-home > .chat-topbar"),
+          starters: vis(".chat-home .write .starters"),
+          starterCount: document.querySelectorAll(".chat-home .write .starters button").length,
+          starterIcons: [...document.querySelectorAll(".chat-home .write .starters button")].filter((b) => b.querySelector('svg[aria-hidden="true"]')).length,
+          sky: vis(".chat-home .write .sky"),
+          h1: h1 ? rectOf(h1) : null,
+          homeScroll: (() => { const e = document.querySelector(".chat-home"); return e ? { sh: e.scrollHeight, ch: e.clientHeight, st: e.scrollTop } : null; })(),
+          sendNamed: !!submit && (submit.getAttribute("aria-label") || submit.textContent || "").trim().includes("Send"),
+          bodyFont: parseFloat(getComputedStyle(document.body).fontSize),
+          controls: bar.length,
+        };
+      });
+      if (v.name === "390") {
+        const tops = m.bar.map((b) => Math.round(b.top));
+        const same = Math.max(...tops) - Math.min(...tops) <= 2;
+        check("visual-fixes item 9, 390: one tools row with every target >=44px and the Summary centred", same && m.bar.every((b) => b.height >= 44) && m.bar.length >= 3 && m.summary.width <= m.composer.width + 1 && Math.abs((m.choice.top + m.choice.bottom) / 2 - (m.summary.top + m.summary.bottom) / 2) <= 2 && m.prefix.width <= 1 && m.sendNamed, JSON.stringify(m.bar));
+        check("visual-fixes NTH1, 390 empty home: no repeated title or idle badge; Chats and New chat labelled", !m.title && !m.status && m.chats?.name === "Chats — open sidebar" && m.chats.text === "Chats" && m.newChat?.name === "New chat" && m.newChat.text === "New chat", JSON.stringify({ title: m.title, status: m.status, chats: m.chats, newChat: m.newChat }));
+        check("visual-fixes NTH2, 390 empty home: four built-in starters have decorative 17px glyphs", m.starterCount === 4 && m.starterIcons === 4 && m.sky?.display !== "none", JSON.stringify({ starterCount: m.starterCount, starterIcons: m.starterIcons, sky: m.sky }));
+      }
+      if (v.big) {
+        check("visual-fixes item 9, " + v.name + ": model and Send stay together, no split prefix, no overflow", m.bar.every((b) => b.height >= 44) && m.summary && m.submit && Math.abs(m.summary.top - m.submit.top) <= 2 && m.submit.right <= m.composer.right + 1 && m.summary.left >= m.composer.left - 1 && m.bodyW <= v.w && (v.w <= 640 || m.prefix.height <= m.bodyFont * 1.4), JSON.stringify({ summary: m.summary, submit: m.submit, prefix: m.prefix, bodyW: m.bodyW }));
+      }
+      if (v.name === "568x320") {
+        check("visual-fixes item 9/11, 568x320 empty home: input comes before the tools and no starters", m.textarea.top < m.bar[0].top && m.starters.display === "none" && m.sky.display === "none", JSON.stringify({ textarea: m.textarea, bar: m.bar, starters: m.starters, sky: m.sky }));
+      }
+      if (v.w === 390 && v.h === 520) {
+        check("visual-fixes item 11, 390x520: no artwork or starters on short home", m.starters.display === "none" && m.sky.display === "none", JSON.stringify({ starters: m.starters, sky: m.sky }));
+      }
+      if (v.name === "390" || v.name === "390-125" || v.name === "320" || v.name === "568x320") {
+        await page.locator(".extras-toggle").click();
+        await page.waitForSelector(".extras.open", { timeout: 3000 });
+        await page.waitForTimeout(100);
+        const o = await page.evaluate(() => {
+          const box = (sel) => { const e = document.querySelector(sel); if (!e) return null; const r = e.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, width: r.width, height: r.height }; };
+          const home = document.querySelector(".chat-home");
+          const panel = document.querySelector(".extras.open");
+          const comp = document.querySelector(".chat-home .write .composer");
+          const h1 = document.querySelector(".chat-home .write h1");
+          return {
+            panel: box(".extras.open"), composer: box(".chat-home .write .composer"),
+            starters: getComputedStyle(document.querySelector(".chat-home .write .starters")).display,
+            sky: getComputedStyle(document.querySelector(".chat-home .write .sky")).display,
+            h1: h1 ? box(".chat-home .write h1") : null,
+            homeScroll: { sh: home.scrollHeight, ch: home.clientHeight, st: home.scrollTop },
+            panelScroll: panel ? { sh: panel.scrollHeight, ch: panel.clientHeight, ov: getComputedStyle(panel).overflowY, mh: getComputedStyle(panel).minHeight } : null,
+            compMinH: comp ? parseFloat(getComputedStyle(comp.querySelector("textarea")).minHeight) : 0,
+            vh: innerHeight, vw: innerWidth, bodyW: document.documentElement.scrollWidth,
+          };
+        });
+        const edges = o.panel && o.composer && Math.abs(o.panel.left - o.composer.left) <= 1 && Math.abs(o.panel.right - o.composer.right) <= 1;
+        const noHomeScroll = o.homeScroll.sh <= o.homeScroll.ch + 1 && o.homeScroll.st === 0;
+        const composerVisible = o.composer && o.composer.top >= 0 && o.composer.bottom <= o.vh + 1;
+        const headingHidden = v.h <= 360 ? (!o.h1 || o.h1.height <= 1 || o.h1.width <= 1) : true;
+        check("visual-fixes item 11, " + v.name + ": Options matches the composer, panel scrolls alone, page and input stay put", edges && noHomeScroll && composerVisible && o.starters === "none" && o.sky === "none" && o.panelScroll?.ov === "auto" && o.bodyW <= v.w && headingHidden, JSON.stringify({ o, edges, noHomeScroll, composerVisible, headingHidden }));
+        await page.locator(".extras.open summary", { hasText: "My templates" }).scrollIntoViewIfNeeded().catch(() => {});
+        check("visual-fixes item 11, " + v.name + ": My templates is reachable inside the panel without page scroll", (await page.locator(".extras.open summary", { hasText: "My templates" }).count()) === 1 && (await page.evaluate(() => document.querySelector(".chat-home").scrollTop === 0 && window.scrollY === 0)));
+      }
+      check("visual-fixes " + v.name + ": no console errors", consoleErrors.length === 0, consoleErrors.slice(0, 2).join(" | "));
+      await page.screenshot({ path: path.join(outDir, "visual-fixes-empty-" + v.name + ".png") });
+      await ctx.close();
+    }
+  } finally {
+    state.emptyList = false;
+    state.models = false;
+  }
+
+  // Transcript: answer controls (item 10) and the short-landscape composer (item 9).
+  state.models = true;
+  for (const v of [
+    { name: "390", w: 390, h: 844, big: false },
+    { name: "390-125", w: 390, h: 844, big: true },
+    { name: "320", w: 320, h: 420, big: false },
+    { name: "768-125", w: 768, h: 1024, big: true, touch: false },
+    { name: "568x320-125", w: 568, h: 320, big: true },
+  ]) {
+    const { ctx, page, consoleErrors } = await openPage(browser, { viewport: { width: v.w, height: v.h }, deviceScaleFactor: v.touch === false ? 1 : 2, isMobile: v.touch !== false, hasTouch: v.touch !== false });
+    await page.goto(base + "/");
+    await page.waitForSelector('.turn.assistant .turn-controls[data-latest="true"] [data-control="copy"]', { timeout: 8000 });
+    if (v.big) await page.evaluate(() => document.documentElement.setAttribute("data-text", "larger"));
+    await page.waitForTimeout(150);
+    const m = await page.evaluate(() => {
+      const box = (e) => { const r = e.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, width: r.width, height: r.height }; };
+      const controls = document.querySelector('.turn.assistant .turn-controls[data-latest="true"]');
+      const buttons = [...controls.querySelectorAll("button")].map((b) => ({ text: b.textContent.trim(), control: b.dataset.control, ...box(b) }));
+      const copy = controls.querySelector('[data-control="copy"]');
+      const label = copy?.querySelector(".turn-copy-label");
+      const comp = document.querySelector(".composer");
+      const text = document.querySelector(".composer textarea");
+      const bar = [...document.querySelectorAll(".composer-bar button:not([hidden]), .composer-bar summary")].filter((e) => getComputedStyle(e).display !== "none").map((e) => ({ text: (e.getAttribute("aria-label") || e.textContent || "").trim().replace(/\s+/g, " "), ...box(e) }));
+      return {
+        controls: controls ? box(controls) : null,
+        buttons,
+        copyLabel: label ? box(label) : null,
+        copyW: copy ? box(copy).width : 0,
+        replyW: controls?.closest(".turn")?.getBoundingClientRect().width ?? 0,
+        comp: comp ? box(comp) : null, text: text ? box(text) : null, bar,
+        bodyW: document.documentElement.scrollWidth, vw: innerWidth,
+      };
+    });
+    if (v.name === "390") {
+      const row = Math.max(...m.buttons.map((b) => b.top)) - Math.min(...m.buttons.map((b) => b.top)) <= 2;
+      check("visual-fixes item 10, 390: Copy / Reuse question / Share image fit one row at 44px with Copy labelled", row && m.buttons.every((b) => b.height >= 44) && m.buttons.length === 3 && m.copyLabel && m.copyLabel.width > 1 && m.controls.right <= m.replyW + m.controls.left + 1, JSON.stringify({ buttons: m.buttons, copyLabel: m.copyLabel, controls: m.controls, replyW: m.replyW }));
+      const barRow = Math.max(...m.bar.map((b) => b.top)) - Math.min(...m.bar.map((b) => b.top)) <= 2;
+      const summaryB = m.bar.find((b) => /^Model|^Default/.test(b.text));
+      const sendB = m.bar.find((b) => /^Send$/.test(b.text));
+      check("visual-fixes item 9, 390 chat composer: paperclip, camera, Options, model and Send fit one 44px row", barRow && m.bar.length === 5 && m.bar.every((b) => b.height >= 44) && sendB && Math.abs(sendB.width - sendB.height) <= 1 && summaryB && summaryB.width < 100 && m.bodyW <= v.w, JSON.stringify(m.bar));
+    }
+    if (v.name === "390-125" || v.name === "320") {
+      const others = m.buttons.filter((b) => b.control !== "copy");
+      const equal = others.length === 2 && Math.abs(others[0].width - others[1].width) <= 1;
+      const copyNamed = (await page.locator('.turn.assistant .turn-controls[data-latest="true"]').getByRole("button", { name: "Copy", exact: true }).count()) === 1;
+      check("visual-fixes item 10, " + v.name + ": payload Copy label hidden but named, copy hit area >=44px, two equal columns", (!m.copyLabel || (m.copyLabel.width <= 1 && m.copyLabel.height <= 1)) && m.copyW >= 44 && equal && others.every((b) => b.height >= 44) && copyNamed && m.controls.right <= m.replyW + m.controls.left + 2, JSON.stringify({ buttons: m.buttons, copyLabel: m.copyLabel, copyW: m.copyW, copyNamed, others }));
+      await page.locator('.turn.assistant .turn-controls[data-latest="true"] [data-control="copy"]').click();
+      await page.waitForTimeout(100);
+      const feedback = await page.evaluate(() => { const b = document.querySelector('.turn.assistant .turn-controls[data-latest="true"] [data-control="copy"]'); const r = b.getBoundingClientRect(); return { text: b.textContent.trim(), w: r.width, sw: b.scrollWidth, cw: b.clientWidth }; });
+      check("visual-fixes item 10, " + v.name + ": copy feedback is visible", /^(Copied|Copy failed)$/.test(feedback.text) && feedback.sw <= feedback.cw + 1, JSON.stringify(feedback));
+    }
+    if (v.name === "768-125") {
+      const prefix = await page.evaluate(() => { const p = document.querySelector(".composer-bar .model-prefix"); const r = p.getBoundingClientRect(); const s = getComputedStyle(p); return { w: r.width, h: r.height, size: parseFloat(s.fontSize), white: s.whiteSpace }; });
+      const modelB = m.bar.find((b) => /^Model:|^Default$/.test(b.text) || /Model:/.test(b.text));
+      const sendB = m.bar.find((b) => /^Send$/.test(b.text));
+      check("visual-fixes item 9, 768-125: model prefix stays one line and model + Send stay together", prefix.w > 1 && prefix.h <= prefix.size * 1.5 && prefix.white === "nowrap" && modelB && sendB && Math.abs(modelB.top - sendB.top) <= 2 && m.bodyW <= v.w, JSON.stringify({ prefix, bar: m.bar }));
+    }
+    if (v.name === "568x320-125") {
+      const barTop = Math.min(...m.bar.map((b) => b.top));
+      check("visual-fixes item 9, 568x320-125 transcript: stacked layout with input above tools and Send not orphaned", m.text.top < m.bar.find((b) => /Send|Options/.test(b.text))?.top && m.text.bottom <= barTop + 2 && m.bar.every((b) => b.top >= m.text.bottom - 2) && m.bodyW <= v.w, JSON.stringify({ text: m.text, bar: m.bar }));
+    }
+    await page.screenshot({ path: path.join(outDir, "visual-fixes-chat-" + v.name + ".png") });
+    check("visual-fixes chat " + v.name + ": no console errors", consoleErrors.length === 0, consoleErrors.slice(0, 2).join(" | "));
+    await ctx.close();
+  }
+
+  // Item 3: reopening the model picker starts at the top so Search is visible, then normal scrolling and Escape still work.
+  state.models = true; state.longModel = false; state.emptyList = true;
+  try {
+    for (const v of [{ name: "390", w: 390, h: 844, big: false }, { name: "568x320-125", w: 568, h: 320, big: true }]) {
+      const { ctx, page, consoleErrors } = await openPage(browser, { viewport: { width: v.w, height: v.h }, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+      try {
+        await page.goto(base + "/");
+        await page.waitForSelector(".chat-home .composer", { timeout: 8000 });
+        if (v.big) { await page.evaluate(() => document.documentElement.setAttribute("data-text", "larger")); await page.waitForTimeout(100); }
+        await page.waitForFunction(() => /Default/.test(document.querySelector(".composer-bar .model-picker > summary")?.textContent ?? ""), null, { timeout: 5000 }).catch(() => {});
+        await page.locator(".model-picker > summary").click();
+        await page.waitForSelector(".model-menu .model-row");
+        await page.locator(".model-menu").evaluate((e) => { e.scrollTop = e.scrollHeight; });
+        await page.waitForTimeout(50);
+        const scrolled = await page.locator(".model-menu").evaluate((e) => e.scrollTop);
+        await page.locator(".model-menu .model-row input").last().check();
+        await page.keyboard.press("Escape");
+        await page.waitForFunction(() => !document.querySelector(".model-picker").open);
+        const closedFocus = await page.evaluate(() => document.activeElement === document.querySelector(".model-picker > summary"));
+        await page.locator(".model-picker > summary").click();
+        await page.waitForSelector(".model-menu .model-row");
+        await page.waitForTimeout(120);
+        const m = await page.evaluate(() => {
+          const menu = document.querySelector(".model-menu");
+          const search = menu.querySelector('input[type="search"]');
+          const mr = menu.getBoundingClientRect(), sr = search.getBoundingClientRect();
+          const top = menu.scrollTop;
+          menu.scrollTop = 80;
+          const canScroll = menu.scrollTop > 0;
+          menu.scrollTop = 0;
+          return { top, searchTop: sr.top, searchBottom: sr.bottom, searchLeft: sr.left, searchRight: sr.right, menuTop: mr.top, menuBottom: mr.bottom, vh: innerHeight, vw: innerWidth, searchVisible: sr.top >= mr.top - 1 && sr.bottom <= mr.bottom + 1 && sr.top >= 0 && sr.bottom <= innerHeight && sr.left >= 0 && sr.right <= innerWidth, canScroll, menuScrolls: menu.scrollHeight > menu.clientHeight + 4, overflowX: document.documentElement.scrollWidth - innerWidth };
+        });
+        await page.screenshot({ path: path.join(outDir, "visual-fixes-picker-reopen-" + v.name + ".png") });
+        check("3 picker reopen " + v.name + ": list returns to top, Search is visible, list still scrolls and Escape returns focus", scrolled > 20 && m.menuScrolls && m.top === 0 && m.searchVisible && m.canScroll && closedFocus && m.overflowX <= 0, JSON.stringify({ ...m, scrolled, closedFocus }));
+        await page.keyboard.press("Escape");
+        check("3 picker reopen " + v.name + ": no console errors", consoleErrors.length === 0, consoleErrors.slice(0, 2).join(" | "));
+      } finally { await ctx.close(); }
+    }
+  } finally { state.emptyList = false; state.models = false; }
+
+  // Item 4: four files and a failed one fit on a short phone / landscape / keyboard, keeping the entire Send target visible.
+  const attachPng = (name) => ({ name, mimeType: "image/png", buffer: Buffer.concat([PNG, Buffer.from(name.replace(/\.png$/, ""), "latin1")]) });
+  for (const v of [
+    { name: "320x420-125", w: 320, h: 420, big: true, kb: false, cap: 112 },
+    { name: "568x320-125", w: 568, h: 320, big: true, kb: false, cap: 74 },
+    { name: "568x320", w: 568, h: 320, big: false, kb: false, cap: 74 },
+    { name: "390x844-125-keyboard", w: 390, h: 844, big: true, kb: true, cap: 112 },
+  ]) {
+    state.emptyList = false; state.models = false; state.failNextUpload = false; state.assets.clear(); state.deleted.length = 0;
+    const { ctx, page, consoleErrors } = await openPage(browser, { viewport: { width: v.w, height: v.h }, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+    try {
+      await page.goto(base + "/");
+      await page.waitForSelector(".vitem", { timeout: 8000 });
+      await page.waitForSelector("#composer-input", { timeout: 8000 });
+      if (v.big) { await page.evaluate(() => document.documentElement.setAttribute("data-text", "larger")); await page.waitForTimeout(100); }
+      const files = ["one-very-long-image-name-that-should-be-ellipsized-in-a-narrow-column-but-still-accessible.png", "two.png", "three.png", "four.png"];
+      await page.locator('input[type=file][aria-label="Choose images"]').setInputFiles(files.map(attachPng));
+      await until(page, () => document.querySelectorAll('.composer [data-media="item"]').length === 4 && [...document.querySelectorAll('.composer [data-media="item"]')].every((x) => x.dataset.status === "ready"));
+      await page.fill("#composer-input", "Please describe these.");
+      if (v.kb) await page.evaluate(() => { document.documentElement.dataset.keyboard = "open"; document.documentElement.style.setProperty("--keyboard-h", "420px"); });
+      await page.waitForTimeout(140);
+      const measureAttach = () => page.evaluate((kb) => {
+        const r = (e) => { const x = e.getBoundingClientRect(); return { top: x.top, bottom: x.bottom, left: x.left, right: x.right, width: x.width, height: x.height }; };
+        const strip = document.querySelector('.composer [data-media="strip"]');
+        const comp = document.querySelector(".composer");
+        const send = document.querySelector('.composer button[type="submit"]');
+        const ta = document.querySelector("#composer-input");
+        const wait = document.querySelector('.composer [data-media="wait"]');
+        const failed = document.querySelector('.composer [data-media="item"][data-status="failed"]');
+        const items = [...document.querySelectorAll('.composer [data-media="item"]')];
+        const vh = kb ? 420 : innerHeight;
+        const wr = wait ? wait.getBoundingClientRect() : null;
+        return {
+          vw: innerWidth, winH: innerHeight, vh, strip: strip ? r(strip) : null, comp: comp ? r(comp) : null, send: send ? r(send) : null, ta: ta ? r(ta) : null,
+          stripOverflowY: strip ? getComputedStyle(strip).overflowY : null,
+          wait: wait ? { role: wait.getAttribute("role"), w: wr.width, h: wr.height } : null,
+          overflowX: document.documentElement.scrollWidth - innerWidth, scrollY: window.scrollY, docH: document.documentElement.scrollHeight, bodyH: document.body.scrollHeight,
+          sendDisabled: send?.disabled, items: items.length,
+          failed: failed ? {
+            rect: r(failed),
+            error: failed.querySelector('[role="alert"]') ? r(failed.querySelector('[role="alert"]')) : null,
+            retry: failed.querySelector("button:not([data-media=remove])") ? r(failed.querySelector("button:not([data-media=remove])")) : null,
+            remove: failed.querySelector('[data-media="remove"]') ? r(failed.querySelector('[data-media="remove"]')) : null,
+            thumbHidden: !failed.querySelector('[data-media="thumb"]') || getComputedStyle(failed.querySelector('[data-media="thumb"]')).display === "none",
+          } : null,
+        };
+      }, v.kb);
+      const m = await measureAttach();
+      const wholeSend = m.send && m.send.top >= 0 && m.send.bottom <= m.vh + 0.5 && m.send.left >= 0 && m.send.right <= m.vw + 0.5 && m.send.bottom <= m.comp.bottom + 1;
+      const capped = m.strip && m.strip.height <= v.cap + 1 && m.stripOverflowY === "auto" && m.ta && m.ta.top >= m.strip.bottom - 1 && m.ta.bottom <= m.vh + 0.5;
+      const waitHidden = !m.wait || (m.wait.role === "status" && m.wait.w <= 1 && m.wait.h <= 1);
+      check("4 attachments " + v.name + ": four files fit visible height, Send whole and enabled, strip capped at " + v.cap + "px", wholeSend && capped && waitHidden && m.overflowX <= 0 && m.scrollY === 0 && m.docH <= m.winH + 1 && m.bodyH <= m.vh + 1 && !m.sendDisabled && m.items === 4, JSON.stringify(m));
+      await page.screenshot({ path: path.join(outDir, "visual-fixes-attach-" + v.name + ".png") });
+      await page.locator('.composer [data-media="item"] [data-media="remove"]').first().click();
+      state.failNextUpload = true;
+      await page.locator('input[type=file][aria-label="Choose images"]').setInputFiles(attachPng("error.png"));
+      await page.waitForSelector('.composer [data-media="item"][data-status="failed"]');
+      await page.locator('.composer [data-media="strip"]').evaluate((e) => { e.scrollTop = e.scrollHeight; });
+      await page.waitForTimeout(120);
+      const f = await measureAttach();
+      const failedFull = f.failed && Math.abs(f.failed.rect.width - f.strip.width) <= 1 && f.failed.thumbHidden;
+      const errorInView = f.failed && f.failed.error && f.failed.error.width > 0 && f.failed.error.height > 0 && f.failed.error.top >= f.strip.top - 1 && f.failed.error.bottom <= f.strip.bottom + 1 && f.failed.error.bottom <= f.vh + 1;
+      const separated = f.failed && f.failed.error && f.failed.retry && f.failed.remove && f.failed.error.right <= f.failed.retry.left + 1 && f.failed.retry.right <= f.failed.remove.left + 1 && f.failed.retry.height >= 44 && f.failed.remove.height >= 44;
+      const failSend = f.send && f.send.top >= 0 && f.send.bottom <= f.vh + 0.5 && f.send.left >= 0 && f.send.right <= f.vw + 0.5 && f.send.bottom <= f.comp.bottom + 1 && f.sendDisabled;
+      const waitHiddenF = !f.wait || (f.wait.role === "status" && f.wait.w <= 1 && f.wait.h <= 1);
+      check("4 attachments " + f.vw + "x" + f.vh + (v.kb ? "-kb" : "") + ": failed row full width, error visible, Retry/Remove apart, Send disabled and whole", failedFull && errorInView && separated && failSend && waitHiddenF && f.overflowX <= 0 && f.scrollY === 0 && f.docH <= f.winH + 1 && f.bodyH <= f.vh + 1, JSON.stringify(f));
+      await page.screenshot({ path: path.join(outDir, "visual-fixes-attach-failed-" + v.name + ".png") });
+      await page.locator('.composer [data-media="item"][data-status="failed"] button:not([data-media="remove"])').click();
+      await until(page, () => document.querySelectorAll('.composer [data-media="item"]').length === 4 && [...document.querySelectorAll('.composer [data-media="item"]')].every((x) => x.dataset.status === "ready"));
+      check("4 attachments " + v.name + ": Retry resolves and Send enables", !(await page.locator('.composer button[type="submit"]').isDisabled()) && (await page.locator('.composer [data-media="item"]').count()) === 4);
+      const unexpectedAttach = consoleErrors.filter((e) => !/status of 415/.test(e));
+      check("4 attachments " + v.name + ": no unexpected console errors", unexpectedAttach.length === 0, unexpectedAttach.slice(0, 2).join(" | "));
+    } finally { await ctx.close(); state.failNextUpload = false; state.assets.clear(); state.deleted.length = 0; }
+  }
+
+  // Item E: Options on home (short phone and tablet) with a long model and My templates, then the in-chat hard-limit form.
+  for (const v of [
+    { name: "320x420-125", w: 320, h: 420, big: true },
+    { name: "568x320-125", w: 568, h: 320, big: true },
+    { name: "768x1024-125", w: 768, h: 1024, big: true },
+  ]) {
+    state.emptyList = true; state.models = true; state.longModel = true; state.budgetReached = false;
+    state.templates = [{ id: "c".repeat(32), name: "deploy-long-template-name", body: "A body long enough to wrap in the template text box without scrolling the Options panel sideways." }];
+    const { ctx, page, consoleErrors } = await openPage(browser, { viewport: { width: v.w, height: v.h }, deviceScaleFactor: 1, isMobile: v.w <= 640, hasTouch: v.w <= 768 });
+    try {
+      await page.goto(base + "/");
+      await page.waitForSelector(".chat-home .composer", { timeout: 8000 });
+      if (v.big) { await page.evaluate(() => document.documentElement.setAttribute("data-text", "larger")); await page.waitForTimeout(120); }
+      await page.waitForFunction(() => /Default/.test(document.querySelector(".composer-bar .model-picker > summary")?.textContent ?? ""), null, { timeout: 5000 }).catch(() => {});
+      await page.locator(".model-picker > summary").click();
+      await page.waitForSelector(".model-menu .model-row");
+      await page.locator(".model-row", { hasText: "litellm-reasoning-preview" }).locator('input[type="radio"]').check();
+      await page.keyboard.press("Escape");
+      await page.waitForFunction(() => !document.querySelector(".model-picker").open);
+      await page.locator(".extras-toggle").click();
+      await page.waitForSelector(".chat-home .extras.open");
+      await page.waitForTimeout(120);
+      const b = await page.evaluate(() => {
+        const r = (e) => { const x = e.getBoundingClientRect(); return { top: x.top, bottom: x.bottom, left: x.left, right: x.right, width: x.width, height: x.height }; };
+        const home = document.querySelector(".chat-home");
+        const panel = document.querySelector(".chat-home .extras.open");
+        const comp = document.querySelector(".chat-home .write .composer");
+        const send = comp.querySelector('button[type="submit"]');
+        const h1 = document.querySelector(".chat-home .write h1");
+        const model = document.querySelector(".composer-bar .model-picker > summary");
+        const choice = model.querySelector(".model-choice");
+        const cs = getComputedStyle(choice);
+        return {
+          panel: r(panel), comp: r(comp), send: r(send), homeScroll: { st: home.scrollTop, sh: home.scrollHeight, ch: home.clientHeight },
+          panelOverflow: getComputedStyle(panel).overflowY, panelSW: panel.scrollWidth, panelCW: panel.clientWidth,
+          h1: h1 ? r(h1) : null, model: r(model), choiceWhite: cs.whiteSpace, choiceOverflow: cs.textOverflow,
+          overflowX: document.documentElement.scrollWidth - innerWidth, windowScrollY: window.scrollY, vw: innerWidth, vh: innerHeight,
+        };
+      });
+      const edges = Math.abs(b.panel.left - b.comp.left) <= 1 && Math.abs(b.panel.right - b.comp.right) <= 1;
+      const oneControl = b.panel.height >= b.send.height - 1;
+      const composerVisible = b.comp.top >= 0 && b.comp.bottom <= b.vh + 0.5 && b.send.top >= 0 && b.send.bottom <= b.vh + 0.5 && b.send.right <= b.vw + 0.5;
+      const onlyPanel = b.homeScroll.st === 0 && b.homeScroll.sh <= b.homeScroll.ch + 1 && b.panelOverflow === "auto" && b.windowScrollY === 0 && b.overflowX <= 0;
+      const headingHidden = v.h > 455 || (b.h1 && b.h1.height <= 2 && b.h1.width <= 2);
+      const shortCompact = v.h > 455 || (Math.abs(b.model.height - b.send.height) <= 2 && b.choiceWhite === "nowrap" && b.choiceOverflow === "ellipsis");
+      check("11 Options " + v.name + ": panel at least one control high, edges match, only panel scrolls, composer and Send inside view", edges && oneControl && composerVisible && onlyPanel && headingHidden && shortCompact, JSON.stringify(b));
+      await page.locator(".extras.open summary", { hasText: "My templates" }).click();
+      await page.waitForSelector(".extras.open .template-manager[open]");
+      await page.waitForTimeout(220);
+      const tpl = await page.evaluate(() => {
+        const tm = document.querySelector(".extras.open .template-manager");
+        const form = tm.querySelector("form");
+        const name = tm.querySelector("input");
+        const area = tm.querySelector("textarea");
+        const panel = tm.closest(".extras.open");
+        const label = name.closest("label");
+        const range = document.createRange(); range.selectNodeContents(label.firstChild);
+        const textRect = range.getBoundingClientRect();
+        const code = tm.querySelector("li code");
+        const rr = (e) => { const x = e.getBoundingClientRect(); return { top: x.top, bottom: x.bottom, left: x.left, right: x.right, width: x.width, height: x.height }; };
+        return { sw: tm.scrollWidth - tm.clientWidth, formSw: form.scrollWidth - form.clientWidth, panelSw: panel.scrollWidth - panel.clientWidth, liSw: code ? code.closest("li").scrollWidth - code.closest("li").clientWidth : 0, name: rr(name), area: rr(area), labelText: { top: textRect.top, bottom: textRect.bottom, left: textRect.left, right: textRect.right }, panel: rr(panel), nameSw: name.scrollWidth - name.clientWidth, areaSw: area.scrollWidth - area.clientWidth };
+      });
+      const fieldsInside = tpl.name.left >= tpl.panel.left && tpl.name.right <= tpl.panel.right && tpl.area.right <= tpl.panel.right && tpl.nameSw <= 1 && tpl.areaSw <= 1;
+      const labelClear = tpl.labelText.bottom <= tpl.name.top + 1;
+      check("11 Options " + v.name + ": template form fits without sideways scroll and label does not overlap its field", tpl.sw <= 1 && tpl.formSw <= 1 && tpl.panelSw <= 1 && tpl.liSw <= 1 && fieldsInside && labelClear, JSON.stringify(tpl));
+      await page.getByRole("button", { name: "Edit template deploy-long-template-name" }).click();
+      const edited = await page.evaluate(() => ({ name: document.querySelector(".template-manager input").value, cancel: !! [...document.querySelectorAll(".template-manager button")].find((x) => x.textContent.trim() === "Cancel") }));
+      await page.getByRole("button", { name: "Cancel", exact: true }).click();
+      const exited = await page.evaluate(() => ({ name: document.querySelector(".template-manager input").value, add: !! [...document.querySelectorAll(".template-manager button")].find((x) => x.textContent.trim() === "Add template") }));
+      await page.locator(".extras.open summary", { hasText: "My templates" }).click();
+      await page.screenshot({ path: path.join(outDir, "visual-fixes-options-" + v.name + ".png") });
+      check("11 Options " + v.name + ": Edit loads the template and Cancel exits editing", edited.name === "deploy-long-template-name" && edited.cancel && exited.name === "" && exited.add, JSON.stringify({ edited, exited }));
+      check("11 Options " + v.name + ": no console errors", consoleErrors.length === 0, consoleErrors.slice(0, 2).join(" | "));
+    } finally { await ctx.close(); }
+  }
+  state.templates = []; state.longModel = false;
+
+  // Chosen long model name: the composer keeps it to one line with ellipsis, never wider than the space left beside
+  // the other controls, chevron and Send; the full name stays in the button title and the open menu's Current model.
+  state.emptyList = true; state.models = true; state.longModel = true;
+  try {
+    for (const v of [
+      { name: "390", w: 390, h: 844, big: false, mobile: true },
+      { name: "768", w: 768, h: 1024, big: false, mobile: false },
+      { name: "768-125", w: 768, h: 1024, big: true, mobile: false },
+      { name: "1440", w: 1440, h: 900, big: false, mobile: false },
+    ]) {
+      const { ctx, page, consoleErrors } = await openPage(browser, { viewport: { width: v.w, height: v.h }, deviceScaleFactor: 1, isMobile: v.mobile, hasTouch: v.mobile });
+      try {
+        await page.goto(base + "/");
+        await page.waitForSelector(".chat-home .composer", { timeout: 8000 });
+        await page.waitForFunction(() => /Default/.test(document.querySelector(".composer-bar .model-picker > summary")?.textContent ?? ""), null, { timeout: 5000 }).catch(() => {});
+        if (v.big) { await page.evaluate(() => document.documentElement.setAttribute("data-text", "larger")); await page.waitForTimeout(120); }
+        await page.locator(".model-picker > summary").click();
+        await page.waitForSelector(".model-menu .model-row");
+        await page.locator(".model-row", { hasText: "litellm-reasoning-preview" }).locator('input[type="radio"]').check();
+        await page.keyboard.press("Escape");
+        await page.waitForFunction(() => !document.querySelector(".model-picker").open);
+        await page.waitForTimeout(100);
+        const m = await page.evaluate(() => {
+          const rr = (e) => { const r = e.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, width: r.width, height: r.height }; };
+          const lineCount = (e) => {
+            const w = document.createTreeWalker(e, NodeFilter.SHOW_TEXT);
+            const range = document.createRange();
+            const tops = new Set();
+            for (let n = w.nextNode(); n; n = w.nextNode()) {
+              range.selectNodeContents(n);
+              for (const r of range.getClientRects()) if (r.width > 0.1 && r.height > 0.1) tops.add(Math.round(r.top));
+            }
+            return tops.size;
+          };
+          const summary = document.querySelector(".composer-bar .model-picker > summary");
+          const choice = summary.querySelector(".model-choice");
+          const send = document.querySelector('.composer-bar button[type="submit"]');
+          const comp = document.querySelector(".composer");
+          const cs = getComputedStyle(choice);
+          const after = getComputedStyle(summary, "::after");
+          const bar = [...document.querySelectorAll(".composer-bar button:not([hidden]), .composer-bar summary")].filter((e) => getComputedStyle(e).display !== "none").map(rr);
+          return {
+            summary: rr(summary), choice: rr(choice), send: send ? rr(send) : null, comp: rr(comp), bar,
+            title: summary.getAttribute("title"), text: choice.textContent.trim(),
+            choiceLines: lineCount(choice), whiteSpace: cs.whiteSpace, overflow: cs.overflow, textOverflow: cs.textOverflow,
+            choiceScrollW: choice.scrollWidth, choiceClientW: choice.clientWidth,
+            summaryScrollW: summary.scrollWidth, summaryClientW: summary.clientWidth,
+            afterDisplay: after.display, afterW: parseFloat(after.width) || 0,
+            bodyW: document.documentElement.scrollWidth, vw: innerWidth, vh: innerHeight,
+          };
+        });
+        const wanted = "litellm-reasoning-preview-2026-12-16-with-extended-context";
+        const oneLine = m.choiceLines === 1 && m.whiteSpace === "nowrap" && m.overflow === "hidden" && m.textOverflow === "ellipsis";
+        const clipped = m.choiceScrollW > m.choiceClientW && m.summaryScrollW <= m.summaryClientW + 1;
+        const inside = m.summary.left >= m.comp.left - 1 && m.summary.right <= m.comp.right + 1 && m.send && m.send.right <= m.comp.right + 1 && m.send.left >= m.comp.left - 1;
+        const clearOfSend = m.send && (m.summary.right <= m.send.left + 1 || m.send.right <= m.summary.left + 1);
+        const chevron = v.w <= 640 ? m.afterDisplay === "none" : m.afterDisplay !== "none" && m.afterW > 0;
+        const named = m.title === wanted;
+        check("visual-fixes long model " + v.name + ": one line with ellipsis, fits beside controls, chevron whole, full title", oneLine && clipped && inside && clearOfSend && chevron && named && m.text === wanted && m.bodyW <= m.vw, JSON.stringify(m));
+        await page.screenshot({ path: path.join(outDir, "visual-fixes-long-model-" + v.name + ".png") });
+        await page.locator(".model-picker > summary").click();
+        await page.waitForSelector(".model-menu .model-current");
+        const current = await page.locator(".model-menu .model-current").textContent();
+        check("visual-fixes long model " + v.name + ": open menu Current model keeps the full name", current.includes(wanted), current ?? "");
+        await page.keyboard.press("Escape");
+        await page.waitForFunction(() => !document.querySelector(".model-picker").open);
+        check("visual-fixes long model " + v.name + ": no console errors", consoleErrors.length === 0, consoleErrors.slice(0, 2).join(" | "));
+      } finally { await ctx.close(); }
+    }
+  } finally { state.emptyList = false; state.models = false; state.longModel = false; }
+
+  for (const v of [{ name: "320x420-125", w: 320, h: 420, big: true }, { name: "568x320-125", w: 568, h: 320, big: true }]) {
+    state.emptyList = false; state.models = true; state.longModel = false; state.budgetReached = true; state.templates = [];
+    const { ctx, page, consoleErrors } = await openPage(browser, { viewport: { width: v.w, height: v.h }, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
+    try {
+      await page.goto(base + "/");
+      if (v.big) await page.evaluate(() => document.documentElement.setAttribute("data-text", "larger"));
+      await page.waitForSelector(".composer", { timeout: 8000 });
+      await page.waitForFunction(() => !!document.querySelector(".extras.open") || !!document.querySelector(".limit-notice"), null, { timeout: 5000 }).catch(() => {});
+      if (!(await page.locator(".extras.open").count())) await page.locator(".extras-toggle").click();
+      await page.waitForSelector(".extras.open");
+      await page.waitForSelector(".extras.open details.usage");
+      if (!(await page.locator(".extras.open details.usage").evaluate((d) => d.open))) await page.locator(".extras.open details.usage > summary").click();
+      await page.waitForSelector(".extras.open details.usage form", { state: "visible" });
+      await page.waitForTimeout(100);
+      const m = await page.evaluate(() => {
+        const rr = (e) => { const x = e.getBoundingClientRect(); return { top: x.top, bottom: x.bottom, left: x.left, right: x.right, width: x.width, height: x.height }; };
+        const panel = document.querySelector(".extras.open");
+        const comp = document.querySelector(".composer");
+        const send = comp.querySelector('button[type="submit"]');
+        const log = document.querySelector(".log");
+        const form = panel.querySelector("details.usage form");
+        const label = form.querySelector("label");
+        const input = label.querySelector("input");
+        const range = document.createRange(); range.selectNodeContents(label.firstChild);
+        const textRect = range.getBoundingClientRect();
+        const lc = log ? getComputedStyle(log) : null;
+        return { panel: rr(panel), comp: rr(comp), send: rr(send), vw: innerWidth, vh: innerHeight, logPad: lc ? [lc.paddingTop, lc.paddingBottom] : null, panelOverflow: getComputedStyle(panel).overflowY, panelSW: panel.scrollWidth - panel.clientWidth, formSw: form.scrollWidth - form.clientWidth, input: rr(input), labelText: { top: textRect.top, bottom: textRect.bottom }, inputSW: input.scrollWidth - input.clientWidth, overflowX: document.documentElement.scrollWidth - innerWidth, scrollY: window.scrollY, docH: document.documentElement.scrollHeight };
+      });
+      const visible = m.comp.top >= 0 && m.comp.bottom <= m.vh + 0.5 && m.send.top >= 0 && m.send.bottom <= m.vh + 0.5;
+      const logZero = m.logPad && m.logPad[0] === "0px" && m.logPad[1] === "0px";
+      const fits = m.panel.height >= m.send.height - 1 && m.panelOverflow === "auto" && m.panelSW <= 1 && m.formSw <= 1 && m.inputSW <= 1 && m.input.left >= m.panel.left && m.input.right <= m.panel.right && m.labelText.bottom <= m.input.top + 1;
+      check("11 Options in-chat " + v.name + ": hard-limit form fits, log block padding removed, Send inside visible height, only panel scrolls", visible && logZero && fits && m.overflowX <= 0 && m.scrollY === 0 && m.docH <= m.vh + 1, JSON.stringify(m));
+      check("11 Options in-chat " + v.name + ": no console errors", consoleErrors.length === 0, consoleErrors.slice(0, 2).join(" | "));
+    } finally { await ctx.close(); state.budgetReached = false; }
+  }
+  state.budgetReached = false; state.models = false; state.emptyList = false;
+
+  // A: a late sign-out refusal is revealed inside the open drawer, above the scrolled history, with Menu still reachable.
+  for (const v of [
+    { name: "320x420-125", w: 320, h: 420, big: true },
+    { name: "568x320", w: 568, h: 320, big: false },
+    { name: "568x320-125", w: 568, h: 320, big: true },
+  ]) {
+    state.emptyList = false; state.models = false; state.manyChats = true; state.notifications = true; state.logoutFail = true; state.logoutDelayMs = 300; state.logoutStarted = false;
+    const { ctx, page, consoleErrors } = await openPage(browser, { viewport: { width: v.w, height: v.h }, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+    try {
+      await page.goto(base + "/chat/" + "a".repeat(32));
+      await page.waitForSelector(".vitem", { timeout: 8000 });
+      await page.waitForSelector(".composer", { timeout: 8000 });
+      if (v.big) { await page.evaluate(() => document.documentElement.setAttribute("data-text", "larger")); await page.waitForTimeout(100); }
+      await page.locator(".mobile-drawer-open").click();
+      await page.waitForSelector('.chat-app[data-drawer="open"] .side');
+      await page.waitForTimeout(120);
+      await page.locator(".bar-toggle").click();
+      await page.waitForSelector(".bar-actions.open");
+      await page.getByRole("button", { name: "Sign out", exact: true }).click();
+      const end = Date.now() + 3000;
+      while (!state.logoutStarted && Date.now() < end) await page.waitForTimeout(10);
+      await page.locator(".bar-toggle").click();
+      await page.waitForFunction(() => !document.querySelector(".bar-actions.open"));
+      await page.waitForSelector('.side [role="alert"]', { timeout: 5000 });
+      await page.waitForTimeout(140);
+      const m = await page.evaluate(() => {
+        const rr = (e) => { const x = e.getBoundingClientRect(); return { top: x.top, bottom: x.bottom, left: x.left, right: x.right, width: x.width, height: x.height }; };
+        const alert = document.querySelector('.side [role="alert"]');
+        const side = document.querySelector(".side");
+        const menu = document.querySelector(".bar-toggle");
+        const ar = rr(alert), sr = rr(side), mr = rr(menu);
+        const hit = document.elementFromPoint(mr.left + mr.width / 2, mr.top + mr.height / 2);
+        return { alert: ar, side: sr, menu: mr, vw: innerWidth, vh: innerHeight, sideScroll: side.scrollTop, alertCount: document.querySelectorAll('[role="alert"]').length, text: alert.textContent, menuHit: hit === menu || menu.contains(hit), overflowX: document.documentElement.scrollWidth - innerWidth };
+      });
+      const visible = m.alert.top >= m.side.top - 1 && m.alert.bottom <= m.side.bottom + 1 && m.alert.top >= 0 && m.alert.bottom <= m.vh && m.alert.left >= 0 && m.alert.right <= m.vw;
+      const menuOk = m.menu.top >= 0 && m.menu.bottom <= m.vh && m.menuHit;
+      check("A late sign-out " + v.name + ": one full refusal visible inside open drawer without page scroll, Menu reachable", visible && menuOk && m.alertCount === 1 && m.text === "Could not sign out. Try again." && m.overflowX <= 0, JSON.stringify(m));
+      await page.screenshot({ path: path.join(outDir, "visual-fixes-late-logout-" + v.name + ".png") });
+      const unexpectedSignOut = consoleErrors.filter((e) => !/status of 503/.test(e));
+      check("A late sign-out " + v.name + ": no unexpected console errors", unexpectedSignOut.length === 0, unexpectedSignOut.slice(0, 2).join(" | "));
+    } finally { await ctx.close(); state.manyChats = false; state.notifications = false; state.logoutFail = false; state.logoutDelayMs = 0; state.logoutStarted = false; }
+  }
+
+  // B: a long unbroken Markdown column header wraps inside its label column and never covers the amount.
+  for (const v of [
+    { name: "320x640-light", w: 320, h: 640, scheme: "light", big: false },
+    { name: "320x640-dark-125", w: 320, h: 640, scheme: "dark", big: true },
+    { name: "390x844-light", w: 390, h: 844, scheme: "light", big: false },
+    { name: "390x844-dark-125", w: 390, h: 844, scheme: "dark", big: true },
+    { name: "768x1024-light", w: 768, h: 1024, scheme: "light", big: false },
+    { name: "768x1024-dark-125", w: 768, h: 1024, scheme: "dark", big: true },
+  ]) {
+    state.emptyList = false; state.models = false; state.hold = false; state.customTable = true;
+    const { ctx, page, consoleErrors } = await openPage(browser, { viewport: { width: v.w, height: v.h }, colorScheme: v.scheme, deviceScaleFactor: v.w <= 640 ? 2 : 1, isMobile: v.w <= 640, hasTouch: v.w <= 640, permissions: ["clipboard-read", "clipboard-write"] });
+    try {
+      await page.goto(base + "/chat/" + PLAIN);
+      await page.waitForSelector(".tablewrap.stacked .cell-label code", { timeout: 8000 });
+      if (v.big) { await page.evaluate(() => document.documentElement.setAttribute("data-text", "larger")); await page.waitForTimeout(160); }
+      const m = await page.evaluate(() => {
+        const rr = (e) => { const r = e.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, width: r.width, height: r.height }; };
+        const union = (rects) => {
+          const live = [...rects].filter((r) => r.width > 0.1 && r.height > 0.1);
+          if (!live.length) return null;
+          return { top: Math.min(...live.map((r) => r.top)), bottom: Math.max(...live.map((r) => r.bottom)), left: Math.min(...live.map((r) => r.left)), right: Math.max(...live.map((r) => r.right)) };
+        };
+        const overlap = (a, b) => !!a && !!b && Math.min(a.right, b.right) - Math.max(a.left, b.left) > 0.5 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 0.5;
+        const wrap = document.querySelector(".tablewrap.stacked");
+        const table = wrap.querySelector("table");
+        const cells = [...wrap.querySelectorAll("tbody td")].map((td) => {
+          const label = td.querySelector(".cell-label");
+          const value = td.querySelector(".cell-value");
+          const lr = document.createRange(); lr.selectNodeContents(label);
+          const labelRect = union(lr.getClientRects());
+          const valueRect = rr(value);
+          return { label: label.textContent.trim(), overlap: overlap(labelRect, valueRect), labelRect, valueRect, valueText: value.textContent.trim(), labelInside: labelRect && labelRect.right <= valueRect.left + 0.5 };
+        });
+        return {
+          cells,
+          cols: wrap.querySelectorAll("thead th").length,
+          rows: wrap.querySelectorAll("tbody tr").length,
+          overflowX: document.documentElement.scrollWidth - innerWidth,
+          wrapOverflow: wrap.scrollWidth - wrap.clientWidth,
+          tableOverflow: table.scrollWidth - table.clientWidth,
+          targets: [...wrap.querySelectorAll(".cell-value")].map((e) => e.textContent.trim()),
+        };
+      });
+      const ok = m.cols === 5 && m.rows === 2 && m.cells.length === 10 && m.cells.every((c) => !c.overlap && c.labelInside) && m.targets.includes("Rp 154.000") && m.targets.includes("Rp 95.000") && m.overflowX <= 0 && m.wrapOverflow <= 1 && m.tableOverflow <= 1;
+      check("B custom table " + v.name + ": long header wraps inside its label column, amounts clear and intact", ok, JSON.stringify({ cols: m.cols, rows: m.rows, cells: m.cells.filter((c) => c.overlap || !c.labelInside).slice(0, 3), overflowX: m.overflowX, wrapOverflow: m.wrapOverflow, tableOverflow: m.tableOverflow, targets: m.targets }));
+      if (v.name === "390x844-light") {
+        await page.locator('.turn.assistant .turn-controls[data-latest="true"] [data-control="copy"]').click();
+        let copied = "";
+        for (let i = 0; i < 40 && copied !== CUSTOM_TABLE_ANSWER; i++) {
+          await page.waitForTimeout(25);
+          copied = await page.evaluate(() => navigator.clipboard.readText()).catch(() => "");
+        }
+        check("B custom table 390x844-light: Copy preserves the source Markdown and amounts", copied === CUSTOM_TABLE_ANSWER, JSON.stringify({ got: copied.slice(0, 120), want: CUSTOM_TABLE_ANSWER.slice(0, 120), equal: copied === CUSTOM_TABLE_ANSWER }));
+      }
+      await page.screenshot({ path: path.join(outDir, "visual-fixes-custom-table-" + v.name + ".png") });
+      check("B custom table " + v.name + ": no console errors", consoleErrors.length === 0, consoleErrors.slice(0, 2).join(" | "));
+    } finally { await ctx.close(); state.customTable = false; }
+  }
+
+  // C: during a reply on a 768 tablet with Larger text, model, Steer and Queue stay readable and clickable; Send returns.
+  for (const scheme of ["light", "dark"]) {
+    state.emptyList = false; state.models = true; state.longModel = true; state.hold = true; state.held = []; state.log.length = 0;
+    const { ctx, page, consoleErrors } = await openPage(browser, { viewport: { width: 768, height: 1024 }, colorScheme: scheme, deviceScaleFactor: 1, isMobile: false, hasTouch: false });
+    try {
+      await page.goto(base + "/chat/" + PLAIN);
+      await page.waitForSelector(".vitem", { timeout: 8000 });
+      await page.waitForSelector("#composer-input", { timeout: 8000 });
+      await page.waitForFunction(() => /Default/.test(document.querySelector(".composer-bar .model-picker > summary")?.textContent ?? ""), null, { timeout: 5000 }).catch(() => {});
+      await page.evaluate(() => document.documentElement.setAttribute("data-text", "larger"));
+      await page.waitForTimeout(120);
+      await page.fill("#composer-input", "Start a reply");
+      await page.locator('.composer button[type="submit"]').click();
+      await page.waitForSelector('.composer [data-intent="steer"]', { timeout: 8000 });
+      await page.waitForSelector('.composer [data-intent="queue"]', { timeout: 5000 });
+      await page.fill("#composer-input", "Steer this reply");
+      await page.waitForTimeout(100);
+      const m = await page.evaluate(() => {
+        const rr = (e) => { const r = e.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, width: r.width, height: r.height }; };
+        const rangeRect = (e) => { const w = document.createTreeWalker(e, NodeFilter.SHOW_TEXT); const r = document.createRange(); const tops = []; for (let n = w.nextNode(); n; n = w.nextNode()) { r.selectNodeContents(n); for (const x of r.getClientRects()) if (x.width > 0.1 && x.height > 0.1) tops.push(Math.round(x.top)); } return { count: new Set(tops).size }; };
+        const overlap = (a, b) => Math.min(a.right, b.right) - Math.max(a.left, b.left) > 0.5 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 0.5;
+        const summary = document.querySelector(".composer-bar .model-picker > summary");
+        const choice = summary.querySelector(".model-choice");
+        const prefix = summary.querySelector(".model-prefix");
+        const steer = document.querySelector('.composer [data-intent="steer"]');
+        const queue = document.querySelector('.composer [data-intent="queue"]');
+        const send = document.querySelector('.composer button[type="submit"]');
+        const comp = document.querySelector(".composer");
+        const hit = (e) => { const r = rr(e); const x = (r.left + r.right) / 2, y = (r.top + r.bottom) / 2; const t = document.elementFromPoint(x, y); return !!t && (t === e || e.contains(t)); };
+        const sm = rr(summary), st = rr(steer), qu = rr(queue);
+        const ch = getComputedStyle(choice);
+        const cr = rr(comp);
+        return {
+          viewport: { vw: innerWidth, vh: innerHeight }, comp: cr, summary: sm, choice: rr(choice), steer: st, queue: qu, send: send ? rr(send) : null,
+          sendDisplay: send ? getComputedStyle(send).display : null,
+          prefix: { w: rr(prefix).width, h: rr(prefix).height, pos: getComputedStyle(prefix).position },
+          chevron: getComputedStyle(summary, "::after").display,
+          padding: getComputedStyle(summary).paddingLeft + " / " + getComputedStyle(summary).paddingRight,
+          choiceStyle: { whiteSpace: ch.whiteSpace, overflow: ch.overflow, textOverflow: ch.textOverflow },
+          choiceText: choice.textContent.trim(), choiceLines: rangeRect(choice)?.count ?? 0,
+          steerText: steer.textContent.trim(), steerLines: rangeRect(steer)?.count ?? 0,
+          queueText: queue.textContent.trim(), queueLines: rangeRect(queue)?.count ?? 0,
+          overlapSummarySteer: overlap(sm, st), overlapSummaryQueue: overlap(sm, qu), overlapSteerQueue: overlap(st, qu),
+          inside: sm.left >= cr.left - 1 && qu.right <= cr.right + 1 && sm.top >= cr.top - 1,
+          hits: { summary: hit(summary), steer: hit(steer), queue: hit(queue) },
+          disabled: { steer: steer.disabled, queue: queue.disabled },
+        };
+      });
+      const readable = m.summary.width >= 44 && m.summary.height >= 44 && m.steer.width >= 44 && m.queue.width >= 44 && m.choiceLines === 1 && m.steerLines === 1 && m.queueLines === 1 && m.choiceText.length > 0 && m.steerText === "Steer" && m.queueText === "Queue";
+      const noOverlap = !m.overlapSummarySteer && !m.overlapSummaryQueue && !m.overlapSteerQueue && m.inside;
+      const clickable = m.hits.summary && m.hits.steer && m.hits.queue && !m.disabled.steer && !m.disabled.queue;
+      const hiddenExtras = m.sendDisplay === "none" && m.prefix.pos === "absolute" && m.prefix.w <= 1 && m.prefix.h <= 1 && m.chevron === "none" && m.padding === "6px / 6px";
+      const ellipsis = m.choiceStyle.whiteSpace === "nowrap" && m.choiceStyle.overflow === "hidden" && m.choiceStyle.textOverflow === "ellipsis";
+      check("C running 768x1024-125 " + scheme + ": model, Steer, Queue readable, apart, clickable; disabled Send hidden", readable && noOverlap && clickable && hiddenExtras && ellipsis, JSON.stringify(m));
+      await page.screenshot({ path: path.join(outDir, "visual-fixes-running-768x1024-125-" + scheme + ".png") });
+      await page.locator(".model-picker > summary").click();
+      await page.waitForSelector(".model-menu .model-row");
+      const menuHasFull = await page.evaluate(() => document.querySelector(".model-menu")?.textContent.includes("litellm-reasoning-preview-2026-12-16-with-extended-context") || false);
+      check("C running 768x1024-125 " + scheme + ": the menu keeps the full long model name", menuHasFull);
+      await page.keyboard.press("Escape");
+      await page.waitForFunction(() => !document.querySelector(".model-picker").open);
+      await page.locator('.composer [data-intent="steer"]').click();
+      let steered = false;
+      for (let i = 0; i < 100 && !steered; i++) { await page.waitForTimeout(20); steered = state.log.some((l) => l.startsWith("POST ") && l.includes("/steer")); }
+      check("C running 768x1024-125 " + scheme + ": Steer is clickable and sends the live run its message", steered, state.log.slice(-3).join(" | "));
+      await page.fill("#composer-input", "Queue this next");
+      await page.waitForTimeout(80);
+      await page.locator('.composer [data-intent="queue"]').click();
+      let queued = false;
+      for (let i = 0; i < 100 && !queued; i++) { await page.waitForTimeout(20); queued = state.log.some((l) => l.startsWith("POST ") && l.includes("/queue")); }
+      check("C running 768x1024-125 " + scheme + ": Queue is clickable and stores the follow-up", queued, state.log.slice(-3).join(" | "));
+      for (const fn of state.held.splice(0)) fn();
+      await page.waitForFunction(() => !document.querySelector(".composer [data-intent]"), null, { timeout: 5000 });
+      await page.waitForTimeout(120);
+      const done = await page.evaluate(() => {
+        const send = document.querySelector('.composer button[type="submit"]');
+        const comp = document.querySelector(".composer");
+        if (!send) return null;
+        const r = send.getBoundingClientRect(), c = comp.getBoundingClientRect();
+        return { display: getComputedStyle(send).display, top: r.top, bottom: r.bottom, left: r.left, right: r.right, width: r.width, height: r.height, vw: innerWidth, vh: innerHeight, comp: { left: c.left, right: c.right, top: c.top, bottom: c.bottom } };
+      });
+      const sendBack = done && done.display !== "none" && done.width >= 44 && done.height >= 44 && done.top >= 0 && done.bottom <= done.vh + 0.5 && done.left >= 0 && done.right <= done.vw + 0.5 && done.top >= done.comp.top - 1 && done.bottom <= done.comp.bottom + 1;
+      check("C running 768x1024-125 " + scheme + ": after completion Send returns whole inside the visible composer", sendBack, JSON.stringify(done));
+      check("C running 768x1024-125 " + scheme + ": no console errors", consoleErrors.filter((e) => !/status of 404/.test(e)).length === 0, consoleErrors.slice(0, 2).join(" | "));
+    } finally { await ctx.close(); state.hold = false; state.held = []; state.longModel = false; state.models = false; }
+  }
+
+  // D: Copy feedback becomes a two-column row with the feedback spanning both columns; no word breaks mid-word.
+  for (const v of [
+    { name: "320x640-dark-125-copied", w: 320, h: 640, scheme: "dark", big: true, fail: false },
+    { name: "320x640-light-125-failed", w: 320, h: 640, scheme: "light", big: true, fail: true },
+    { name: "390x844-dark-failed", w: 390, h: 844, scheme: "dark", big: false, fail: true },
+  ]) {
+    state.emptyList = false; state.models = false; state.hold = false; state.customTable = false;
+    const { ctx, page, consoleErrors } = await openPage(browser, { viewport: { width: v.w, height: v.h }, colorScheme: v.scheme, deviceScaleFactor: 2, isMobile: true, hasTouch: true, permissions: ["clipboard-read", "clipboard-write"] });
+    try {
+      await page.goto(base + "/chat/" + PLAIN);
+      await page.waitForSelector('.turn.assistant .turn-controls[data-latest="true"] [data-control="copy"]', { timeout: 8000 });
+      if (v.big) { await page.evaluate(() => document.documentElement.setAttribute("data-text", "larger")); await page.waitForTimeout(120); }
+      if (v.fail) await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: () => Promise.reject(new Error("denied")), readText: () => Promise.resolve("") } }));
+      await page.locator('.turn.assistant .turn-controls[data-latest="true"] [data-control="copy"]').click();
+      await page.waitForFunction((want) => document.querySelector('.turn.assistant .turn-controls[data-latest="true"] [data-control="copy"]')?.textContent.trim() === want, v.fail ? "Copy failed" : "Copied", { timeout: 3000 });
+      await page.waitForTimeout(80);
+      const measure = () => page.evaluate(() => {
+        const rr = (e) => { const r = e.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, width: r.width, height: r.height }; };
+        const wordBreaks = (el) => {
+          const bad = [];
+          const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+          const range = document.createRange();
+          for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+            const re = /\S+/g; let m;
+            while ((m = re.exec(n.textContent))) {
+              range.setStart(n, m.index); range.setEnd(n, m.index + m[0].length);
+              const rects = [...range.getClientRects()].filter((r) => r.width > 0.1 && r.height > 0.1);
+              if (new Set(rects.map((r) => Math.round(r.top))).size > 1) bad.push({ word: m[0], lines: rects.length });
+            }
+          }
+          return bad;
+        };
+        const controls = document.querySelector('.turn.assistant .turn-controls[data-latest="true"]');
+        const buttons = [...controls.querySelectorAll("button")];
+        const copy = controls.querySelector('[data-control="copy"]');
+        const others = buttons.filter((b) => b.dataset.control !== "copy");
+        const cr = rr(controls), cpy = rr(copy);
+        const reply = controls.closest(".turn");
+        const feedbackSpan = copy.querySelector("span:not(.turn-copy-label)");
+        return {
+          vw: innerWidth, controls: cr, reply: rr(reply), copy: cpy, copyText: copy.textContent.trim(), feedbackSpan: !!feedbackSpan,
+          others: others.map((b) => ({ control: b.dataset.control, text: b.textContent.trim(), ...rr(b), overflow: b.scrollWidth - b.clientWidth, breaks: wordBreaks(b) })),
+          copyBreaks: wordBreaks(copy), copyOverflow: copy.scrollWidth - copy.clientWidth,
+          othersGap: others.length === 2 ? Math.round(others[1].getBoundingClientRect().left - others[0].getBoundingClientRect().right) : null,
+        };
+      });
+      const m = await measure();
+      const want = v.fail ? "Copy failed" : "Copied";
+      const feedbackLayout = m.copyText === want && m.feedbackSpan && m.copy.top + m.copy.height <= m.others[0].top + 1 && Math.abs(m.copy.left - m.controls.left) <= 1.5 && m.others.length === 2 && Math.abs(m.others[0].top - m.others[1].top) <= 1.5 && Math.abs(m.others[0].width - m.others[1].width) <= 1.5 && Math.abs((m.othersGap ?? 0) - 4) <= 1.5 && m.controls.left >= m.reply.left - 1 && m.controls.right <= m.reply.right + 1 && m.controls.right <= m.vw + 1;
+      const noBreaks = m.copyBreaks.length === 0 && m.others.every((b) => b.breaks.length === 0 && b.overflow <= 1) && m.copyOverflow <= 1;
+      check("D copy feedback " + v.name + ": feedback spans both columns aligned start, two equal columns 4px apart, words intact", feedbackLayout && noBreaks, JSON.stringify(m));
+      await page.screenshot({ path: path.join(outDir, "visual-fixes-copy-feedback-" + v.name + ".png") });
+      await page.waitForFunction(() => document.querySelector('.turn.assistant .turn-controls[data-latest="true"] [data-control="copy"]')?.textContent.trim() === "Copy", null, { timeout: 3500 });
+      await page.waitForTimeout(60);
+      const idle = await measure();
+      const idleRow = await page.evaluate(() => { const bs = [...document.querySelectorAll('.turn.assistant .turn-controls[data-latest="true"] button')].map((b) => b.getBoundingClientRect()); return Math.max(...bs.map((r) => r.top)) - Math.min(...bs.map((r) => r.top)) <= 2; });
+      check("D copy feedback " + v.name + ": idle Copy label and one-row layout return", idle.copyText === "Copy" && idle.copy.width >= 44 && idle.copy.height >= 44 && idleRow, JSON.stringify({ idleText: idle.copyText, idleRow }));
+      check("D copy feedback " + v.name + ": no console errors", consoleErrors.length === 0, consoleErrors.slice(0, 2).join(" | "));
+    } finally { await ctx.close(); }
+  }
+
+  // F: decimal provider charges stay on one line while the label wraps first, and the normal desktop table stays a table.
+  for (const v of [
+    { name: "320x640-light-125", w: 320, h: 640, scheme: "light", big: true, stacked: true },
+    { name: "320x640-dark-125", w: 320, h: 640, scheme: "dark", big: true, stacked: true },
+    { name: "1024x768-light", w: 1024, h: 768, scheme: "light", big: false, stacked: false },
+  ]) {
+    state.admin = true; state.writing = null;
+    const { ctx, page, consoleErrors } = await openPage(browser, { viewport: { width: v.w, height: v.h }, colorScheme: v.scheme, deviceScaleFactor: v.w <= 640 ? 2 : 1, isMobile: v.w <= 640, hasTouch: v.w <= 640 });
+    try {
+      await page.goto(base + "/admin/usage");
+      await page.waitForSelector(".provider-usage .usage-table tbody tr", { timeout: 8000 });
+      if (v.big) { await page.evaluate(() => document.documentElement.setAttribute("data-text", "larger")); await page.waitForTimeout(150); }
+      const m = await page.evaluate(() => {
+        const rr = (e) => { const r = e.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, width: r.width, height: r.height }; };
+        const union = (rects) => { const live = [...rects].filter((r) => r.width > 0.1 && r.height > 0.1); return live.length ? { top: Math.min(...live.map((r) => r.top)), bottom: Math.max(...live.map((r) => r.bottom)), left: Math.min(...live.map((r) => r.left)), right: Math.max(...live.map((r) => r.right)) } : null; };
+        const wrap = document.querySelector(".provider-usage");
+        const table = wrap.querySelector(".usage-table");
+        const thead = table.querySelector("thead");
+        const rows = [...table.querySelectorAll("tbody tr")].map((tr) => {
+          const td = tr.querySelector("td:last-child");
+          const label = td.querySelector(".cell-label");
+          const node = [...td.childNodes].find((n) => n.nodeType === 3 && n.textContent.trim() !== "");
+          const lr = document.createRange(); lr.selectNodeContents(label);
+          const vr = document.createRange(); vr.selectNodeContents(node);
+          const labelRect = union(lr.getClientRects());
+          const valueRects = [...vr.getClientRects()].filter((r) => r.width > 0.1 && r.height > 0.1);
+          const valueRect = union(valueRects);
+          const overlap = !!labelRect && Math.min(labelRect.right, valueRect.right) - Math.max(labelRect.left, valueRect.left) > 0.5 && Math.min(labelRect.bottom, valueRect.bottom) - Math.max(labelRect.top, valueRect.top) > 0.5;
+          const tdr = rr(td);
+          const labelHidden = getComputedStyle(label).display === "none" || !labelRect;
+          return { text: node.textContent.replace(/\s|\u00a0/g, " ").trim(), valueLines: valueRects.length, overlap, labelRect, valueRect, labelHidden, labelInside: labelHidden || (labelRect.left >= tdr.left - 1 && labelRect.right <= tdr.right + 1), valueInside: valueRect.left >= tdr.left - 1 && valueRect.right <= tdr.right + 1 };
+        });
+        const thVisible = getComputedStyle(thead).position !== "absolute" && thead.getBoundingClientRect().height > 1;
+        return { rows, thVisible, overflowX: document.documentElement.scrollWidth - innerWidth, wrapOverflow: wrap.scrollWidth - wrap.clientWidth, tableOverflow: table.scrollWidth - table.clientWidth, stacked: getComputedStyle(table).display === "block" };
+      });
+      const amountsOneLine = m.rows.length === 2 && m.rows.every((r) => r.text === "Rp 15,4" && r.valueLines === 1 && !r.overlap && r.labelInside && r.valueInside);
+      const layout = v.stacked ? (m.stacked && !m.thVisible && m.wrapOverflow <= 1 && m.tableOverflow <= 1 && m.overflowX <= 0) : (m.thVisible && !m.stacked && m.wrapOverflow <= 1 && m.tableOverflow <= 1 && m.overflowX <= 0);
+      check("F provider charge " + v.name + ": decimal amounts stay one line, label wraps first without overlap, table mode correct", amountsOneLine && layout, JSON.stringify(m));
+      await page.locator(".provider-usage").scrollIntoViewIfNeeded();
+      await page.waitForTimeout(60);
+      await page.screenshot({ path: path.join(outDir, "visual-fixes-provider-charge-" + v.name + ".png") });
+      check("F provider charge " + v.name + ": no console errors", consoleErrors.length === 0, consoleErrors.slice(0, 2).join(" | "));
+    } finally { await ctx.close(); state.admin = false; }
+  }
+}
+
+// ONLY=visual-nice: nice visual check items 3-10 and the signed-in blog index header.
+async function visualNice(browser) {
+  const entryBox = (page) => page.evaluate(() => {
+    const box = (sel) => { const e = document.querySelector(sel); if (!e) return null; const r = e.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, width: r.width, height: r.height }; };
+    const ed = document.querySelector(".edition");
+    const card = document.querySelector(".edition a.article");
+    return {
+      cta: box(".entry .signin-action"), h1: box(".entry .welcome h1"),
+      edition: ed ? { ...box(".edition"), pending: ed.hasAttribute("data-pending") } : null,
+      card: card ? box(".edition a.article") : null, cardText: card?.textContent ?? "",
+      cardOverflow: card ? { sw: card.scrollWidth - card.clientWidth, sh: card.scrollHeight - card.clientHeight } : null,
+      overflowX: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      pageHeight: document.documentElement.scrollHeight,
+    };
+  });
+  let normalCardHeight = 0;
+  state.entryPost = true;
+  state.entryDelayMs = 900;
+  try {
+    for (const v of [{ name: "normal", long: false, big: false }, { name: "long", long: true, big: false }, { name: "long-125", long: true, big: true }]) {
+      state.entryLong = v.long;
+      state.visitor = true;
+      const { ctx, page } = await openPage(browser, { viewport: { width: 390, height: 844 }, colorScheme: "dark", deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+      try {
+        await page.goto(base + "/");
+        await page.waitForSelector(".entry .signin-action", { timeout: 8000 });
+        if (v.big) await page.evaluate(() => document.documentElement.setAttribute("data-text", "larger"));
+        await page.waitForTimeout(80);
+        const pending = await entryBox(page);
+        await page.waitForSelector(".edition a.article", { timeout: 8000 });
+        await page.waitForTimeout(120);
+        const ready = await entryBox(page);
+        const sky = await page.evaluate(() => {
+          const css = (sel, prop) => { const e = document.querySelector(sel); return e ? getComputedStyle(e)[prop] : ""; };
+          return { rim: css(".sky-rim", "stroke"), hatch: css(".sky-hatch", "stroke"), inner: css(".sky-inner", "stroke"), stipple: css(".sky-stipple", "fill"), stars: css(".sky-stars", "stroke") };
+        });
+        if (v.name === "normal") normalCardHeight = ready.card?.height ?? 0;
+        const anchored = pending.cta && ready.cta && pending.h1 && ready.h1 && Math.abs(ready.cta.bottom - pending.cta.bottom) <= 4 && Math.abs(ready.h1.top - pending.h1.top) <= 4;
+        const readable = ready.card && ready.card.left >= 0 && ready.card.right <= 390 + 0.5 && ready.card.bottom <= Math.max(844, ready.pageHeight) + 1 && ready.cardOverflow.sw <= 1 && ready.cardOverflow.sh <= 1 && ready.cardText.length > 20 && ready.overflowX <= 0 && pending.edition?.pending === true && pending.edition.height > 0;
+        const longGrew = !v.long || (ready.card && ready.card.height > normalCardHeight + 8);
+        check("visual-nice item 9, entry " + v.name + ": pending and ready leave Google in the same place; card stays readable and grows down", anchored && Boolean(readable) && Boolean(longGrew),
+          JSON.stringify({ pendingCta: pending.cta?.bottom, readyCta: ready.cta?.bottom, pendingH1: pending.h1?.top, readyH1: ready.h1?.top, card: ready.card, normalCardHeight, overflow: ready.cardOverflow }));
+        check("visual-nice item 10, dark Scorpius detail uses etched ink only inside: " + v.name, sky.rim === "rgb(20, 19, 17)" && sky.hatch === "rgb(20, 19, 17)" && sky.inner === "rgb(20, 19, 17)" && sky.stipple === "rgb(20, 19, 17)" && sky.stars === "rgb(244, 241, 234)", JSON.stringify(sky));
+      } finally { await ctx.close(); state.visitor = false; }
+    }
+  } finally { state.entryPost = false; state.entryLong = false; state.entryDelayMs = 0; state.visitor = false; }
+
+  // Drawer search gap with and without author access.
+  for (const noWriting of [false, true]) {
+    state.noWriting = noWriting;
+    const { ctx, page } = await openPage(browser, { viewport: { width: 390, height: 844 }, colorScheme: "dark", deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+    try {
+      await page.goto(base + "/");
+      await page.waitForSelector(".composer", { timeout: 8000 });
+      await page.getByRole("button", { name: /open sidebar/i }).first().click();
+      await page.waitForTimeout(150);
+      const m = await page.evaluate(() => {
+        const e = document.querySelector(".side .search");
+        const prev = e?.previousElementSibling;
+        const r = e?.getBoundingClientRect(), p = prev?.getBoundingClientRect();
+        return { mt: e ? getComputedStyle(e).marginTop : "", gap: r && p ? r.top - p.bottom : null, overflowX: document.documentElement.scrollWidth - document.documentElement.clientWidth };
+      });
+      check("visual-nice item 8, drawer search gap (" + (noWriting ? "reader" : "author") + "): 8px below the row above, nothing sideways", m.mt === "8px" && m.gap != null && Math.abs(m.gap - 8) <= 1 && m.overflowX <= 0, JSON.stringify(m));
+    } finally { await ctx.close(); state.noWriting = false; }
+  }
+
+  // Settings: errors, helpers, five/six tab nav and usage labels at 390 dark (and light for errors).
+  for (const jobs of [false, true]) {
+    state.jobsTab = jobs;
+    const { ctx, page } = await openPage(browser, { viewport: { width: 390, height: 844 }, colorScheme: jobs ? "dark" : "light", deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+    try {
+      await page.goto(base + "/");
+      await page.waitForSelector(".composer", { timeout: 8000 });
+      await page.getByRole("button", { name: /open sidebar/i }).first().click();
+      await page.getByRole("button", { name: "Menu" }).first().click();
+      await page.getByRole("button", { name: "Settings" }).click();
+      await page.waitForSelector(".settings-dialog[open]", { timeout: 5000 });
+      const tabs = await page.locator(".settings-body > nav button").allTextContents();
+      await page.getByRole("button", { name: "Diagnostics", exact: true }).click();
+      await page.waitForTimeout(100);
+      const nav = await page.evaluate(() => {
+        const navEl = document.querySelector(".settings-body > nav");
+        const bs = [...navEl.querySelectorAll("button")].map((b) => { const r = b.getBoundingClientRect(); return { text: b.textContent, width: r.width, top: r.top, height: r.height }; });
+        const active = navEl.querySelector('button[aria-current="page"]');
+        const ar = active.getBoundingClientRect(), nr = navEl.getBoundingClientRect();
+        const rows = new Set(bs.map((b) => Math.round(b.top))).size;
+        return { count: bs.length, rows, activeW: ar.width, navW: nr.width, activeH: ar.height, buttons: bs };
+      });
+      if (!jobs) {
+        check("visual-nice item 5, Settings five tabs: the last odd tab spans the row, readable full width", nav.count === 5 && nav.rows === 3 && nav.activeW > nav.navW * 0.75 && nav.activeH >= 44, JSON.stringify({ nav }));
+      } else {
+        check("visual-nice item 5, Settings six tabs: three equal pairs remain", nav.count === 6 && nav.rows === 3 && nav.activeW < nav.navW * 0.6 && nav.buttons.every((b) => b.height >= 44), JSON.stringify({ nav }));
+      }
+      if (!jobs) {
+        await page.getByRole("button", { name: "General", exact: true }).click();
+        await page.waitForSelector(".notify-error", { timeout: 5000 });
+        const nerr = await page.evaluate(() => {
+          const e = document.querySelector(".notify-error"); const cs = getComputedStyle(e);
+          const span = e.querySelector("span"), btn = e.querySelector("button");
+          const r = e.getBoundingClientRect(), br = btn.getBoundingClientRect(), sr = span.getBoundingClientRect();
+          const pageEl = document.querySelector(".settings-page");
+          return { role: e.getAttribute("role"), display: cs.display, wrap: cs.flexWrap, gap: cs.gap, bg: cs.backgroundColor, color: cs.color, shadow: cs.boxShadow, pad: cs.padding, mi: cs.marginInline, text: span?.textContent ?? "", btn: btn?.textContent ?? "", sameLine: Math.abs(br.top - sr.top) <= 4, inside: br.left >= r.left - 1 && br.right <= r.right + 1 && r.right <= pageEl.getBoundingClientRect().right + 1, sw: pageEl.scrollWidth - pageEl.clientWidth };
+        });
+        const bg = jobs ? "rgb(19, 18, 16)" : "rgb(246, 243, 236)";
+        const fg = jobs ? "rgb(244, 241, 234)" : "rgb(20, 19, 17)";
+        check("visual-nice item 6, notification error is a quiet readable card with a separate retry", nerr.role === "alert" && nerr.display === "flex" && nerr.wrap === "wrap" && nerr.gap === "8px" && nerr.bg === bg && nerr.color === fg && nerr.shadow === "none" && nerr.pad === "12px" && nerr.mi === "0px" && nerr.text.length > 10 && nerr.btn === "Try again" && nerr.inside && nerr.sw <= 1, JSON.stringify({ ...nerr, expected: { bg, fg } }));
+
+        const helper = await page.evaluate(() => {
+          const p = [...document.querySelectorAll(".settings-page p.label")].find((e) => /sessions on every device/.test(e.textContent));
+          const cs = p ? getComputedStyle(p) : null;
+          return cs ? { family: cs.fontFamily, size: cs.fontSize, line: cs.lineHeight, color: cs.color } : null;
+        });
+        check("visual-nice item 3, explanatory p.label uses readable UI type, not code", Boolean(helper) && /Space Grotesk|sans-serif/.test(helper.family) && !/mono/i.test(helper.family) && helper.size === "14px" && helper.line === "20px", JSON.stringify(helper));
+
+        await page.getByRole("button", { name: "Knowledge", exact: true }).click();
+        await page.waitForSelector(".settings-page [role=alert]", { timeout: 5000 });
+        const kerr = await page.evaluate(() => {
+          const alerts = [...document.querySelectorAll(".settings-page [role=alert]")];
+          const a = alerts[0]; const pageEl = document.querySelector(".settings-page");
+          return { count: alerts.length, text: a.textContent, retries: [...a.querySelectorAll("button")].map((b) => b.textContent), overflow: pageEl.scrollWidth - pageEl.clientWidth };
+        });
+        check("visual-nice item 6, missing Knowledge collections says so with one retry", kerr.count === 1 && kerr.text.includes("Couldn’t load collections.") && !kerr.text.includes("conversation") && kerr.retries.length === 1 && kerr.retries[0] === "Try again" && kerr.overflow <= 1, JSON.stringify(kerr));
+
+        await page.getByRole("button", { name: "Usage", exact: true }).click();
+        await page.waitForSelector(".settings-page .usage-table", { state: "attached", timeout: 5000 });
+        await page.waitForTimeout(250);
+        await page.locator(".settings-page details summary", { hasText: "Per day as a table" }).click();
+        await page.waitForTimeout(120);
+        const usageCheck = await page.evaluate(() => {
+          const cell = [...document.querySelectorAll(".usage-panel .usage-table .cell-label")].find((e) => e.getBoundingClientRect().width > 0);
+          const cs = cell ? getComputedStyle(cell) : null;
+          const cells = [...document.querySelectorAll(".usage-panel .usage-table tbody td")];
+          const wide = cells.filter((c) => c.scrollWidth > c.clientWidth + 1).length;
+          return { cs: cs ? { display: cs.display, family: cs.fontFamily, size: cs.fontSize, line: cs.lineHeight } : null, wide };
+        });
+        check("visual-nice item 3, stacked usage cell label uses UI type", usageCheck.cs && usageCheck.cs.family.indexOf("Space Grotesk") >= 0 && usageCheck.cs.size === "14px" && usageCheck.cs.line === "20px" && usageCheck.wide === 0, JSON.stringify(usageCheck));
+      }
+    } finally { await ctx.close(); state.jobsTab = false; }
+  }
+
+  // Signed-in blog index header: two actions, one row at 390, wrap allowed with larger text.
+  for (const v of [{ name: "390", big: false }, { name: "390-125", big: true }]) {
+    const { ctx, page } = await openPage(browser, { viewport: { width: 390, height: 844 }, colorScheme: "dark", deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+    try {
+      await page.goto(base + "/b");
+      await page.waitForSelector(".blog-public-head", { timeout: 8000 });
+      await page.waitForFunction(() => document.querySelectorAll(".blog-public-actions a.btn").length === 2, null, { timeout: 5000 });
+      if (v.big) await page.evaluate(() => document.documentElement.setAttribute("data-text", "larger"));
+      await page.waitForTimeout(150);
+      const h = await page.evaluate(() => {
+        const box = (e) => { const r = e.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, width: r.width, height: r.height }; };
+        const head = document.querySelector(".blog-public-head");
+        const brand = head.querySelector(".blog-brand"), brandText = brand.querySelector("span:not(.label)");
+        const actions = head.querySelector(".blog-public-actions");
+        const btns = [...actions.querySelectorAll("a.btn")];
+        return { head: box(head), brand: box(brand), brandSize: getComputedStyle(brandText).fontSize, actions: box(actions), btns: btns.map((b) => ({ text: b.textContent.trim(), ...box(b), sw: b.scrollWidth - b.clientWidth, ws: getComputedStyle(b).whiteSpace })), vw: innerWidth, overflowX: document.documentElement.scrollWidth - document.documentElement.clientWidth };
+      });
+      const sameRow = h.btns.every((b) => Math.abs(b.top - h.btns[0].top) <= 1) && h.actions.top < h.brand.bottom && h.brand.top < h.actions.bottom;
+      const oneHeadRow = Math.abs(h.brand.top + h.brand.height / 2 - h.btns[0].top - h.btns[0].height / 2) <= 6 && h.head.height <= 80;
+      const baseOk = h.brandSize === (v.big ? "25px" : "20px") && h.brandSize !== "22px" && h.btns.every((b) => b.height >= 44 && b.left >= 0 && b.right <= h.vw + 0.5 && b.sw <= 1 && b.ws === "normal") && h.overflowX <= 0;
+      const ok = baseOk && (v.big || (sameRow && oneHeadRow));
+      check("visual-nice signed-in blog index header, " + v.name + ": trimmed controls fit one row at 44px, wrapping at larger text", ok, JSON.stringify(h));
+    } finally { await ctx.close(); }
+  }
+}
+
 const browser = await chromium.launch({ executablePath: process.env.CHROME || undefined });
 console.log(`# ${await browser.version()} (Chromium), bundle ${fs.readdirSync(path.join(dist, "assets")).filter((f) => /^(index|Block)-.*\.js$/.test(f)).join(", ")}`);
 const only = process.env.ONLY;
@@ -2042,6 +3171,9 @@ try {
   if (!only || only === "admin-a11y") await adminA11y(browser);
   if (!only || only === "writing-rules") await writingRules(browser);
   if (!only || only === "runtime-update") await runtimeUpdate(browser);
+  if (!only || only === "entry") await entryScreens(browser);
+  if (only === "visual-fixes") await visualFixes(browser);
+  if (only === "visual-nice") await visualNice(browser);
   if (!only || only === "editor-toolbar") await editorToolbar(browser);
   if (!only || only === "ai-editor") await aiEditor(browser);
   if (!only || only === "blog-editor" || only === "share-preview") await shareSettings(browser);

@@ -53,14 +53,33 @@ describe("the post page lede", () => {
   });
 });
 
-describe("the latest posts on the sign-in and waiting screens", () => {
-  it("shows up to three posts as cards that each open the post", async () => {
+describe("the latest post on the sign-in and waiting screens", () => {
+  it("shows one newest post as one clickable card", async () => {
     server({ list: () => [sum(1), sum(2), sum(3), sum(4)] });
     render(<LatestPosts />);
-    const links = await screen.findAllByRole("link");
-    expect(links.map((a) => a.getAttribute("href"))).toEqual(["/b/post-1", "/b/post-2", "/b/post-3"]);
-    expect(within(links[0]).getByText("Post 1")).toBeTruthy();
-    expect(within(links[0]).getByText(/A Writer · /)).toBeTruthy();
+    const link = await screen.findByRole("link");
+    expect(link.getAttribute("href")).toBe("/b/post-1");
+    expect(within(link).getByText("Post 1")).toBeTruthy();
+    expect(within(link).getByText(/Latest post · /)).toBeTruthy();
+  });
+  it("shows one card for a long title without dropping or cutting it", async () => {
+    const title = "Self-hosting an assistant for a small team: what it really costs once you count the hours, the tokens and the patching nobody planned for";
+    server({ list: () => [sum(1, { title })] });
+    render(<LatestPosts />);
+    const link = await screen.findByRole("link");
+    expect(within(link).getByText(title)).toBeTruthy();
+  });
+  it("reserves its space while the posts are slow, then shows the newest post without blocking auth", async () => {
+    let answer: (r: Response) => void = () => {};
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((resolve) => (answer = resolve))));
+    const { container } = render(<LatestPosts />);
+    const pending = container.querySelector("section.edition[data-pending]");
+    expect(pending).toBeTruthy();
+    expect(pending?.textContent).toBe("");
+    expect(container.querySelector("a.article")).toBeNull();
+    answer(json(200, [sum(1)]));
+    expect((await screen.findByRole("link")).getAttribute("href")).toBe("/b/post-1");
+    expect(container.querySelector("section.edition[data-pending]")).toBeNull();
   });
   it.each([
     ["is empty", () => []],
@@ -93,9 +112,13 @@ describe("the blog button on every screen that is not the chat", () => {
   it("a broken workspace has nothing to read from", () => {
     for (const v of [acct("ERROR"), acct("SETTING_UP"), { screen: "unreachable" } as View]) expect(html(v)).not.toContain("Read the blog");
   });
-  it("the sign-in action stays the first control", () => {
+  it("the sign-in action stays the first main control while the blog link stays secondary in the header", () => {
     const out = html({ screen: "login" });
-    expect(out.indexOf("Sign in with Google")).toBeLessThan(out.indexOf("Read the blog"));
+    const main = out.slice(out.indexOf("<main"));
+    expect(out).toContain('class="blog-link" href="/b"');
+    expect(main).not.toContain("Read the blog");
+    expect(main).toContain("Sign in with Google");
+    expect(main.indexOf("Sign in with Google")).toBeLessThan(main.indexOf('class="edition"'));
   });
 });
 
@@ -104,19 +127,19 @@ describe("who the public pages think is reading", () => {
     server({ me: null });
     render(<PublicIndex />);
     expect(await screen.findByRole("link", { name: "Sign in with Google" })).toBeTruthy();
-    expect(screen.queryByRole("link", { name: "Back to Antares" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Back to chat" })).toBeNull();
   });
   it.each(["PENDING", "SUSPENDED", "ACTIVE"] as AccountState[])("an account (%s) is offered a way back, which is home", async (state) => {
     server({ me: state });
     render(<PublicIndex />);
-    const back = await screen.findByRole("link", { name: "Back to Antares" });
+    const back = await screen.findByRole("link", { name: "Back to chat" });
     expect(back.getAttribute("href")).toBe("/");
     expect(screen.queryByRole("link", { name: "Sign in with Google" })).toBeNull();
   });
   it("a post offers More posts, and a pending account gets no writing or own-post calls", async () => {
     const seen = server({ me: "PENDING" });
     render(<PublicPostPage slug="a-post" />);
-    expect(await screen.findByRole("link", { name: "Back to Antares" })).toBeTruthy();
+    expect(await screen.findByRole("link", { name: "Back to chat" })).toBeTruthy();
     expect((await screen.findByRole("link", { name: "More posts" })).getAttribute("href")).toBe("/b");
     expect(seen).not.toContain("/api/blog/posts");
     expect(seen).not.toContain("/api/blog/capabilities");
@@ -130,7 +153,7 @@ describe("who the public pages think is reading", () => {
   it("an approved reader without writing does not", async () => {
     const seen = server({ me: "ACTIVE", writing: false });
     render(<PublicIndex />);
-    await screen.findByRole("link", { name: "Back to Antares" });
+    await screen.findByRole("link", { name: "Back to chat" });
     await waitFor(() => expect(seen).toContain("/api/blog/capabilities"));
     expect(screen.queryByRole("link", { name: /My.*posts/ })).toBeNull();
   });
@@ -241,5 +264,39 @@ describe("finding a post", () => {
     render(<PublicIndex />);
     fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
     await screen.findByText("Nothing published yet");
+  });
+  it("does not repeat a generic introduction on the index", async () => {
+    server({ me: null, list: () => [] });
+    render(<PublicIndex />);
+    await screen.findByRole("heading", { name: "Writing from Antares users" });
+    expect(screen.queryByText(/live tables and charts/i)).toBeNull();
+  });
+});
+
+describe("a public post", () => {
+  const post = { title: "A post", summary: "", coverUrl: "", doc: { type: "doc", content: [] }, blocks: [], authorName: "A Writer", publishedAt: "2026-11-08T01:00:00Z" };
+  const route = (onPost: () => Response) => vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url === "/api/me") return json(401, {});
+    if (url.startsWith("/api/public/blog/posts/a-post")) return onPost();
+    return json(404, {});
+  });
+
+  it("offers a local retry when its read fails", async () => {
+    let n = 0;
+    vi.stubGlobal("fetch", route(() => (n++ === 0 ? json(500, {}) : json(200, post))));
+    render(<PublicPostPage slug="a-post" />);
+    await screen.findByText("We could not load this post");
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByRole("heading", { name: "A post" })).toBeTruthy();
+    expect(n).toBe(2);
+  });
+
+  it("puts the loaded article inside one main landmark", async () => {
+    vi.stubGlobal("fetch", route(() => json(200, post)));
+    render(<PublicPostPage slug="a-post" />);
+    const article = await screen.findByRole("article");
+    expect(article.closest("main")).toBeTruthy();
+    expect(document.querySelectorAll("main")).toHaveLength(1);
   });
 });

@@ -57,13 +57,16 @@ export function VirtualList<T>({ items, itemKey, render, footer, label, hasMore,
   // not on every scroll frame (#170: an O(n) pass per frame over the whole loaded history).
   const [heightsVersion, bump] = useState(0);
   const [viewport, setViewport] = useState(800);
-  const [following, setFollowing] = useState(true);
+  // Auto-follow is a separate intent from the Jump button: leaving the bottom even by 1px stops re-pinning,
+  // while the button appears only after the 24px threshold.
+  const follow = useRef(true);
+  const [showJump, setShowJump] = useState(false);
   // What the last positioning pass saw. The reader's place is always derived from
   // these (the previous layout) and the scroller's live scrollTop, never from the
   // last scroll *event*: a scroll event fires once per frame, so state taken from
   // it can be a frame stale when a render lands, and acting on it would undo the
   // reader's own scroll.
-  const placed = useRef<{ keys: readonly string[]; lay: Layout; scrollHeight: number; viewport: number } | null>(null);
+  const placed = useRef<{ keys: readonly string[]; lay: Layout; scrollHeight: number; scrollTop: number; viewport: number } | null>(null);
   const remeasured = useRef(false);
 
   const keys = useMemo(() => items.map(itemKey), [items, itemKey]);
@@ -124,20 +127,21 @@ export function VirtualList<T>({ items, itemKey, render, footer, label, hasMore,
     if (!el || remeasured.current) return; // heights just changed: this render's layout is stale, the next one decides
     setViewport((v) => (Math.abs(v - el.clientHeight) > 0.5 && el.clientHeight > 0 ? el.clientHeight : v));
     const prev = placed.current;
-    // Following the newest content: at the end last time (in last time's coordinates), or just opened.
-    const wasFollowing = prev === null || atBottom(el.scrollTop, prev.viewport, prev.scrollHeight);
+    // A scroll up before its event reached us (even inside the old 24px slack) is still a deliberate departure.
+    if (prev && el.scrollTop < prev.scrollTop - 0.5) follow.current = false;
+    if (prev && atBottom(el.scrollTop, el.clientHeight, el.scrollHeight, 1)) follow.current = true;
     // Only re-pin when the content or the viewport changed: a render caused by the reader's own scroll must not pull
     // them back, or the first pixels of a scroll up fight the snap until one frame jumps past the slack.
     const resized = prev === null || prev.scrollHeight !== el.scrollHeight || prev.viewport !== el.clientHeight;
-    if (wasFollowing) {
+    if (follow.current) {
       if (resized && el.scrollTop + el.clientHeight < el.scrollHeight - 0.5) el.scrollTop = el.scrollHeight;
-    } else {
+    } else if (prev) {
       const a = anchorAt(prev.keys, prev.lay, el.scrollTop);
       const y = a ? scrollTopFor(keys, lay, a) : null;
       if (y !== null && Math.abs(el.scrollTop - y) > 0.5) el.scrollTop = Math.max(0, y);
     }
-    placed.current = { keys, lay, scrollHeight: el.scrollHeight, viewport: el.clientHeight };
-    setFollowing(atBottom(el.scrollTop, el.clientHeight, el.scrollHeight));
+    placed.current = { keys, lay, scrollHeight: el.scrollHeight, scrollTop: el.scrollTop, viewport: el.clientHeight };
+    setShowJump(!follow.current && !atBottom(el.scrollTop, el.clientHeight, el.scrollHeight));
     setTop(el.scrollTop);
     maybeLoadMore();
   });
@@ -152,8 +156,9 @@ export function VirtualList<T>({ items, itemKey, render, footer, label, hasMore,
     if (i < 0) return;
     focused.current = token;
     el.scrollTop = Math.max(0, lay.offsets[i]);
-    placed.current = { keys, lay, scrollHeight: el.scrollHeight, viewport: el.clientHeight };
-    setFollowing(false);
+    placed.current = { keys, lay, scrollHeight: el.scrollHeight, scrollTop: el.scrollTop, viewport: el.clientHeight };
+    follow.current = atBottom(el.scrollTop, el.clientHeight, el.scrollHeight, 1);
+    setShowJump(!follow.current && !atBottom(el.scrollTop, el.clientHeight, el.scrollHeight));
     setTop(el.scrollTop);
   });
 
@@ -165,9 +170,11 @@ export function VirtualList<T>({ items, itemKey, render, footer, label, hasMore,
     if (!el || !inner || typeof ResizeObserver === "undefined") return;
     const ro = new ResizeObserver(() => {
       const prev = placed.current;
-      if (prev && atBottom(el.scrollTop, prev.viewport, prev.scrollHeight) && el.scrollTop + el.clientHeight < el.scrollHeight - 0.5) {
-        el.scrollTop = el.scrollHeight;
-        placed.current = { ...prev, scrollHeight: el.scrollHeight };
+      if (prev && follow.current) {
+        if (el.scrollTop < prev.scrollTop - 0.5) follow.current = false;
+        else if (el.scrollTop + el.clientHeight < el.scrollHeight - 0.5) el.scrollTop = el.scrollHeight;
+        placed.current = { ...prev, scrollHeight: el.scrollHeight, scrollTop: el.scrollTop };
+        setShowJump(!follow.current && !atBottom(el.scrollTop, el.clientHeight, el.scrollHeight));
       }
       // Heights depend on the width: when it changes, forget them all, so an item mounted later is measured afresh
       // rather than placed at the height it had at the old width.
@@ -186,7 +193,12 @@ export function VirtualList<T>({ items, itemKey, render, footer, label, hasMore,
   const onScroll = useCallback(() => {
     const el = scroller.current;
     if (!el) return;
-    setFollowing(atBottom(el.scrollTop, el.clientHeight, el.scrollHeight));
+    // Drop follow only on an upward move, never because content grew after our own pin but before its
+    // scroll event arrived; at the true bottom (1px rounding) follow resumes. Jump waits for 24px.
+    const prev = placed.current;
+    if (prev && el.scrollTop < prev.scrollTop - 0.5) follow.current = false;
+    else if (atBottom(el.scrollTop, el.clientHeight, el.scrollHeight, 1)) follow.current = true;
+    setShowJump(!follow.current && !atBottom(el.scrollTop, el.clientHeight, el.scrollHeight));
     setTop(el.scrollTop);
     maybeLoadMore();
   }, [maybeLoadMore]);
@@ -194,9 +206,10 @@ export function VirtualList<T>({ items, itemKey, render, footer, label, hasMore,
   const jumpToLatest = () => {
     const el = scroller.current;
     if (!el) return;
-    setFollowing(true);
+    follow.current = true;
+    setShowJump(false);
     el.scrollTop = el.scrollHeight;
-    placed.current = placed.current && { ...placed.current, scrollHeight: el.scrollHeight };
+    placed.current = placed.current && { ...placed.current, scrollHeight: el.scrollHeight, scrollTop: el.scrollTop };
   };
 
   return (
@@ -216,7 +229,7 @@ export function VirtualList<T>({ items, itemKey, render, footer, label, hasMore,
         <div style={{ height: total - lay.offsets[end] }} aria-hidden="true" />
         <div aria-live="polite">{footer}</div>
       </div>
-      {!following &&
+      {showJump &&
         (() => {
           // A small round arrow, as in other chat apps: the label is for assistive technology and the tooltip.
           const jump = <button type="button" data-icon="arrow-down" aria-label="Jump to latest" title="Jump to latest" onClick={jumpToLatest} />;

@@ -68,6 +68,53 @@ it("holds the reader's position when the viewport shrinks while scrolled up", ()
   expect(screen.getByRole("button", { name: "Jump to latest" })).toBeTruthy();
 });
 
+it("stops auto-follow on an upward scroll inside the 24px tolerance and shows Jump only past it", () => {
+  const { rerender } = render(<VirtualList {...props} footer="First" />);
+  const feed = screen.getByRole("feed");
+  feed.scrollTop = 790;
+  fireEvent.scroll(feed);
+  height = 1210;
+  rerender(<VirtualList {...props} footer="More" />);
+  expect(feed.scrollTop).toBe(790);
+  expect(screen.queryByRole("button", { name: "Jump to latest" })).toBeNull();
+  height = 1230;
+  rerender(<VirtualList {...props} footer="Even more" />);
+  expect(feed.scrollTop).toBe(790);
+  expect(screen.getByRole("button", { name: "Jump to latest" })).toBeTruthy();
+});
+
+it("stops auto-follow when the reader moved up before the scroll event and content grows", () => {
+  const { rerender } = render(<VirtualList {...props} footer="First" />);
+  const feed = screen.getByRole("feed");
+  feed.scrollTop = 790;
+  height = 1210;
+  rerender(<VirtualList {...props} footer="More" />);
+  expect(feed.scrollTop).toBe(790);
+  expect(screen.queryByRole("button", { name: "Jump to latest" })).toBeNull();
+});
+
+it("still follows when content grew after the pin and a late scroll event arrives at the pinned scrollTop", () => {
+  const { rerender } = render(<VirtualList {...props} footer="First" />);
+  const feed = screen.getByRole("feed");
+  expect(feed.scrollTop).toBe(800);
+  height = 1600;
+  fireEvent.scroll(feed); // a scroll event from the last pin, read before the next one
+  expect(screen.queryByRole("button", { name: "Jump to latest" })).toBeNull();
+  rerender(<VirtualList {...props} footer="More streaming text" />);
+  expect(feed.scrollTop).toBe(1200);
+  expect(screen.queryByRole("button", { name: "Jump to latest" })).toBeNull();
+});
+
+it("a 2px scroll up stops following and content growth does not re-pin", () => {
+  const { rerender } = render(<VirtualList {...props} footer="First" />);
+  const feed = screen.getByRole("feed");
+  feed.scrollTop = 798;
+  fireEvent.scroll(feed);
+  height = 1400;
+  rerender(<VirtualList {...props} footer="More" />);
+  expect(feed.scrollTop).toBe(798);
+});
+
 it("lets the reader scroll up from the bottom without snapping back", () => {
   render(<VirtualList {...props} footer="Done" />);
   const feed = screen.getByRole("feed");

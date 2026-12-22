@@ -114,12 +114,13 @@ export function layout(ctx: Ctx, runs: Run[], width: number, size: number, weigh
 export const gap = (h: number): Unit => ({ h, draw: () => {}, gap: true });
 
 /**
- * The blog post picture's colours (spec 002, research R4; drawn in the design file's "Blog share" page): a warm beige
- * background, a white card with a mint strip, pink for the mark and the bullets, cobalt for the "POST" sticker and the bar
- * under the title. All of them are colours of the Antares variable set, and the picture is always light.
+ * The blog post picture's colours (spec 002, research R4; drawn in the design file's "Blog share" page): warm paper
+ * closer to the chat picture, a white card with a quiet mint strip, pink for the mark and the bullets, cobalt for the
+ * "POST" sticker and the bar under the title. All of them are colours of the Antares variable set, and the picture is
+ * always light; the palette stays distinct from the chat picture's own.
  */
 export const BLOG_PALETTE: Palette = {
-  paper: "#e9e4d4",
+  paper: "#f3efe6",
   card: "#ffffff",
   ink: "#0b0b0b",
   ink2: "#4f4a40",
@@ -128,7 +129,7 @@ export const BLOG_PALETTE: Palette = {
   mark: "#ff6fae",
   peri: "#b3c1ff",
   tint: "#e6eaff",
-  mint: "#8ef0c0",
+  mint: "#dcece4",
   blush: "#ffb199",
   badge: "#ff6fae",
   badgeInk: "#0b0b0b",

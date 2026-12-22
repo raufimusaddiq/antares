@@ -117,6 +117,23 @@ describe("the actions menu", () => {
     const menu = openMenu("Talk");
     expect(within(menu).getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["Rename…", "Restore from archive", "Delete…"]);
   });
+
+  it("draws the row actions as an inline currentColor icon, not a text glyph", async () => {
+    await mount([chat("c1", "Talk")]);
+    const btn = trigger("Talk");
+    expect(btn.textContent?.trim()).toBe("");
+    expect(btn.querySelector("svg circle")).toBeTruthy();
+  });
+
+  it("keeps the pinned and delete-failed status apart from the truncating title", async () => {
+    const long = "A very long conversation title that must truncate";
+    await mount([chat("c1", long, { pinned: true, deleteFailed: true })]);
+    const link = document.querySelector("nav.side a.item")!;
+    expect(link.querySelector(".item-title")?.textContent).toBe(long);
+    const tags = link.querySelector(".item-tags");
+    expect(tags?.textContent).toContain("Pinned");
+    expect(tags?.textContent).toContain("Delete failed");
+  });
 });
 
 describe("rename", () => {
@@ -266,7 +283,7 @@ describe("delete", () => {
     // The list shows the server's flag after a failed delete.
     api.listChats.mockImplementation(() => Promise.resolve(ok({ chats: [chat("c1", "Keep me", { deleteFailed: true })], nextCursor: "" })));
     api.deleteChat.mockResolvedValue(ok({ deleted: true }));
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Try again" }));
     await waitFor(() => expect(rows()).toEqual([]));
     expect(api.deleteChat).toHaveBeenCalledTimes(2);
   });
@@ -426,6 +443,7 @@ describe("the page names itself", () => {
 
   it("names a new chat before it has a title", async () => {
     await mount([]);
-    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("New conversation");
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("What can I help with?");
   });
 });

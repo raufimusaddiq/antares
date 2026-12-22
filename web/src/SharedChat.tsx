@@ -38,14 +38,16 @@ function SharedBrand() {
  */
 export function SharedChat({ token }: { token: string }) {
   const [state, setState] = useState<Shared | "loading" | "gone" | "busy" | "error">("loading");
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     const ctl = new AbortController();
+    setState("loading");
     fetch(`/api/shared/${token}`, { credentials: "same-origin", headers: { Accept: "application/json" }, signal: ctl.signal })
       .then(async (r) => (r.status === 404 ? "gone" : r.status === 429 ? "busy" : r.ok ? (parseShared(await r.json()) ?? "error") : "error"))
       .catch(() => (ctl.signal.aborted ? "loading" : "error"))
       .then((s) => !ctl.signal.aborted && setState(s));
     return () => ctl.abort();
-  }, [token]);
+  }, [token, attempt]);
   useEffect(() => {
     document.title = typeof state === "object" ? `${state.title || "Shared chat"} · Antares` : "Shared chat · Antares";
   }, [state]);
@@ -58,16 +60,21 @@ export function SharedChat({ token }: { token: string }) {
       </main>
     );
   if (typeof state === "string") {
-    const [head, body] = {
-      gone: ["This link does not open", "The person who shared it may have stopped sharing, made a new link, or deleted the chat."],
-      busy: ["Too many people are reading shared chats", "Wait a minute, then reload the page."],
-      error: ["Could not load this chat", "Check your connection and reload the page."],
+    const { head, body, retry } = {
+      gone: { head: "This link does not open", body: "The person who shared it may have stopped sharing, made a new link, or deleted the chat.", retry: false },
+      busy: { head: "Too many people are reading shared chats", body: "Wait a minute, then try again.", retry: true },
+      error: { head: "Could not load this chat", body: "Check your connection and try again.", retry: true },
     }[state];
     return (
       <main className="shared">
         <SharedBrand />
         <h1>{head}</h1>
-        <p>{body}</p>
+        <p role={state === "gone" ? undefined : "alert"}>{body}</p>
+        {retry && (
+          <button type="button" className="quiet" onClick={() => setAttempt((n) => n + 1)}>
+            Try again
+          </button>
+        )}
         <p className="shared-foot label">
           <a href="/">Go to Antares</a>
         </p>

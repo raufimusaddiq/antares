@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { describeAdminCode } from "./adminApi";
 import { Forbidden, Loading, Problem, useLoad } from "./adminLoad";
 import { PURPOSES, PURPOSE_COPY, getModels, setBlocked, setDefaults, type ModelRow, type ModelsView, type Purpose } from "./adminModelsApi";
+import { grouped } from "./format";
 
 // Admin → Models (specs/004-admin-full-control): a switch per model (off = nobody can choose or use it), a default per purpose, and
 // what each model has been used for. The server decides what runs and whether a saved default still works; this screen only says so.
@@ -12,13 +13,11 @@ const WARNING: Record<string, string> = {
   off: "Switched off. The service default is in use.",
 };
 
-const num = (n: number) => new Intl.NumberFormat("en", { notation: n >= 1_000_000 ? "compact" : "standard", maximumFractionDigits: 1 }).format(n);
-
 /** The models a purpose can offer: the ones switched on and made for it, plus the saved choice, so the screen never shows a choice it is not making. */
 export function offersFor(view: ModelsView, p: Purpose): { id: string; label: string }[] {
   const out = view.models.filter((m) => m.on && m.purposes.includes(p)).map((m) => ({ id: m.id, label: m.name }));
   const cur = view.purposes[p].current;
-  if (cur && !out.some((o) => o.id === cur)) out.push({ id: cur, label: `${cur} (not offered now)` });
+  if (cur && !out.some((o) => o.id === cur)) out.push({ id: cur, label: cur });
   return out;
 }
 
@@ -49,6 +48,7 @@ function Defaults({ view, onSaved }: { view: ModelsView; onSaved: () => void }) 
         {PURPOSES.map((p) => {
           const st = view.purposes[p];
           const warn = WARNING[st.warning] ?? "";
+          const noteId = `default-${p}-note`;
           return (
             <div key={p} className="purpose-row">
               <div className="purpose-label">
@@ -58,13 +58,13 @@ function Defaults({ view, onSaved }: { view: ModelsView; onSaved: () => void }) 
               <select id={`default-${p}`} className={warn ? "invalid" : undefined} value={draft[p]} disabled={busy} onChange={(e) => setDraft((d) => ({ ...d, [p]: e.target.value }))}>
                 <option value="">Service default</option>
                 {offersFor(view, p).map((o) => (
-                  <option key={o.id} value={o.id}>
+                  <option key={o.id} value={o.id} aria-describedby={warn && o.id === st.current ? noteId : undefined}>
                     {o.label}
                   </option>
                 ))}
               </select>
-              <span className={warn ? "purpose-note warn" : "purpose-note"} role={warn ? "status" : undefined}>
-                {warn ? `⚠ ${warn}` : st.effective ? "In use" : "Service default in use"}
+              <span id={noteId} className={warn ? "purpose-note warn" : "purpose-note"} role={warn ? "status" : undefined}>
+                {warn || (st.effective ? "In use" : "Service default in use")}
               </span>
             </div>
           );
@@ -166,7 +166,7 @@ function ModelTable({ view, onChanged }: { view: ModelsView; onChanged: () => vo
                   </td>
                   <td role="cell">
                     <span className="cell-label">Last 30 days</span>
-                    {m.usage ? `${num(m.usage.calls)} calls · ${num(m.usage.tokens)} tokens` : "—"}
+                    {m.usage ? `${grouped(m.usage.calls)} calls · ${grouped(m.usage.tokens)} tokens` : "—"}
                   </td>
                   <td role="cell">
                     <span className="cell-label">For everyone</span>

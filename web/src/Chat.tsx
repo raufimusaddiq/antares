@@ -8,6 +8,8 @@ import {
   describeTurns,
   describeUsage,
   describeSpending,
+  describeHardLimits,
+  describeLimitNotice,
   reconcileSpending,
   parseRupiah,
   spendingFields,
@@ -16,6 +18,8 @@ import {
   describeGlance,
   GLANCE_TITLE,
   parseLimitInput,
+  MIN_BUDGET,
+  MAX_BUDGET,
   getChat,
   getMessages,
   getRun,
@@ -52,6 +56,7 @@ import { ChatNotesPanel } from "./ChatNotes";
 import { ExportChat } from "./ExportChat";
 import { ShareChat, ShareImageDialog } from "./ShareChat";
 import { SettingsDialog, SETTINGS_TABS, type SettingsTab } from "./SettingsDialog";
+import { useDrawerFocus, restoreDialogFocus, isVisible } from "./focus";
 import { OpenChatVisualize } from "./VisualizeToggle";
 import { fenceSelection, inFence, indentInFence, toggleList, wrapSelection, type Edit } from "./composerEdit";
 import { ImageStrip, useImageAttachments, type Attachment } from "./ImageAttachments";
@@ -63,6 +68,7 @@ import { VirtualList } from "./VirtualList";
 import { EVENT_NAMES, describeFolded, describeTool, isTerminal, newRun, parseEvent, reduce, runNotice, runStatus, type LiveRun, type RunEvent } from "./runState";
 import { RunStatus } from "./RunStatus";
 import { AntaresMark } from "./brand/AntaresMark";
+import { AntaresSky } from "./brand/AntaresSky";
 import { Recorder } from "./Recorder";
 import { watchKeyboard } from "./keyboard";
 import { Dictation } from "./Dictation";
@@ -73,7 +79,8 @@ import { forgetChatDrafts, loadDraft, matchTemplates, mergeTemplates, saveDraft,
 import { DraftNotice, sharedTextApplied, takeSharedText, useDraftSync, NO_HOLD, type SendHold } from "./DraftSync";
 import { listOwnTemplates, type OwnTemplate } from "./draftApi";
 import { Templates } from "./Templates";
-import { SharedQuotaMeter, useSharedQuota } from "./QuotaBar";
+import { grouped, rupiah } from "./format";
+import { Meter, NEARLY_SPENT, SharedQuotaMeter, useSharedQuota } from "./QuotaBar";
 import { chatIdFromPath, chatPath } from "./push";
 
 const MAX_INPUT = 32_000;
@@ -103,6 +110,45 @@ function runReducer(state: LiveRun | null, a: Action): LiveRun | null {
   }
 }
 
+/** The top bar says what the run is doing; only an idle (or completed) chat is Ready. */
+function topbarStatus(run: LiveRun | null): string {
+  if (!run || run.phase === "completed") return "Ready";
+  switch (run.phase) {
+    case "streaming":
+      return "Replying";
+    case "reconnecting":
+      return "Reconnecting";
+    case "disconnected":
+    case "detached":
+      return "Live updates disconnected";
+    case "failed":
+      return "Reply failed";
+    case "cancelled":
+      return "Reply cancelled";
+  }
+}
+
+/** Decorative strokes for the four built-in starter prompts only; personal templates stay plain. */
+function StarterGlyph({ id }: { id: string }) {
+  const paths: Record<string, ReactNode> = {
+    "s-compare": <path d="M4 8h14M14 4l4 4-4 4M20 16H6M10 12l-4 4 4 4" />,
+    "s-draft": (
+      <>
+        <path d="M4 20h4L18.5 9.5a2.121 2.121 0 0 0-3-3L5 17v3z" />
+        <path d="M13.5 7.5l3 3" />
+      </>
+    ),
+    "s-debug": <path d="M8 7l-5 5 5 5M16 7l5 5-5 5M14 4l-4 16" />,
+    "s-viz": <path d="M4 20V10M10 20V4M16 20v-7M3 20h18" />,
+  };
+  if (!paths[id]) return null;
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+      {paths[id]}
+    </svg>
+  );
+}
+
 /** The read of the next older page of a conversation. */
 type OlderPage = { kind: "idle" } | { kind: "loading" } | { kind: "failed"; message: string };
 
@@ -119,7 +165,7 @@ interface Pending {
 
 // ---- presentational pieces (no hooks: rendered to static markup in tests) -----
 
-export function RunView({ run, onCancel, onRetry, onReconnect }: { run: LiveRun; onCancel: () => void; onRetry: () => void; onReconnect: () => void }) {
+export function RunView({ run, onCancel, onRetry, onReconnect, retryLabel = "" }: { run: LiveRun; onCancel: () => void; onRetry: () => void; onReconnect: () => void; retryLabel?: string }) {
   const notice = runNotice(run);
   const live = run.phase === "streaming" || run.phase === "reconnecting";
   const disconnected = run.phase === "disconnected" || run.phase === "detached";
@@ -152,9 +198,9 @@ export function RunView({ run, onCancel, onRetry, onReconnect }: { run: LiveRun;
           {notice}
         </p>
       )}
-      {(run.phase === "failed" || run.phase === "cancelled") && (
+      {(run.phase === "failed" || run.phase === "cancelled") && retryLabel && (
         <button type="button" className="quiet" onClick={onRetry}>
-          Try again
+          {retryLabel}
         </button>
       )}
     </article>
@@ -253,7 +299,9 @@ export function TurnControls({
     <div className="turn-controls" role="group" aria-label="Turn controls" data-latest={latest ? "true" : undefined}>
       {copyText && (
         <button type="button" className="quiet" data-control="copy" data-icon="copy" onClick={() => void onCopy()}>
-          {copied === "copied" ? "Copied" : copied === "failed" ? "Copy failed" : "Copy"}
+          <span className={copied === "idle" ? "turn-copy-label" : undefined}>
+            {copied === "copied" ? "Copied" : copied === "failed" ? "Copy failed" : "Copy"}
+          </span>
         </button>
       )}
       {reuse && (
@@ -301,6 +349,8 @@ export interface TranscriptProps {
   /** The capability answer the turn controls read; null shows them disabled as unknown. */
   /** Bumped when the run's stream reports a prompt opened or closed; the prompts themselves come from the server. */
   promptTick?: number;
+  /** The queue sits after the run inside this scrollable transcript, in its own order. */
+  queue?: ReactNode;
   /** Puts an earlier message's text into the composer as a new message (the alternative to edit and regenerate). */
   onReuse?: (text: string) => void;
   onCancel: () => void;
@@ -327,12 +377,14 @@ export function Transcript(props: TranscriptProps) {
   // An assistant turn with no text and no tool calls has nothing to say: one is left where a step produced nothing,
   // and rendering it put an empty "Assistant" article in the list (and a second heading in the accessibility tree).
   const turns = useMemo(() => props.turns.filter((t) => t.role !== "assistant" || t.text.trim() !== "" || t.tools), [props.turns]);
-  const { pending, run, hasMore = false, loadingMore = false, olderError = "", onLoadMore = never, focusSeq = null, focusNonce = 0, jumpSlot = null, chatId, onReuse } = props;
+  const { pending, run, hasMore = false, loadingMore = false, olderError = "", onLoadMore = never, focusSeq = null, focusNonce = 0, jumpSlot = null, chatId, onReuse, queue } = props;
   // Compact: the controls sit on the newest turn of each role only, not on every message.
   const lastUser = turns.reduce((n, t) => (t.role === "user" ? t.seq : n), -1);
   const lastAssistant = turns.reduce((n, t) => (t.role === "assistant" ? t.seq : n), -1);
-  // "Ask again" reuses the question the newest answer replied to: the newest user turn before it.
+  // "Reuse question" reuses the question the newest answer replied to: the newest user turn before it.
   const askedText = turns.reduce((q, t) => (t.role === "user" && t.seq < lastAssistant ? t.text : q), "");
+  const retry = planRetry(turns);
+  const retryLabel = retry.kind === "send" ? "Resend message" : retry.kind === "redraft" ? "Return to draft" : "";
   // The picture of an answer carries the question just before it (#250), when that question is loaded.
   const [image, setImage] = useState<{ question: string; answer: string; seq: number; turnRef?: string } | null>(null);
   // A reply made of several messages (tool steps, then the answer) gets one picture: of its last message with text.
@@ -371,7 +423,7 @@ export function Transcript(props: TranscriptProps) {
         {chatId && t.role === "assistant" && (
           <TurnControls
             copyText={t.text.trim() ? t.text : undefined}
-            reuse={t.seq === lastAssistant && onReuse && askedText ? { label: "Ask again", onClick: () => onReuse(askedText) } : undefined}
+            reuse={t.seq === lastAssistant && onReuse && askedText ? { label: "Reuse question", onClick: () => onReuse(askedText) } : undefined}
             onImage={answers.has(t.seq) ? () => setImage({ question: questionOf.get(t.seq) ?? "", answer: t.text, seq: t.seq, turnRef: t.ref }) : undefined}
             latest={t.seq === lastAssistant}
           />
@@ -416,7 +468,8 @@ export function Transcript(props: TranscriptProps) {
         </article>
       )}
       {run && !isTerminal(run.phase) && <RunPrompts runId={run.runId} tick={props.promptTick ?? 0} />}
-      {run && <RunView run={run} onCancel={props.onCancel} onRetry={props.onRetry} onReconnect={props.onReconnect} />}
+      {run && <RunView run={run} onCancel={props.onCancel} onRetry={props.onRetry} onReconnect={props.onReconnect} retryLabel={retryLabel} />}
+      {queue}
     </>
   );
   return (
@@ -699,22 +752,24 @@ export function Composer(props: { value: string; busy: boolean; onChange: (v: st
         </div>
         <div className="composer-bar-right">
           {props.toolsRight}
-          {steer?.available && (
-            <button type="button" data-intent="steer" onClick={steer.onSteer} disabled={empty || blocked || steer.note === "sending"} aria-describedby="steer-note">
-              <span className="btn-label">Steer</span>
+          <div className="composer-send-group">
+            {steer?.available && (
+              <button type="button" data-intent="steer" onClick={steer.onSteer} disabled={empty || blocked || steer.note === "sending"} aria-describedby="steer-note">
+                <span className="btn-label">Steer</span>
+              </button>
+            )}
+            {queue && (
+              <button type="button" data-intent="queue" onClick={queue.onQueue} disabled={empty || blocked}>
+                <span className="btn-label">Queue</span>
+              </button>
+            )}
+            <button type="submit" disabled={empty || props.busy || blocked}>
+              <span className="btn-label">Send</span>
+              <svg className="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                <path d="M5 12h14M13 6l6 6-6 6" />
+              </svg>
             </button>
-          )}
-          {queue && (
-            <button type="button" data-intent="queue" onClick={queue.onQueue} disabled={empty || blocked}>
-              <span className="btn-label">Queue</span>
-            </button>
-          )}
-          <button type="submit" disabled={empty || props.busy || blocked}>
-            <span className="btn-label">Send</span>
-            <svg className="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-              <path d="M5 12h14M13 6l6 6-6 6" />
-            </svg>
-          </button>
+          </div>
         </div>
       </div>
       {blocked && (
@@ -738,7 +793,7 @@ export function Composer(props: { value: string; busy: boolean; onChange: (v: st
 
 // ---- the app --------------------------------------------------------------------
 
-export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onReadBlog, initialChatId = null, signOutError = "" }: { email: string; onSignOut: (everywhere?: boolean) => void; canAdmin?: boolean; onAdmin?: () => void; onBlog?: () => void; onReadBlog?: () => void; initialChatId?: string | null; signOutError?: string }) {
+export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onReadBlog, initialChatId = null, signOutBusy = false, signOutError = "" }: { email: string; onSignOut: (everywhere?: boolean) => void; canAdmin?: boolean; onAdmin?: () => void; onBlog?: () => void; onReadBlog?: () => void; initialChatId?: string | null; signOutBusy?: boolean; signOutError?: string }) {
   const quota = useSharedQuota(); // the plan quota every account shares (QuotaBar.tsx)
   const [chats, setChats] = useState<ChatSummary[]>([]);
   const [listState, setListState] = useState<"loading" | "ready" | "error">("loading");
@@ -802,34 +857,87 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
     }
   };
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const appRef = useRef<HTMLDivElement>(null);
   const drawerTriggerRef = useRef<HTMLButtonElement>(null);
+  const drawerCloseRef = useRef<HTMLButtonElement>(null);
+  const drawerReturnRef = useRef(false);
+  const focusComposerAfterDrawer = useRef(false);
   const closeDrawer = useCallback((refocus = false) => {
+    drawerReturnRef.current = refocus;
     setDrawerOpen(false);
-    if (refocus) drawerTriggerRef.current?.focus();
   }, []);
+  useDrawerFocus({ open: drawerOpen, root: appRef, close: drawerCloseRef, onClose: () => closeDrawer(true) });
   useEffect(() => {
-    if (!drawerOpen) return;
-    const onKey = (e: globalThis.KeyboardEvent) => {
-      if (e.key !== "Escape" || e.defaultPrevented) return;
-      closeDrawer(true);
-    };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [drawerOpen, closeDrawer]);
+    if (drawerOpen || !drawerReturnRef.current) return;
+    drawerReturnRef.current = false;
+    const opener = drawerTriggerRef.current;
+    if (opener && isVisible(opener)) opener.focus();
+  }, [drawerOpen]);
+  useEffect(() => {
+    if (drawerOpen || !focusComposerAfterDrawer.current) return;
+    focusComposerAfterDrawer.current = false;
+    document.getElementById("composer-input")?.focus();
+  }, [drawerOpen]);
   const [vizBusy, setVizBusy] = useState(false);
   const [vizError, setVizError] = useState("");
   useEffect(() => setVizError(""), [current]);
-  // Phone layout: keep the open conversation's chip in view in the sideways-scrolling strip.
+  // Phone drawer: reveal the open chat's link when the drawer opens or the chat changes, never on unrelated list updates.
   useEffect(() => {
-    document.querySelector<HTMLElement>(".side button.item.current")?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
-  }, [current, chats]);
+    document.querySelector<HTMLElement>(".side a.item[aria-current=\"page\"]")?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  }, [current, drawerOpen]);
   // The account actions live behind the Menu toggle at every width (rail footer on a wide screen, header on a phone); the
   // per-chat options are behind their toggle on a phone only. Both stay one tap away.
   const [menuOpen, setMenuOpen] = useState(false);
+  const menuToggleRef = useRef<HTMLButtonElement>(null);
+  const signOutAlertRef = useRef<HTMLParagraphElement>(null);
   const [settings, setSettings] = useState<SettingsTab | null>(() => settingsFromSearch(window.location.search));
+  useEffect(() => {
+    if (!signOutError || settings || (!menuOpen && !drawerOpen)) return;
+    signOutAlertRef.current?.scrollIntoView?.({ block: "nearest" });
+  }, [signOutError, menuOpen, drawerOpen, settings]);
   const settingsRef = useRef<SettingsTab | null>(settings);
   settingsRef.current = settings;
+  const settingsReturnRef = useRef<HTMLElement | null>(null);
+  const settingsWasOpen = useRef(settings !== null);
+  useEffect(() => {
+    if (settings !== null) {
+      settingsWasOpen.current = true;
+      return;
+    }
+    if (!settingsWasOpen.current) return;
+    settingsWasOpen.current = false;
+    const target = settingsReturnRef.current;
+    settingsReturnRef.current = null;
+    restoreDialogFocus(target, appRef.current);
+  }, [settings]);
   const [moreOpen, setMoreOpen] = useState(false);
+  const extrasRef = useRef<HTMLDivElement>(null);
+  const extrasToggleRef = useRef<HTMLButtonElement>(null);
+  const focusExtrasRef = useRef(false);
+  const toggleExtras = () => {
+    const next = !moreOpen;
+    focusExtrasRef.current = next;
+    setMoreOpen(next);
+  };
+  useEffect(() => {
+    if (!moreOpen || !focusExtrasRef.current) return;
+    focusExtrasRef.current = false;
+    const first = [...(extrasRef.current?.querySelectorAll<HTMLElement>('button:not(:disabled), a[href], summary, input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])') ?? [])].find(isVisible);
+    first?.focus();
+  }, [moreOpen]);
+  useEffect(() => {
+    if (!moreOpen) return;
+    const onEsc = (e: globalThis.KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      const target = e.target as Node | null;
+      if (!extrasRef.current?.contains(target) && target !== extrasToggleRef.current) return;
+      e.preventDefault();
+      setMoreOpen(false);
+      extrasToggleRef.current?.focus();
+    };
+    document.addEventListener("keydown", onEsc);
+    return () => document.removeEventListener("keydown", onEsc);
+  }, [moreOpen]);
   const [jumpSlot, setJumpSlot] = useState<HTMLElement | null>(null);
   useEffect(() => {
     if (!menuOpen) return;
@@ -1207,9 +1315,10 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
     }
     setDraftModel(null);
     setBanner("");
+    if (drawerOpen) focusComposerAfterDrawer.current = true;
     setDrawerOpen(false);
-    focusComposer();
-  }, [detach, discardImages, writeUrl]);
+    if (!drawerOpen) focusComposer();
+  }, [detach, discardImages, writeUrl, drawerOpen]);
 
   const submit = useCallback(
     async (input: string, key: string, hold: SendHold, images: AttachmentRef[] = []) => {
@@ -1321,22 +1430,63 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
   // A disconnected run still occupies the chat: reconnect or cancel it first.
   const busy = pending !== null || (run !== null && !isTerminal(run.phase));
 
-  // Usage is read from the server whenever the chat changes or a reply ends. A failed read shows nothing, never a number.
-  const [usage, setUsage] = useState<ChatUsage | null>(null);
-  // A reached token limit opens the options once (the notice is in them); after that the toggle owns the state, so they can be closed.
-  const budgetReached = usage?.budget.reached === true || usage?.spending?.hardReached === true;
+  // Usage is read whenever the chat changes or a reply ends. Keep the last figures and state a failed read in place
+  // with Retry instead of dropping the section; a write that saved followed by a failed read is named as such.
+  const [usageData, setUsageData] = useState<{ chat: string; value: ChatUsage } | null>(null);
+  const [usageError, setUsageError] = useState<{ chat: string; message: string; afterWrite: boolean } | null>(null);
+  const [usageLoading, setUsageLoading] = useState<string | null>(null);
+  const usage = usageData?.chat === current ? usageData.value : null;
+  const usageErr = usageError?.chat === current ? usageError : null;
+  const usageBusy = usageLoading === current;
+  const usageSeq = useRef(0);
+  const usageDetailsRef = useRef<HTMLDetailsElement>(null);
+  const loadUsage = useCallback(async (afterWrite = false): Promise<boolean> => {
+    const chat = currentRef.current;
+    if (!chat) return false;
+    const mine = ++usageSeq.current;
+    setUsageLoading(chat);
+    const r = await getUsage(chat);
+    if (mine !== usageSeq.current || currentRef.current !== chat) return false;
+    setUsageLoading((cur) => (cur === chat ? null : cur));
+    if (r.ok) {
+      setUsageData({ chat, value: r.value });
+      setUsageError(null);
+      return true;
+    }
+    setUsageError({ chat, message: describeCode(r.code), afterWrite });
+    return false;
+  }, []);
   useEffect(() => {
-    if (budgetReached) setMoreOpen(true);
-  }, [budgetReached]);
+    usageSeq.current += 1;
+    setUsageData(null);
+    setUsageError(null);
+    setUsageLoading(null);
+  }, [current]);
   useEffect(() => {
-    setUsage(null);
-    if (!current || busy) return;
-    let live = true;
-    void getUsage(current).then((r) => live && setUsage(r.ok ? r.value : null));
+    if (!current || busy) {
+      usageSeq.current += 1;
+      setUsageLoading(null);
+      return;
+    }
+    void loadUsage();
     return () => {
-      live = false;
+      usageSeq.current += 1;
     };
-  }, [current, busy]);
+  }, [current, busy, loadUsage]);
+  const tokenReached = usage?.budget.reached === true;
+  const dailyHard = usage?.spending?.hardReached === true;
+  const hardPrev = useRef({ chat: current, token: false, daily: false });
+  useEffect(() => {
+    const prev = hardPrev.current;
+    const fresh = (tokenReached && (!prev.token || prev.chat !== current)) || (dailyHard && (!prev.daily || prev.chat !== current));
+    hardPrev.current = { chat: current, token: tokenReached, daily: dailyHard };
+    if (!fresh) return;
+    setMoreOpen(true);
+    if (usageDetailsRef.current) usageDetailsRef.current.open = true;
+  }, [current, tokenReached, dailyHard]);
+  useEffect(() => {
+    if (usageErr && usageDetailsRef.current) usageDetailsRef.current.open = true;
+  }, [usageErr]);
 
   // The model picker is offered only when discovery confirms models (capability "models"); a failed
   // or unreadable discovery offers nothing.
@@ -1414,13 +1564,13 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
   // Settings is a place in the address, so a section can be linked; closing returns to the chat's own address.
   // The dialog is an overlay, not a page: it takes over the current entry instead of adding one to history.
   const openSettings = (tab: SettingsTab) => {
+    settingsReturnRef.current = menuToggleRef.current;
     setSettings(tab);
     writeUrl(window.location.pathname, "replace", tab);
   };
   const closeSettings = () => {
     setSettings(null);
     writeUrl(window.location.pathname, "replace", null);
-    document.querySelector<HTMLElement>(".bar-toggle")?.focus();
   };
   const chooseSettingsTab = (tab: SettingsTab) => {
     setSettings(tab);
@@ -1632,13 +1782,218 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
       });
   };
   const toggleQuickVisualize = () => toggleVisualize(current ? !activeChatSummary?.visualize : !draftVisualize);
+  const hardText = usage ? describeHardLimits(usage) : "";
+  const usageSummary = hardText || (usage?.spending?.warnings.length ? `Spending warning: ${usage.spending.warnings.join(" and ")} limit reached` : "Usage details and limits");
+  const limitNotice = usage ? describeLimitNotice(usage) : "";
+  const extrasPanel = (
+          <div id="chat-extras" ref={extrasRef} className={moreOpen ? "extras open" : "extras"}>
+            <div className="chat-actions-slot" ref={setActionsSlot} />
+            {current !== null && <ExportChat chatId={current} title={chats.find((c) => c.id === current)?.title ?? openTitle.current} />}
+            {current !== null && <ShareChat chatId={current} />}
+            {current !== null && <ChatNotesPanel chatId={current} />}
+            {(usage || usageErr) && (
+              <details ref={usageDetailsRef} className="usage">
+                <summary>{usageSummary}</summary>
+                {usageErr && (
+                  <p role="alert">
+                    {usageErr.afterWrite ? "Saved, but usage could not be read back" : "Could not read usage"}: {usageErr.message}{" "}
+                    <button type="button" className="quiet" disabled={usageBusy} onClick={() => void loadUsage(usageErr.afterWrite)}>
+                      {usageBusy ? "Reading…" : "Try again"}
+                    </button>
+                  </p>
+                )}
+                {usage && (
+                  <>
+                    <ul>
+                      {[...describeUsage(usage), ...(usage.spending ? describeSpending(usage.spending) : [])].map((l) => (
+                        <li key={l}>{l}</li>
+                      ))}
+                    </ul>
+                    <UsageMeters usage={usage} />
+                    {usage.turns.length > 0 && (
+                      <details>
+                        <summary>Per reply{usage.turnsTruncated ? " (newest 100)" : ""}</summary>
+                        <ul>
+                          {describeTurns(usage).map((l) => (
+                            <li key={l}>{l}</li>
+                          ))}
+                        </ul>
+                      </details>
+                    )}
+                    <BudgetForm limit={usage.budget.limit} onSaved={() => loadUsage(true)} />
+                    {usage.spending && <SpendingForm spending={usage.spending} onSaved={() => loadUsage(true)} />}
+                  </>
+                )}
+              </details>
+            )}
+            {/* A new, still blank chat is real and listed: its toggle shows, so the first message can ask for visuals. */}
+            {current ? (
+              <OpenChatVisualize
+                chat={activeChatSummary}
+                busy={vizBusy}
+                error={moreOpen ? vizError : ""}
+                onToggle={toggleVisualize}
+              />
+            ) : (
+              // No chat exists yet: the choice is held here and saved into the chat the first message creates.
+              <label className="visualize-toggle">
+                <input type="checkbox" checked={draftVisualize} onChange={(e) => setDraftVisualize(e.target.checked)} />{" "}
+                Visualize: charts, tables and cards in replies (this chat, from its first message)
+              </label>
+            )}
+            <div className="extras-row" role="group" aria-label="Voice">
+              <Dictation onText={(t) => onDraft(draft.trim() === "" ? t : `${draft.replace(/\s*$/, "")} ${t}`)} />
+              <Recorder />
+            </div>
+            <Templates own={ownTemplates} onChange={setOwnTemplates} />
+            <p className="label extras-foot" data-policy="drafts">
+              Unsent text is kept on this device until you sign out or your session ends, and text older than 7 days is cleared the next time you open Antares. Your account keeps a copy for your other devices.
+            </p>
+          </div>
+  );
+  const composer = (
+          <Composer
+            value={draft}
+            busy={busy}
+            onChange={onDraft}
+            onSubmit={onSubmit}
+            queue={busy && current && run !== null && !isTerminal(run.phase) ? { failure: queueFailure, onQueue } : undefined}
+            steer={canSteer || steerShown ? { available: canSteer, note: steerShown ? steer.note : null, failure: steerShown ? steer.failure : "", onSteer } : undefined}
+            templates={mergeTemplates(ownTemplates)}
+            visualize={
+              current
+                ? activeChatSummary
+                  ? { on: activeChatSummary.visualize, busy: vizBusy, onToggle: toggleQuickVisualize }
+                  : undefined
+                : { on: draftVisualize, onToggle: toggleQuickVisualize }
+            }
+            toolsLeft={
+              <button ref={extrasToggleRef} type="button" className="quiet extras-toggle" data-icon="chevron" aria-expanded={moreOpen} aria-controls="chat-extras" onClick={toggleExtras}>
+                Options
+              </button>
+            }
+            toolsRight={
+              offers(inventory, "models") ? (
+                <ModelPicker
+                  chatId={current}
+                  disabled={busy}
+                  draftChoice={draftModel}
+                  onDraftChange={setDraftModel}
+                  reloadTick={modelReloadTick}
+                  onChanged={() => setModelTick((n) => n + 1)}
+                />
+              ) : undefined
+            }
+            images={{
+              available: imageInput?.available === true,
+              reason: imageInput ? imageInput.reason : current ? "CATALOGUE_UNAVAILABLE" : "NO_CHAT",
+              items: att.items,
+              notice: att.notice,
+              pending: att.pending,
+              onFiles: att.add,
+              onRemove: att.remove,
+              onRetry: att.retry,
+            }}
+          />
+  );
+  const builtInStarters = ownTemplates.length === 0;
+  const startersList = (
+        <ul className="starters" aria-label={ownTemplates.length > 0 ? "Your templates" : "Starter prompts"}>
+          {(ownTemplates.length > 0
+            ? ownTemplates.slice(0, 4).map((t) => ({ id: t.id, name: t.name, body: t.body }))
+            : [
+                { id: "s-compare", name: "Compare options", body: "Compare the trade-offs, performance, and cost of " },
+                { id: "s-draft", name: "Tighten a draft", body: "Tighten and improve the clarity of this draft:\n\n" },
+                { id: "s-debug", name: "Debug code", body: "Help me find and fix the bug in this code:\n\n" },
+                { id: "s-viz", name: "Visualize data", body: "Summarize the key findings and show a clear comparison table:\n\n" },
+              ]
+          ).map((t) => (
+            <li key={t.id}>
+              <button type="button" className="quiet" onClick={() => reuseText(t.body)}>
+                {builtInStarters && <StarterGlyph id={t.id} />}
+                {t.name}
+              </button>
+            </li>
+          ))}
+        </ul>
+  );
+  const limitMeta = (
+    <>
+          {limitNotice && (
+            <p className="limit-notice" role="status">
+              {limitNotice}
+            </p>
+          )}
+          {(usage || (current && inventoryFailed)) && (
+            <div className="composer-meta">
+              {current && inventoryFailed && (
+                <p role="status">
+                  Could not check which models are available.{" "}
+                  <button type="button" onClick={() => setInventoryTick((n) => n + 1)}>Retry model check</button>
+                </p>
+              )}
+              {usage && (
+                <button type="button" className="quiet" data-chip="usage" title={GLANCE_TITLE} aria-controls="chat-extras" aria-expanded={moreOpen} onClick={() => setMoreOpen((o) => !o)}>
+                  {describeGlance(usage)}
+                </button>
+              )}
+            </div>
+          )}
+    </>
+  );
+  const transcriptBlock = (
+    <>
+          <ReplyContext.Provider value={addToDraft}>
+          <Transcript
+            key={current ?? "new"}
+            chatId={current ?? undefined}
+            onReuse={reuseText}
+            turns={turns}
+            pending={pending}
+            run={run}
+            promptTick={promptTick}
+            queue={current !== null ? <QueuePanel chatId={current} busy={busy} tick={queueTick} onSent={onQueueSent} onQueue={(q) => (queueRef.current = q)} /> : undefined}
+            hasMore={cursor !== ""}
+            loadingMore={loadingOlder}
+            olderError={olderError}
+            onLoadMore={() => void loadOlder()}
+            focusNonce={focus?.nonce ?? 0}
+            jumpSlot={jumpSlot}
+            focusSeq={focus && focus.chat === current && reachOf(turns, cursor, focus.seq) === "held" ? focus.seq : null}
+            onCancel={onCancel}
+            onRetry={() => {
+              // Text and images come from the same turn of this chat (see retry.ts); never from state left by another send.
+              const plan = planRetry(turns);
+              if (plan.kind === "send") void submit(plan.text, newIdempotencyKey(), NO_HOLD, plan.images); // a re-ask of an earlier message, not the draft
+              else if (plan.kind === "redraft") {
+                onDraft(draft.trim() === "" ? plan.text : `${draft.replace(/\s*$/, "")}\n\n${plan.text}`);
+                setBanner(plan.why);
+              }
+            }}
+            onReconnect={() => {
+              if (run && current) {
+                attempts.current = 0;
+                attach(run.runId, current);
+              }
+            }}
+            onResend={() => {
+              if (!pending) return;
+              // A resend gets its own hold on the same draft (the first was released when the send was refused).
+              void submit(pending.input, pending.key, pending.hold.again(), pending.images ?? []);
+            }}
+          />
+          </ReplyContext.Provider>
+          <span className="jump-slot" ref={setJumpSlot} />
+    </>
+  );
   return (
     <div
+      ref={appRef}
       className="chat-app"
       data-sidebar={sidebarCollapsed ? "collapsed" : undefined}
       data-drawer={drawerOpen ? "open" : undefined}
     >
-      <div className="drawer-scrim" aria-hidden="true" onClick={() => closeDrawer(false)} />
+      <div className="drawer-scrim" aria-hidden="true" onClick={() => closeDrawer(true)} />
       <header
         className="bar"
         onKeyDown={(e) => {
@@ -1646,6 +2001,7 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
             e.preventDefault();
             e.stopPropagation();
             setMenuOpen(false);
+            menuToggleRef.current?.focus();
           }
         }}
       >
@@ -1667,6 +2023,7 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
             </svg>
           </button>
           <button
+            ref={drawerCloseRef}
             type="button"
             className="quiet mobile-drawer-close"
             aria-label="Close sidebar"
@@ -1684,7 +2041,7 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
           {/* Desktop: above the account line. On a phone it moves into the menu (only one is ever displayed). */}
           <SharedQuotaMeter quota={quota} className="quota-side" />
           <span className="who-am-i">{email}</span>
-          <button type="button" className="quiet bar-toggle" data-icon="chevron" aria-expanded={menuOpen} aria-controls="bar-actions" onClick={() => setMenuOpen((o) => !o)}>
+          <button ref={menuToggleRef} type="button" className="quiet bar-toggle" data-icon="chevron" aria-expanded={menuOpen} aria-controls="bar-actions" onClick={() => setMenuOpen((o) => !o)}>
             Menu
           </button>
           <div id="bar-actions" className={menuOpen ? "bar-actions open" : "bar-actions"}>
@@ -1707,15 +2064,16 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
                 Admin
               </button>
             )}
-            <button type="button" className="quiet" data-icon="logout" onClick={() => onSignOut()}>
-              Sign out
+            <button type="button" className="quiet" data-icon="logout" disabled={signOutBusy} aria-busy={signOutBusy || undefined} onClick={() => onSignOut()}>
+              {signOutBusy ? "Signing out…" : "Sign out"}
             </button>
-            {signOutError && <p role="alert">{signOutError}</p>}
+            {signOutError && !settingsTab && menuOpen && <p ref={signOutAlertRef} className="notice" role="alert">{signOutError}</p>}
           </div>
         </div>
       </header>
-      {settingsTab && <SettingsDialog tab={settingsTab} jobs={jobsTab} onClose={closeSettings} onTab={chooseSettingsTab} onSignOutEverywhere={() => onSignOut(true)} signOutError={signOutError} />}
+      {settingsTab && <SettingsDialog tab={settingsTab} jobs={jobsTab} onClose={closeSettings} onTab={chooseSettingsTab} onSignOutEverywhere={() => onSignOut(true)} signOutBusy={signOutBusy} signOutError={signOutError} />}
       <nav id="chat-rail" className="side" aria-label="Conversations">
+        {signOutError && !settingsTab && !menuOpen && drawerOpen && <p ref={signOutAlertRef} className="notice" role="alert">{signOutError}</p>}
         <button type="button" data-icon="plus" onClick={() => void startChat()}>
           New chat
         </button>
@@ -1766,15 +2124,15 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
           }
         />
       </nav>
-      <main className={empty ? "pane empty" : "pane"}>
+      <main className={empty ? "pane empty chat-home" : "pane"} inert={drawerOpen}>
         <div className="chat-topbar">
           <div className="chat-topbar-left">
             <button
               ref={drawerTriggerRef}
               type="button"
               className="quiet mobile-drawer-open"
-              aria-label="Open sidebar"
-              title="Open sidebar"
+              aria-label={empty ? "Chats — open sidebar" : "Open sidebar"}
+              title={empty ? "Chats — open sidebar" : "Open sidebar"}
               aria-expanded={drawerOpen}
               aria-controls="chat-rail"
               onClick={() => setDrawerOpen(true)}
@@ -1782,6 +2140,7 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
               <svg className="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
                 <path d="M4 6h16M4 12h16M4 18h16" />
               </svg>
+              {empty && <span className="btn-label">Chats</span>}
             </button>
             {sidebarCollapsed && (
               <button
@@ -1799,22 +2158,25 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
                 </svg>
               </button>
             )}
-            <h1 className="chat-topbar-title">{currentTitle}</h1>
+            {!empty && <h1 className="chat-topbar-title">{currentTitle}</h1>}
           </div>
           <div className="chat-topbar-actions">
-            <span className="chat-topbar-status" aria-hidden="true">
-              {run !== null && !isTerminal(run.phase) ? "Replying" : "Ready"}
-            </span>
+            {(!empty || topbarStatus(run) !== "Ready") && (
+              <span className="chat-topbar-status" aria-hidden="true" data-phase={run?.phase ?? "idle"}>
+                {topbarStatus(run)}
+              </span>
+            )}
             <button
               type="button"
               className="quiet mobile-new-chat"
-              aria-label="Start new chat"
+              aria-label={empty ? "New chat" : "Start new chat"}
               title="New chat"
               onClick={() => void startChat()}
             >
               <svg className="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
                 <path d="M12 5v14M5 12h14" />
               </svg>
+              {empty && <span className="btn-label">New chat</span>}
             </button>
           </div>
         </div>
@@ -1823,207 +2185,59 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
             {banner}
           </p>
         )}
+        {signOutError && !settingsTab && !menuOpen && !drawerOpen && <p className="notice" role="alert">{signOutError}</p>}
         {turnsError && (
           <p className="notice" role="alert">
             History unavailable: {turnsError}
           </p>
         )}
-        {empty && (
-          <div className="hero">
-            <span className="hero-tag" aria-hidden="true">
-              <AntaresMark size={24} />
-            </span>
-            <h2 className="hero-title">What can I help you with?</h2>
-            <p className="hero-text">Start a conversation below.</p>
-            <ul className="starters" aria-label={ownTemplates.length > 0 ? "Your templates" : "Starter prompts"}>
-              {(ownTemplates.length > 0
-                ? ownTemplates.map((t) => ({ id: t.id, name: t.name, body: t.body }))
-                : [
-                    { id: "s-compare", name: "Compare technical options", body: "Compare the trade-offs, performance, and cost of " },
-                    { id: "s-draft", name: "Draft & tighten writing", body: "Tighten and improve the clarity of this draft:\n\n" },
-                    { id: "s-debug", name: "Debug code or SQL", body: "Help me find and fix the bug in this code:\n\n" },
-                    { id: "s-viz", name: "Summarize & visualize data", body: "Summarize the key findings and show a clear comparison table:\n\n" },
-                  ]
-              ).map((t) => (
-                <li key={t.id}>
-                  <button type="button" className="quiet" onClick={() => reuseText(t.body)}>
-                    {t.name}
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </div>
-        )}
-        <ReplyContext.Provider value={addToDraft}>
-        <Transcript
-          key={current ?? "new"}
-          chatId={current ?? undefined}
-          onReuse={reuseText}
-          turns={turns}
-          pending={pending}
-          run={run}
-          promptTick={promptTick}
-          hasMore={cursor !== ""}
-          loadingMore={loadingOlder}
-          olderError={olderError}
-          onLoadMore={() => void loadOlder()}
-          focusNonce={focus?.nonce ?? 0}
-          jumpSlot={jumpSlot}
-          focusSeq={focus && focus.chat === current && reachOf(turns, cursor, focus.seq) === "held" ? focus.seq : null}
-          onCancel={onCancel}
-          onRetry={() => {
-            // Text and images come from the same turn of this chat (see retry.ts); never from state left by another send.
-            const plan = planRetry(turns);
-            if (plan.kind === "send") void submit(plan.text, newIdempotencyKey(), NO_HOLD, plan.images); // a re-ask of an earlier message, not the draft
-            else if (plan.kind === "redraft") {
-              onDraft(draft.trim() === "" ? plan.text : `${draft.replace(/\s*$/, "")}\n\n${plan.text}`);
-              setBanner(plan.why);
-            }
-          }}
-          onReconnect={() => {
-            if (run && current) {
-              attempts.current = 0;
-              attach(run.runId, current);
-            }
-          }}
-          onResend={() => {
-            if (!pending) return;
-            // A resend gets its own hold on the same draft (the first was released when the send was refused).
-            void submit(pending.input, pending.key, pending.hold.again(), pending.images ?? []);
-          }}
-        />
-        </ReplyContext.Provider>
-        <span className="jump-slot" ref={setJumpSlot} />
-        <div id="chat-extras" className={moreOpen ? "extras open" : "extras"}>
-          <div className="chat-actions-slot" ref={setActionsSlot} />
-          {current !== null && <ExportChat chatId={current} title={chats.find((c) => c.id === current)?.title ?? openTitle.current} />}
-          {current !== null && <ShareChat chatId={current} />}
-          {current !== null && <ChatNotesPanel chatId={current} />}
-          {usage && (
-            <details className="usage" open={usage.budget.reached}>
-              <summary>{usage.budget.reached ? "Token limit reached" : usage.spending?.hardReached ? "Daily spending limit reached" : usage.spending?.warnings.length ? "Usage: spending warning reached" : "Usage details and limits"}</summary>
-              <ul>
-                {[...describeUsage(usage), ...(usage.spending ? describeSpending(usage.spending) : [])].map((l) => (
-                  <li key={l}>{l}</li>
-                ))}
-              </ul>
-              {usage.turns.length > 0 && (
-                <details>
-                  <summary>Per reply{usage.turnsTruncated ? " (newest 100)" : ""}</summary>
-                  <ul>
-                    {describeTurns(usage).map((l) => (
-                      <li key={l}>{l}</li>
-                    ))}
-                  </ul>
-                </details>
-              )}
-              <BudgetForm
-                limit={usage.budget.limit}
-                onSaved={() => current && void getUsage(current).then((r) => setUsage(r.ok ? r.value : null))}
-              />
-              {usage.spending && (
-                <SpendingForm spending={usage.spending} onSaved={() => current && void getUsage(current).then((r) => setUsage(r.ok ? r.value : null))} />
-              )}
-            </details>
+        <div className={empty ? "write" : "conversation"}>
+          {empty && (
+            <>
+              <AntaresSky className="sky" />
+              <h1>What can I help with?</h1>
+            </>
           )}
-          {/* A new, still blank chat is real and listed: its toggle shows, so the first message can ask for visuals. */}
-          {current ? (
-            <OpenChatVisualize
-              chat={activeChatSummary}
-              busy={vizBusy}
-              error={moreOpen ? vizError : ""}
-              onToggle={toggleVisualize}
-            />
-          ) : (
-            // No chat exists yet: the choice is held here and saved into the chat the first message creates.
-            <label className="visualize-toggle">
-              <input type="checkbox" checked={draftVisualize} onChange={(e) => setDraftVisualize(e.target.checked)} />{" "}
-              Visualize: charts, tables and cards in replies (this chat, from its first message)
-            </label>
-          )}
-          <div className="extras-row" role="group" aria-label="Voice">
-            <Dictation onText={(t) => onDraft(draft.trim() === "" ? t : `${draft.replace(/\s*$/, "")} ${t}`)} />
-            <Recorder />
-          </div>
-          <Templates own={ownTemplates} onChange={setOwnTemplates} />
-          <p className="label extras-foot" data-policy="drafts">
-            Unsent text is kept on this device until you sign out or your session ends, and text older than 7 days is cleared the next time you open Antares. Your account keeps a copy for your other devices.
-          </p>
+          {!empty && transcriptBlock}
+          {extrasPanel}
+          <DraftNotice sync={sync} />
+          {composer}
+          {empty && startersList}
+          {limitMeta}
         </div>
-        {current !== null && (
-          <QueuePanel chatId={current} busy={busy} tick={queueTick} onSent={onQueueSent} onQueue={(q) => (queueRef.current = q)} />
-        )}
-        <DraftNotice sync={sync} />
-        <Composer
-          value={draft}
-          busy={busy}
-          onChange={onDraft}
-          onSubmit={onSubmit}
-          queue={busy && current && run !== null && !isTerminal(run.phase) ? { failure: queueFailure, onQueue } : undefined}
-          steer={canSteer || steerShown ? { available: canSteer, note: steerShown ? steer.note : null, failure: steerShown ? steer.failure : "", onSteer } : undefined}
-          templates={mergeTemplates(ownTemplates)}
-          visualize={
-            current
-              ? activeChatSummary
-                ? { on: activeChatSummary.visualize, busy: vizBusy, onToggle: toggleQuickVisualize }
-                : undefined
-              : { on: draftVisualize, onToggle: toggleQuickVisualize }
-          }
-          toolsLeft={
-            <button type="button" className="quiet extras-toggle" data-icon="chevron" aria-expanded={moreOpen} aria-controls="chat-extras" onClick={() => setMoreOpen((o) => !o)}>
-              {budgetReached && !moreOpen ? "Options · token limit reached" : "Options"}
-            </button>
-          }
-          toolsRight={
-            offers(inventory, "models") ? (
-              <ModelPicker
-                chatId={current}
-                disabled={busy}
-                draftChoice={draftModel}
-                onDraftChange={setDraftModel}
-                reloadTick={modelReloadTick}
-                onChanged={() => setModelTick((n) => n + 1)}
-              />
-            ) : undefined
-          }
-          images={{
-            available: imageInput?.available === true,
-            reason: imageInput ? imageInput.reason : current ? "CATALOGUE_UNAVAILABLE" : "NO_CHAT",
-            items: att.items,
-            notice: att.notice,
-            pending: att.pending,
-            onFiles: att.add,
-            onRemove: att.remove,
-            onRetry: att.retry,
-          }}
-        />
-        {(usage || (current && inventoryFailed)) && (
-          <div className="composer-meta">
-            {current && inventoryFailed && (
-              <p role="status">
-                Could not check which models are available.{" "}
-                <button type="button" onClick={() => setInventoryTick((n) => n + 1)}>Retry model check</button>
-              </p>
-            )}
-            {usage && (
-              <button type="button" className="quiet" data-chip="usage" title={GLANCE_TITLE} aria-controls="chat-extras" aria-expanded={moreOpen} onClick={() => setMoreOpen((o) => !o)}>
-                {describeGlance(usage)}
-              </button>
-            )}
-            {usage?.spending && (usage.spending.warnings.length > 0 || usage.spending.hardReached) && (
-              <span className="sr" role="status">
-                {usage.spending.hardReached ? "The daily spending limit is reached: new messages are refused." : `Spending warning: the ${usage.spending.warnings.join(" and ")} warning is reached. Messages still go through.`}
-              </span>
-            )}
-          </div>
-        )}
       </main>
     </div>
   );
 }
 
+/** Known ratios as 6px labelled meters; unknown or unset denominators have no bar. */
+function UsageMeters({ usage }: { usage: ChatUsage }) {
+  const { budget, carriedTokens, windowTokens, spending } = usage;
+  const rows: ReactNode[] = [];
+  if (budget.limit !== null && budget.used !== null && budget.limit > 0) {
+    const ratio = budget.used / budget.limit;
+    rows.push(<Meter key="budget" label="Token limit across all chats" ratio={ratio} note={`${grouped(budget.used)} of ${grouped(budget.limit)} tokens`} nearly={budget.reached || ratio >= NEARLY_SPENT} />);
+  }
+  if (carriedTokens !== null && windowTokens !== null && windowTokens > 0) {
+    const ratio = carriedTokens / windowTokens;
+    rows.push(<Meter key="context" label="Context in use now" ratio={ratio} note={`${grouped(carriedTokens)} of ${grouped(windowTokens)} tokens`} nearly={ratio >= NEARLY_SPENT} />);
+  }
+  if (spending?.costsAvailable) {
+    const money = (n: number) => rupiah(Math.round(n));
+    const add = (key: string, label: string, spent: number | null, limit: number | null, minimum: boolean) => {
+      if (spent === null || limit === null || limit <= 0) return;
+      const ratio = spent / limit;
+      rows.push(<Meter key={key} label={label} ratio={ratio} note={`${money(spent)} of ${money(limit)} estimated${minimum ? ", minimum" : ""}`} nearly={ratio >= 1} />);
+    };
+    add("day-warning", "Today estimated spend vs daily warning", spending.day.spent, spending.dailySoft, spending.day.minimum);
+    add("month-warning", "Month estimated spend vs monthly warning", spending.month.spent, spending.monthlySoft, spending.month.minimum);
+    add("day-limit", "Today estimated spend vs daily spending limit", spending.day.spent, spending.dailyHard, spending.day.minimum);
+  }
+  return rows.length ? <div className="usage-meters">{rows}</div> : null;
+}
+
 /** Optional money limits (#152): two warnings and one hard limit, in whole rupiah. Empty means none. */
-function SpendingForm({ spending, onSaved }: { spending: Spending; onSaved: () => void }) {
+function SpendingForm({ spending, onSaved }: { spending: Spending; onSaved: () => Promise<boolean> }) {
   const server = spendingFields(spending);
   const [v, setV] = useState(server);
   const base = useRef(server);
@@ -2033,70 +2247,109 @@ function SpendingForm({ spending, onSaved }: { spending: Spending; onSaved: () =
     base.current = server;
     setV((typed) => reconcileSpending(before, server, typed));
   }, [key]);
+  const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
+  const [status, setStatus] = useState("");
   const read = parseRupiah;
   return (
     <form
       onSubmit={(e) => {
         e.preventDefault();
+        if (busy) return;
         const l = { dailySoft: read(v.dailySoft), monthlySoft: read(v.monthlySoft), dailyHard: read(v.dailyHard) };
         if (l.dailySoft === undefined || l.monthlySoft === undefined || l.dailyHard === undefined) {
           setErr("Use whole rupiah amounts, or leave a field empty for no limit. Nothing was changed.");
+          setStatus("");
           return;
         }
-        void putSpending(l as { dailySoft: number | null; monthlySoft: number | null; dailyHard: number | null }).then((r) => {
-          setErr(r.ok ? "" : "Could not save the limits. Nothing was changed.");
-          if (r.ok) onSaved();
+        setBusy(true);
+        setErr("");
+        setStatus("Saving…");
+        void putSpending(l as { dailySoft: number | null; monthlySoft: number | null; dailyHard: number | null }).then(async (r) => {
+          if (!r.ok) {
+            setBusy(false);
+            setStatus("");
+            setErr("Could not save the limits. Nothing was changed.");
+            return;
+          }
+          const readBack = await onSaved();
+          setBusy(false);
+          setStatus(readBack ? "Saved." : "Saved, but usage could not be read back.");
         });
       }}
     >
       <label>
-        Daily warning (Rp, a warning only) <input inputMode="numeric" value={v.dailySoft} onChange={(e) => setV({ ...v, dailySoft: e.target.value })} />
+        Daily warning (Rp, a warning only){" "}
+        <input inputMode="numeric" disabled={busy} value={v.dailySoft} onChange={(e) => setV({ ...v, dailySoft: e.target.value })} />
       </label>{" "}
       <label>
-        Monthly warning (Rp, a warning only) <input inputMode="numeric" value={v.monthlySoft} onChange={(e) => setV({ ...v, monthlySoft: e.target.value })} />
+        Monthly warning (Rp, a warning only){" "}
+        <input inputMode="numeric" disabled={busy} value={v.monthlySoft} onChange={(e) => setV({ ...v, monthlySoft: e.target.value })} />
       </label>{" "}
       <label>
-        Daily spending limit (Rp, refuses new messages) <input inputMode="numeric" value={v.dailyHard} onChange={(e) => setV({ ...v, dailyHard: e.target.value })} />
+        Daily spending limit (Rp, refuses new messages){" "}
+        <input inputMode="numeric" disabled={busy} value={v.dailyHard} onChange={(e) => setV({ ...v, dailyHard: e.target.value })} />
       </label>{" "}
-      <button type="submit">Save spending limits</button>
+      <button type="submit" disabled={busy}>
+        {busy ? "Saving…" : "Save spending limits"}
+      </button>
+      {status && <p role="status">{status}</p>}
       {err && <p role="alert">{err}</p>}
     </form>
   );
 }
 
 /** Opt-in per-chat token limit. Empty means no limit; saving re-reads the usage so the stated state is the server's. */
-function BudgetForm({ limit, onSaved }: { limit: number | null; onSaved: () => void }) {
-  const [text, setText] = useState(limit === null ? "" : String(limit));
+function BudgetForm({ limit, onSaved }: { limit: number | null; onSaved: () => Promise<boolean> }) {
+  const [text, setText] = useState(limit === null ? "" : grouped(limit));
+  const [pending, setPending] = useState<"" | "save" | "remove">("");
   const [err, setErr] = useState("");
-  useEffect(() => setText(limit === null ? "" : String(limit)), [limit]);
-  const save = async (value: number | null) => {
+  const [status, setStatus] = useState("");
+  useEffect(() => setText(limit === null ? "" : grouped(limit)), [limit]);
+  const save = async (value: number | null, action: "save" | "remove") => {
+    if (pending) return;
+    setPending(action);
+    setErr("");
+    setStatus(action === "remove" ? "Removing…" : "Saving…");
     const r = await putBudget(value);
-    setErr(r.ok ? "" : "Could not save the limit. Use a whole number from 10,000 to 1,000,000,000.");
-    if (r.ok) onSaved();
+    if (!r.ok) {
+      setPending("");
+      setStatus("");
+      setErr(`Could not save the limit. Use a whole number from ${grouped(MIN_BUDGET)} to ${grouped(MAX_BUDGET)}.`);
+      return;
+    }
+    setText(r.value.limit === null ? "" : grouped(r.value.limit));
+    const readBack = await onSaved();
+    setPending("");
+    setStatus(readBack ? "Saved." : "Saved, but usage could not be read back.");
   };
   return (
     <form
       onSubmit={(e) => {
         e.preventDefault();
+        if (pending) return;
         const v = parseLimitInput(text);
         if (v === undefined) {
-          setErr("Enter a whole number from 10,000 to 1,000,000,000, or leave it empty for no limit. Nothing was changed.");
+          setErr(`Enter a whole number from ${grouped(MIN_BUDGET)} to ${grouped(MAX_BUDGET)}, or leave it empty for no limit. Nothing was changed.`);
+          setStatus("");
           return;
         }
-        void save(v);
+        void save(v, "save");
       }}
     >
       <label>
         Token limit across all your chats (empty = none){" "}
-        <input inputMode="numeric" value={text} onChange={(e) => setText(e.target.value)} />
+        <input inputMode="numeric" disabled={pending !== ""} value={text} onChange={(e) => setText(e.target.value)} />
       </label>{" "}
-      <button type="submit">Save limit</button>
+      <button type="submit" disabled={pending !== ""}>
+        {pending === "save" ? "Saving…" : "Save limit"}
+      </button>
       {limit !== null && (
-        <button type="button" onClick={() => void save(null)}>
-          Remove limit
+        <button type="button" disabled={pending !== ""} onClick={() => void save(null, "remove")}>
+          {pending === "remove" ? "Removing…" : "Remove limit"}
         </button>
       )}
+      {status && <p role="status">{status}</p>}
       {err && <p role="alert">{err}</p>}
     </form>
   );

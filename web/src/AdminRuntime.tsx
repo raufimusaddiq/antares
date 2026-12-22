@@ -39,10 +39,12 @@ const OWN_UPDATE_RETRY_LIMIT_MS = 5 * 60 * 1000;
 export function useRuntimeStatus() {
   const [state, setState] = useState<Load<RuntimeStatus>>({ kind: "loading" });
   const [ownUpdating, setOwnUpdating] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [seq, setSeq] = useState(0);
   const afterUpdate = useRef(false);
   const reload = useCallback((afterOwnUpdate = false) => {
     afterUpdate.current = afterOwnUpdate;
+    if (!afterOwnUpdate) setRefreshing(true);
     setSeq((n) => n + 1);
   }, []);
   useEffect(() => {
@@ -56,12 +58,14 @@ export function useRuntimeStatus() {
         if (r.ok) {
           afterUpdate.current = false;
           setOwnUpdating(false);
+          setRefreshing(false);
           setState({ kind: "ready", value: r.value });
           return;
         }
         if (isForbidden(r)) {
           afterUpdate.current = false;
           setOwnUpdating(false);
+          setRefreshing(false);
           setState({ kind: "forbidden" });
           return;
         }
@@ -72,6 +76,7 @@ export function useRuntimeStatus() {
         }
         afterUpdate.current = false;
         setOwnUpdating(false);
+        setRefreshing(false);
         setState({ kind: "error", message: describeAdminCode(r.code, r.status) });
       });
     };
@@ -81,7 +86,7 @@ export function useRuntimeStatus() {
       if (timer) clearTimeout(timer);
     };
   }, [seq]);
-  return { state, ownUpdating, reload };
+  return { state, ownUpdating, refreshing, reload };
 }
 
 export function RuntimeUpdateCard({
@@ -89,12 +94,14 @@ export function RuntimeUpdateCard({
   onRefresh,
   onUpdateSuccess,
   ownUpdating = false,
+  refreshing = false,
   trigger = triggerRuntimeUpdate,
 }: {
   status: RuntimeStatus;
   onRefresh: () => void;
   onUpdateSuccess?: () => void;
   ownUpdating?: boolean;
+  refreshing?: boolean;
   trigger?: () => Promise<AdminResult<RuntimeUpdateResult>>;
 }) {
   const [busy, setBusy] = useState(false);
@@ -241,11 +248,11 @@ export function RuntimeUpdateCard({
         )
       )}
       <p className="tool-actions">
-        <button type="button" disabled={busy || ownUpdating || status.state !== "OK"} onClick={() => void runUpdate()}>
+        <button type="button" disabled={busy || ownUpdating || refreshing || status.state !== "OK"} onClick={() => void runUpdate()}>
           {busy ? "Pulling image…" : "Update all containers"}
         </button>
-        <button type="button" className="quiet" disabled={busy || ownUpdating} onClick={onRefresh}>
-          Refresh
+        <button type="button" className="quiet" disabled={busy || ownUpdating || refreshing} onClick={onRefresh}>
+          {refreshing ? "Refreshing…" : "Refresh"}
         </button>
       </p>
     </section>

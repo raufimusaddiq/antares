@@ -39,6 +39,16 @@ describe("provider usage screen (#146)", () => {
     expect(html).not.toContain("Stale");
   });
 
+  it("labels every provider value so narrow containers can stack the records", () => {
+    const html = panel(ok);
+    expect(html).toContain('class="table-wrap provider-usage"');
+    for (const label of ["Billing", "Requests", "Input tokens", "Output tokens", "Charged to balance"]) {
+      expect(html).toContain(`class="cell-label">${label}<`);
+    }
+    expect(html).toContain(">Total<");
+    expect(html).toContain("480.000");
+  });
+
   it("states a stale read instead of passing it off as current", () => {
     expect(panel({ ...ok, stale: true })).toContain("Stale: the latest attempt to read Kenari failed");
   });

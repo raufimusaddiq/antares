@@ -132,7 +132,7 @@ export function Dictation({ onText }: { onText: (text: string) => void }) {
           </button>
         </div>
       )}
-      {listening && <span role="status">Listening… speak, then press Stop.</span>}
+      {listening && <span role="status">Listening… speak, then press Stop dictation.</span>}
       {error && <span role="alert">{error}</span>}
     </div>
   );

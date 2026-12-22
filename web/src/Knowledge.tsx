@@ -18,6 +18,7 @@ import {
 export function KnowledgePanel({ page = false }: { page?: boolean } = {}) {
   const [open, setOpen] = useState(page);
   const [collections, setCollections] = useState<KnowledgeCollection[] | null>(null);
+  const [collectionsError, setCollectionsError] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -27,6 +28,7 @@ export function KnowledgePanel({ page = false }: { page?: boolean } = {}) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [docs, setDocs] = useState<KnowledgeDocument[] | null>(null);
   const [docsError, setDocsError] = useState("");
+  const [docsReadError, setDocsReadError] = useState("");
   const [noteName, setNoteName] = useState("");
   const [noteText, setNoteText] = useState("");
 
@@ -35,13 +37,13 @@ export function KnowledgePanel({ page = false }: { page?: boolean } = {}) {
   const [searching, setSearching] = useState(false);
 
   const reload = async () => {
+    setCollectionsError("");
     const r = await listKnowledge();
     if (r.ok) {
       setCollections(r.value.collections);
-      setError("");
     } else {
       setCollections(null);
-      setError(describeCode(r.code));
+      setCollectionsError(r.code === "NOT_FOUND" ? "Couldn’t load collections." : describeCode(r.code));
     }
   };
 
@@ -49,28 +51,34 @@ export function KnowledgePanel({ page = false }: { page?: boolean } = {}) {
     if (open) void reload();
   }, [open]);
 
+  const loadDocs = async (id: string) => {
+    setDocsReadError("");
+    setDocsError("");
+    const r = await listKnowledgeDocs(id);
+    if (r.ok) {
+      setDocs(r.value.documents);
+    } else {
+      setDocs(null);
+      setDocsReadError(describeCode(r.code));
+    }
+  };
+
   const openCollection = async (id: string) => {
     if (selectedId === id) {
       setSelectedId(null);
       setDocs(null);
+      setDocsReadError("");
       return;
     }
     setSelectedId(id);
     setDocs(null);
     setDocsError("");
-    const r = await listKnowledgeDocs(id);
-    if (r.ok) setDocs(r.value.documents);
-    else setDocsError(describeCode(r.code));
+    setDocsReadError("");
+    await loadDocs(id);
   };
 
   const refreshDocs = async (id: string) => {
-    const r = await listKnowledgeDocs(id);
-    if (r.ok) {
-      setDocs(r.value.documents);
-      setDocsError("");
-    } else {
-      setDocsError(describeCode(r.code));
-    }
+    await loadDocs(id);
     await reload();
   };
 
@@ -98,6 +106,7 @@ export function KnowledgePanel({ page = false }: { page?: boolean } = {}) {
       if (selectedId === c.id) {
         setSelectedId(null);
         setDocs(null);
+        setDocsReadError("");
       }
       await reload();
     } else {
@@ -192,7 +201,16 @@ export function KnowledgePanel({ page = false }: { page?: boolean } = {}) {
 
           <h3>Collections</h3>
           {collections === null ? (
-            !error && <p className="label">Loading…</p>
+            collectionsError ? (
+              <p className="notice" role="alert">
+                {collectionsError}{" "}
+                <button type="button" className="quiet" onClick={() => void reload()}>
+                  Try again
+                </button>
+              </p>
+            ) : (
+              <p className="label">Loading…</p>
+            )
           ) : collections.length === 0 ? (
             <p className="label">No knowledge collections yet.</p>
           ) : (
@@ -208,19 +226,33 @@ export function KnowledgePanel({ page = false }: { page?: boolean } = {}) {
                       {c.description && <p className="label">{c.description}</p>}
                     </div>
                     <div className="actions">
-                      <button type="button" className="quiet" aria-expanded={selectedId === c.id} onClick={() => void openCollection(c.id)}>
+                      <button
+                        type="button"
+                        className="quiet"
+                        aria-expanded={selectedId === c.id}
+                        aria-label={`${selectedId === c.id ? "Hide" : "Show"} documents in ${c.name}`}
+                        onClick={() => void openCollection(c.id)}
+                      >
                         {selectedId === c.id ? "Hide" : "Documents"}
                       </button>{" "}
-                      <button type="button" className="quiet" disabled={busy} onClick={() => void onDeleteCollection(c)}>
-                        Delete {c.name}
+                      <button type="button" className="quiet" aria-label={`Delete ${c.name}`} disabled={busy} onClick={() => void onDeleteCollection(c)}>
+                        Delete
                       </button>
                     </div>
                   </div>
                   {selectedId === c.id && (
                     <div className="knowledge-docs">
+                      {docsReadError && (
+                        <p className="notice" role="alert">
+                          {docsReadError}{" "}
+                          <button type="button" className="quiet" onClick={() => void loadDocs(c.id)}>
+                            Try again
+                          </button>
+                        </p>
+                      )}
                       {docsError && <p role="alert">{docsError}</p>}
                       {docs === null ? (
-                        !docsError && <p className="label">Loading documents…</p>
+                        !docsReadError && <p className="label">Loading documents…</p>
                       ) : docs.length === 0 ? (
                         <p className="label">No documents in this collection yet.</p>
                       ) : (
@@ -231,7 +263,13 @@ export function KnowledgePanel({ page = false }: { page?: boolean } = {}) {
                                 <strong>{d.title || d.path}</strong>
                                 {d.status && <span className="label"> · {d.status}</span>}
                               </span>{" "}
-                              <button type="button" className="quiet" disabled={busy} onClick={() => void onDeleteDoc(d.path)}>
+                              <button
+                                type="button"
+                                className="quiet"
+                                aria-label={`Remove ${d.title || d.path} from ${c.name}`}
+                                disabled={busy}
+                                onClick={() => void onDeleteDoc(d.path)}
+                              >
                                 Remove
                               </button>
                             </li>

@@ -20,6 +20,8 @@ const items = () => screen.getAllByRole("menuitem");
 describe("the row's ⋯ menu", () => {
   it("is a menu button: closed it says so, open it shows its items and focuses the first", () => {
     const { button } = mount();
+    expect(button.textContent).toBe("");
+    expect(button.querySelector("svg")).toBeTruthy();
     expect(button.getAttribute("aria-haspopup")).toBe("menu");
     expect(button.getAttribute("aria-expanded")).toBe("false");
     expect(screen.queryByRole("menu")).toBeNull();

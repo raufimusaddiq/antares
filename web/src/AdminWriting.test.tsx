@@ -40,6 +40,7 @@ describe("the Writing rules card", () => {
     expect(screen.queryByRole("alert")).toBeNull();
     rerender(<WritingRulesCard rules={rules({ warning: "not_applied", last24h: { with: 145, without: 3, notApplied: 3 } })} onChanged={() => {}} />);
     expect(screen.getByRole("alert").textContent).toContain("The rules were not applied to 3 runs since this feature shipped.");
+    expect(screen.getByRole("alert").textContent).not.toContain("⚠");
   });
 
   it("sends the opposite of what is shown, keeps focus on the switch while saving, and reports the saved state", async () => {

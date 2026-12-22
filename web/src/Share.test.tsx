@@ -36,6 +36,29 @@ describe("Share", () => {
     expect(calls).toEqual(["GET /api/chats/c1/share", "POST /api/chats/c1/share", "DELETE /api/chats/c1/share"]);
   });
 
+  it("explains replacement and shows an existing share's date, count and exclusions", async () => {
+    const calls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (path: string, init?: RequestInit) => {
+        calls.push(`${init?.method ?? "GET"} ${path}`);
+        if (init?.method === "POST") return json(201, { token: TOKEN, createdAt: "2026-11-02T10:00:00Z", turns: 5 });
+        return json(200, { shared: true, createdAt: "2026-11-01T10:00:00Z", turns: 4 });
+      }),
+    );
+    render(<ShareChat chatId="c1" />);
+    fireEvent.click(screen.getByRole("button", { name: "Share link" }));
+    await screen.findByRole("button", { name: "Replace link" });
+    expect(screen.queryByRole("button", { name: "New link" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Create link" })).toBeNull();
+    expect(screen.getByText(/Shared on .*\(4 messages\)/)).toBeTruthy();
+    expect(screen.getByText(/images and files are not included/)).toBeTruthy();
+    expect(screen.getByText("The old link will stop working.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Replace link" }));
+    expect(((await screen.findByLabelText("Share link")) as HTMLInputElement).value).toBe(`${window.location.origin}/s/${TOKEN}`);
+    expect(calls).toEqual(["GET /api/chats/c1/share", "POST /api/chats/c1/share"]);
+  });
+
   it("shows a shared chat without a session, and says so when the link is dead", async () => {
     let seen = 0;
     vi.stubGlobal(
@@ -56,6 +79,27 @@ describe("Share", () => {
     expect(screen.getAllByRole("link", { name: /Antares/ }).length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText("Go to Antares")).toBeTruthy();
   }, 20_000); // the chunk is preloaded; this only covers rendering the answer on a loaded host
+
+  it("retries a failed shared read in place and keeps rate-limited distinct", async () => {
+    let seen = 0;
+    const fetchMock = vi.fn(async () => {
+      seen++;
+      if (seen === 1) return json(500, {});
+      if (seen === 2) return json(200, { title: "Back again", sharedAt: "2026-11-01T10:00:00Z", turns: [] });
+      return json(429, {});
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const { unmount } = render(<SharedChat token={TOKEN} />);
+    expect((await screen.findByRole("alert")).textContent).toMatch(/Check your connection and try again/);
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByRole("heading", { name: "Back again" })).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    unmount();
+    render(<SharedChat token={TOKEN} />);
+    expect(await screen.findByRole("heading", { name: "Too many people are reading shared chats" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeTruthy();
+  });
 
   it("draws an answer as plain words that fit the card", () => {
     expect(plainText("## Plan\n- **Day 1**: see [the map](https://x.test)\nMEDIA:image-abc")).toBe("Plan\n• Day 1: see the map (https://x.test)");

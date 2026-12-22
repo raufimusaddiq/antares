@@ -13,6 +13,7 @@ export function MemorySkillsPanel({ page = false }: { page?: boolean } = {}) {
   const [open, setOpen] = useState(page);
   const [inv, setInv] = useState<Inventory | null>(null);
   const [invError, setInvError] = useState("");
+  const [skillActionError, setSkillActionError] = useState("");
   const [memory, setMemory] = useState<Memory | null>(null);
   const [memoryError, setMemoryError] = useState("");
   const [query, setQuery] = useState("");
@@ -20,6 +21,7 @@ export function MemorySkillsPanel({ page = false }: { page?: boolean } = {}) {
   const [saved, setSaved] = useState<string | null>(null);
   const [max, setMax] = useState(2000);
   const [status, setStatus] = useState("");
+  const [personalityError, setPersonalityError] = useState("");
   const [saving, setSaving] = useState(false);
   const [editingMem, setEditingMem] = useState(false);
   const [memDraft, setMemDraft] = useState("");
@@ -27,45 +29,61 @@ export function MemorySkillsPanel({ page = false }: { page?: boolean } = {}) {
   const [memStatus, setMemStatus] = useState("");
   const [skillBusy, setSkillBusy] = useState("");
   const seq = useRef(0); // orders reads and writes of the instructions: only the newest one's answer is applied
+  const memSeq = useRef(0);
+  const capSeq = useRef(0);
   const savingRef = useRef(false);
 
-  useEffect(() => {
-    if (!open) return;
-    let live = true;
-    setInv(null);
-    setInvError(""); // a reopen reads again: an earlier failure is not the answer any more
+  const readMemory = async () => {
+    const mine = ++memSeq.current;
     setMemory(null);
     setMemoryError("");
-    void getMemory().then((r) => {
-      if (!live) return;
-      if (r.ok) setMemory(r.value);
-      else setMemoryError(describeCode(r.code));
-    });
-    void getCapabilities().then((r) => {
-      if (!live) return;
-      if (r.ok) setInv(r.value);
-      else setInvError(describeCode(r.code));
-    });
+    const r = await getMemory();
+    if (mine !== memSeq.current) return;
+    if (r.ok) setMemory(r.value);
+    else setMemoryError(describeCode(r.code));
+  };
+
+  const readCapabilities = async () => {
+    const mine = ++capSeq.current;
+    setInv(null);
+    setInvError("");
+    setSkillActionError("");
+    const r = await getCapabilities();
+    if (mine !== capSeq.current) return;
+    if (r.ok) setInv(r.value);
+    else setInvError(describeCode(r.code));
+  };
+
+  const readPersonality = async () => {
     // A save still pending owns the box: no read replaces the edit it is sending, and if it fails the edit stays to retry.
-    if (savingRef.current) {
-      return () => {
-        live = false;
-      };
-    }
+    if (savingRef.current) return;
+    setPersonalityError("");
     // Until this read succeeds there is no baseline, so Save stays off: stale text cannot overwrite another session.
     setSaved(null);
     const mine = ++seq.current;
-    void getPersonality().then((r) => {
-      if (!live || mine !== seq.current) return; // a later read or a save since then has the newer answer
-      if (r.ok) {
-        setText(r.value.text);
-        setSaved(r.value.text);
-        setMax(r.value.max);
-      } else setStatus(describeCode(r.code));
-    });
+    const r = await getPersonality();
+    if (mine !== seq.current) return; // a later read or a save since then has the newer answer
+    if (r.ok) {
+      setText(r.value.text);
+      setSaved(r.value.text);
+      setMax(r.value.max);
+    } else {
+      setStatus("");
+      setPersonalityError(describeCode(r.code));
+    }
+  };
+
+  useEffect(() => {
+    if (!open) return;
+    void readMemory();
+    void readCapabilities();
+    void readPersonality();
     return () => {
-      live = false;
+      memSeq.current += 1;
+      capSeq.current += 1;
+      seq.current += 1;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
   const save = async () => {
@@ -111,13 +129,14 @@ export function MemorySkillsPanel({ page = false }: { page?: boolean } = {}) {
 
   const onToggleSkill = async (name: string, next: boolean) => {
     setSkillBusy(name);
+    setSkillActionError("");
     const r = await toggleSkill(name, next);
     setSkillBusy("");
     if (r.ok) {
       const refreshed = await getCapabilities();
       if (refreshed.ok) setInv(refreshed.value);
     } else {
-      setInvError(describeCode(r.code));
+      setSkillActionError(describeCode(r.code));
     }
   };
 
@@ -131,7 +150,12 @@ export function MemorySkillsPanel({ page = false }: { page?: boolean } = {}) {
         <>
           <h3>Memory</h3>
           {memoryError ? (
-            <p role="alert">{memoryError}</p>
+            <p className="notice" role="alert">
+              {memoryError}{" "}
+              <button type="button" className="quiet" onClick={() => void readMemory()}>
+                Try again
+              </button>
+            </p>
           ) : !memory ? (
             <p className="label">Loading…</p>
           ) : (
@@ -193,13 +217,23 @@ export function MemorySkillsPanel({ page = false }: { page?: boolean } = {}) {
 
           <h3>Skills</h3>
           {invError ? (
-            <p role="alert">{invError}</p>
+            <p className="notice" role="alert">
+              {invError}{" "}
+              <button type="button" className="quiet" onClick={() => void readCapabilities()}>
+                Try again
+              </button>
+            </p>
           ) : !inv ? (
             <p className="label">Loading…</p>
           ) : !skillsRow?.available ? (
             <p className="label">No skills are available{skillsRow?.reason ? `: ${skillsRow.reason}` : "."}</p>
           ) : (
             <>
+              {skillActionError && (
+                <p className="notice" role="alert">
+                  {skillActionError}
+                </p>
+              )}
               <label>
                 Search skills <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} />
               </label>
@@ -225,11 +259,11 @@ export function MemorySkillsPanel({ page = false }: { page?: boolean } = {}) {
                             <button
                               type="button"
                               className="quiet"
-                              aria-pressed={s.enabled}
+                              aria-label={`${s.enabled ? "Disable" : "Enable"} ${s.name}`}
                               disabled={skillBusy === s.name || (unavailable && !s.enabled)}
                               onClick={() => void onToggleSkill(s.name, !s.enabled)}
                             >
-                              {s.enabled ? `Disable ${s.name}` : `Enable ${s.name}`}
+                              {s.enabled ? "Disable" : "Enable"}
                             </button>
                           )}
                         </div>
@@ -246,6 +280,14 @@ export function MemorySkillsPanel({ page = false }: { page?: boolean } = {}) {
 
           <h3>Your instructions</h3>
           <p className="label">Added to each of your messages as preferences. The assistant's base instructions are set by the operator, are not shown here and always come first.</p>
+          {personalityError && (
+            <p className="notice" role="alert">
+              {personalityError}{" "}
+              <button type="button" className="quiet" onClick={() => void readPersonality()}>
+                Try again
+              </button>
+            </p>
+          )}
           <label>
             Instructions <textarea value={text} maxLength={max} readOnly={saving || saved === null} aria-busy={saving || saved === null} onChange={(e) => setText(e.target.value)} />
           </label>

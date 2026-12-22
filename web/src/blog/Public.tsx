@@ -60,10 +60,8 @@ function Frame({ children, title, share }: { children: React.ReactNode; title: s
             </a>
           )}
           {reader.kind === "account" && (
-            <a className="btn plain" href="/" aria-label="Back to Antares">
-              <span>
-                Back<span className="wide-only"> to Antares</span>
-              </span>
+            <a className="btn plain" href="/" aria-label="Back to chat">
+              <span>Back to chat</span>
             </a>
           )}
         </div>
@@ -155,7 +153,6 @@ function IndexBody() {
     <Frame title="Blog · Antares">
       <main className="blog-index">
         <h1>Writing from Antares users</h1>
-        <p className="blog-lede">Posts by people who use the assistant, some with live tables and charts.</p>
         <div className="blog-search">
           <input type="search" value={text} onChange={(e) => setText(e.target.value)} placeholder="Search posts" aria-label="Search posts" maxLength={80} autoComplete="off" />
           {text !== "" && (
@@ -248,12 +245,13 @@ export function PublicPostPage({ slug }: { slug: string }) {
 
 function PostBody({ slug }: { slug: string }) {
   const [p, setP] = useState<PublicPost | "loading" | "gone" | "error">("loading");
+  const [tick, setTick] = useState(0);
   useEffect(() => {
     const ctl = new AbortController();
     setP("loading");
     void getPublic(slug, ctl.signal).then((r) => !ctl.signal.aborted && setP(r.ok ? r.value : r.status === 404 ? "gone" : "error"));
     return () => ctl.abort();
-  }, [slug]);
+  }, [slug, tick]);
   const title = typeof p === "object" ? `${p.title} · Antares Blog` : "Blog · Antares";
   const [story, setStory] = useState(false);
   const post = typeof p === "object" ? p : null;
@@ -272,25 +270,30 @@ function PostBody({ slug }: { slug: string }) {
       {p === "error" && (
         <main className="blog-empty" role="alert">
           <h1>We could not load this post</h1>
-          <p>Check your connection and reload the page.</p>
+          <p>Check your connection and try again.</p>
+          <button type="button" className="btn" onClick={() => setTick((n) => n + 1)}>
+            Try again
+          </button>
         </main>
       )}
       {typeof p === "object" && (
-        <article className="blog-article">
-          <a className="label" href="/b">Blog</a>
-          <h1>{p.title}</h1>
-          {lede && <p className="blog-lede">{lede}</p>}
-          <p className="blog-byline">
-            <span className="avatar" aria-hidden="true">{initials(p.authorName)}</span> <strong>{p.authorName}</strong>
-            <span className="label"> · {formatDay(p.publishedAt)}</span>
-            {p.blocks.length > 0 && <span className="chip chip-info">Interactive</span>}
-          </p>
-          {mediaUrl(p.coverUrl) && <img className="blog-cover" src={mediaUrl(p.coverUrl)} alt="" />}
-          <DocView doc={p.doc} blocks={p.blocks} imageUrl={publicImageUrl(slug)} />
-          <p className="blog-more-posts">
-            <a className="btn plain" href="/b" data-icon="arrow-left">More posts</a>
-          </p>
-        </article>
+        <main>
+          <article className="blog-article">
+            <a className="label" href="/b">Blog</a>
+            <h1>{p.title}</h1>
+            {lede && <p className="blog-lede">{lede}</p>}
+            <p className="blog-byline">
+              <span className="avatar" aria-hidden="true">{initials(p.authorName)}</span> <strong>{p.authorName}</strong>
+              <span className="label"> · {formatDay(p.publishedAt)}</span>
+              {p.blocks.length > 0 && <span className="chip chip-info">Interactive</span>}
+            </p>
+            {mediaUrl(p.coverUrl) && <img className="blog-cover" src={mediaUrl(p.coverUrl)} alt="" />}
+            <DocView doc={p.doc} blocks={p.blocks} imageUrl={publicImageUrl(slug)} />
+            <p className="blog-more-posts">
+              <a className="btn plain" href="/b" data-icon="arrow-left">More posts</a>
+            </p>
+          </article>
+        </main>
       )}
       {post && story && (
         <StoryDialog

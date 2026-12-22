@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { Composer, Transcript } from "./Chat";
 import { Markdown, safeHref } from "./Markdown";
 import { indentInFence, wrapSelection } from "./composerEdit";
-import { describeCode, describeGlance, describeSpending, describeTurns, describeUsage, parseSpending, reconcileSpending, spendingFields, parseRupiah, getMessages, listChats, parseLimitInput, parseUsage, sendMessage } from "./chatApi";
+import { describeCode, describeGlance, describeHardLimits, describeLimitNotice, describeSpending, describeTurns, describeUsage, parseSpending, reconcileSpending, spendingFields, parseRupiah, getMessages, listChats, parseLimitInput, parseUsage, sendMessage } from "./chatApi";
 import { isTerminal, newRun, parseEvent, reduce, runNotice, type LiveRun, type RunEvent } from "./runState";
 
 const md = (text: string) => renderToStaticMarkup(<Markdown text={text} />);
@@ -207,11 +207,16 @@ describe("transcript and composer markup", () => {
 
   it("shows a failed run with its partial text, a notice and a retry, not as a completed answer", () => {
     const run = play([ev("assistant.delta", { text: "half an ans" }), ev("run.failed", { code: "", status: "FAILED" })]);
-    const html = renderToStaticMarkup(<Transcript {...props} turns={[]} pending={null} run={run} />);
+    const turns = [{ seq: 0, role: "user" as const, text: "question" }];
+    const html = renderToStaticMarkup(<Transcript {...props} turns={turns} pending={null} run={run} />);
     expect(html).toContain("Partial response");
     expect(html).toContain("did not finish");
-    expect(html).toContain("Try again");
+    expect(html).toContain("Resend message");
     expect(html).not.toContain(">Cancel<");
+    const noTurn = renderToStaticMarkup(<Transcript {...props} turns={[]} pending={null} run={run} />);
+    expect(noTurn).not.toContain("Resend message");
+    expect(noTurn).not.toContain("Return to draft");
+    expect(noTurn).not.toContain("Try again");
   });
 
   it("offers Cancel while streaming and Reconnect when disconnected", () => {
@@ -348,8 +353,9 @@ describe("usage text", () => {
     const t = describeSpending(sp).join("\n");
     expect(t).toContain("Estimated spend today (UTC): about Rp 5.500; minimum (1 call has no known price and is not counted)");
     expect(t).toContain("Estimated spend this month: — (unknown)");
-    expect(t).toContain("Daily warning at Rp 1.000: reached (a warning only; messages still go through)");
-    expect(t).toContain("Daily spending limit of Rp 5.500 reached: new messages are refused");
+    expect(t).toContain("Daily warning at Rp 1.000: reached");
+    expect(t).toContain("Daily spending limit of Rp 5.500 reached");
+    expect(t).not.toMatch(/messages still go through|new messages are refused/);
     expect(t).not.toMatch(/Rp 0\b/);
     expect(describeSpending({ ...sp, costsAvailable: false }).join("\n")).toContain("unavailable (costs can't be read right now)");
     expect(describeGlance({ ...base, spending: sp })).toBe("Daily spending limit reached");
@@ -396,10 +402,39 @@ describe("usage text", () => {
     expect(t).not.toContain("0 of");
   });
 
-  it("refuses a limit that is not a whole number in range instead of sending it", () => {
+  it("refuses a limit that is not a whole number in range instead of sending it, and accepts one consistent grouping", () => {
     expect(parseLimitInput("")).toBeNull();
-    expect(parseLimitInput("50,000")).toBe(50000);
-    for (const bad of ["abc", "5.5", "-20000", "9999", "1000000001", "1e5", "NaN", "0x10000"]) expect(parseLimitInput(bad)).toBeUndefined();
+    for (const [typed, want] of [["50000", 50000], ["50,000", 50000], ["50.000", 50000], ["1 500 000", 1500000], ["10.000", 10000], ["1.000.000.000", 1000000000]] as const) expect(parseLimitInput(typed), typed).toBe(want);
+    for (const bad of ["abc", "5.5", "1,50", "10,000.000", "10.000,000", "10 000,000", "100.00", "1.000.00", "-20000", "9999", "1000000001", "1e5", "NaN", "0x10000"]) expect(parseLimitInput(bad), bad).toBeUndefined();
+  });
+
+  it("names simultaneous hard blocks and soft warnings accurately", () => {
+    const sp = parseSpending({ currency: "IDR", costsAvailable: true, day: { spent: 5500, unpricedRuns: 0 }, month: { spent: 5500, unpricedRuns: 0 }, dailySoft: 1000, monthlySoft: null, dailyHard: 5500, warnings: ["daily"], hardReached: true })!;
+    const both = { ...base, budget: { ...base.budget, reached: true }, spending: sp };
+    expect(describeHardLimits(both)).toBe("Token limit and daily spending limit reached");
+    expect(describeHardLimits({ ...base, spending: sp })).toBe("Daily spending limit reached");
+    expect(describeGlance(both)).toBe("Token limit and daily spending limit reached");
+    expect(describeLimitNotice(both)).toBe("Token limit and daily spending limit reached: new messages are refused.");
+    expect(describeLimitNotice({ ...base, spending: sp })).toBe("Daily spending limit reached: new messages are refused.");
+    const soft = { ...sp, hardReached: false };
+    expect(describeLimitNotice({ ...base, spending: soft })).toBe("Daily spending warning reached. Messages still go through.");
+    expect(describeLimitNotice(base)).toBe("");
+  });
+
+  it("hard blocks win over warnings and only describeLimitNotice states sendability", () => {
+    const sp = parseSpending({ currency: "IDR", costsAvailable: true, day: { spent: 120000, unpricedRuns: 0 }, month: { spent: 120000, unpricedRuns: 0 }, dailySoft: 100000, monthlySoft: 100000, dailyHard: 120000, warnings: ["daily", "monthly"], hardReached: true })!;
+    const details = describeSpending(sp).join("\n");
+    expect(details).toContain("Daily warning at Rp 100.000: reached");
+    expect(details).toContain("Monthly warning at Rp 100.000: reached");
+    expect(details).not.toMatch(/messages still go through|new messages are refused/);
+    expect(describeLimitNotice({ ...base, spending: sp })).toBe("Daily spending limit reached: new messages are refused.");
+    expect(describeLimitNotice({ ...base, budget: { ...base.budget, reached: true }, spending: sp })).toBe("Token limit and daily spending limit reached: new messages are refused.");
+    const soft = { ...sp, hardReached: false };
+    const tokenHard = { ...base, budget: { ...base.budget, reached: true }, spending: soft };
+    expect(describeLimitNotice(tokenHard)).toBe("Token limit reached: new messages are refused.");
+    expect(describeLimitNotice({ ...base, spending: { ...soft, warnings: ["daily"] } })).toBe("Daily spending warning reached. Messages still go through.");
+    expect(describeLimitNotice({ ...base, spending: { ...soft, warnings: ["monthly"] } })).toBe("Monthly spending warning reached. Messages still go through.");
+    expect(describeLimitNotice({ ...base, spending: { ...soft, warnings: ["daily", "monthly"] } })).toBe("Daily and monthly spending warning reached. Messages still go through.");
   });
 
   it("lists each reply without a cost line", () => {

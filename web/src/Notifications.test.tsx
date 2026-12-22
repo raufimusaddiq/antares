@@ -66,6 +66,34 @@ describe("the notification opt-in", () => {
     await screen.findByText(/Could not load notification settings/);
   });
 
+  it("retries a failed read without enabling or asking for permission", async () => {
+    push.loadNotifications.mockResolvedValueOnce({ ok: false, code: "NETWORK" }).mockResolvedValue(ok(state()));
+    await openPanel();
+    const alert = await screen.findByRole("alert");
+    expect(alert.className).toContain("notify-error");
+    expect(alert.querySelector("span")?.textContent).toBe("Could not load notification settings.");
+    expect(alert.querySelector("button")?.textContent).toBe("Try again");
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await screen.findByRole("button", { name: "Turn on for this device" });
+    expect(push.loadNotifications).toHaveBeenCalledTimes(2);
+    expect(push.enable).not.toHaveBeenCalled();
+  });
+
+  it("keeps a rate-limited read distinct from a generic load failure", async () => {
+    push.loadNotifications.mockResolvedValue({ ok: false, code: "RATE_LIMITED" });
+    await openPanel();
+    await screen.findByText(/Too many requests/);
+    expect(screen.queryByText(/Could not load notification settings/)).toBeNull();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+  });
+
+  it("keeps a missing settings read distinct from a generic load failure", async () => {
+    push.loadNotifications.mockResolvedValue({ ok: false, code: "NOT_FOUND" });
+    await openPanel();
+    await screen.findByText(/were not found for this account/);
+    expect(screen.queryByText(/Could not load notification settings/)).toBeNull();
+  });
+
   it("turns on for this device only on the button press, then shows the device controls", async () => {
     push.deviceStatus.mockResolvedValueOnce(NONE).mockResolvedValue(HAS);
     push.loadNotifications.mockResolvedValueOnce(ok(state())).mockResolvedValue(ok(state({ devices: [DEVICE] })));

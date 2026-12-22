@@ -547,10 +547,32 @@ export function describeUsage(u: ChatUsage): string[] {
   return lines;
 }
 
+/** The hard blocks in effect, both when both apply; empty when neither does. */
+export function describeHardLimits(u: ChatUsage): string {
+  const token = u.budget.reached;
+  const daily = u.spending?.hardReached === true;
+  if (token && daily) return "Token limit and daily spending limit reached";
+  if (token) return "Token limit reached";
+  if (daily) return "Daily spending limit reached";
+  return "";
+}
+
+/** The one visible reason beside the composer for a hard block or a soft warning; empty when neither applies. */
+export function describeLimitNotice(u: ChatUsage): string {
+  const hard = describeHardLimits(u);
+  if (hard) return `${hard}: new messages are refused.`;
+  const warnings = u.spending?.warnings ?? [];
+  if (!warnings.length) return "";
+  const names = warnings.map((w) => (w === "daily" ? "daily" : w === "monthly" ? "monthly" : w));
+  const first = names[0].charAt(0).toUpperCase() + names[0].slice(1);
+  const which = names.length === 1 ? first : `${first} and ${names.slice(1).join(", ")}`;
+  return `${which} spending warning reached. Messages still go through.`;
+}
+
 /** The usage chip beside the composer (#164): lifetime use and context occupancy at a glance. Unknown stays unknown. */
 export function describeGlance(u: ChatUsage): string {
-  if (u.budget.reached) return "Token limit reached";
-  if (u.spending?.hardReached) return "Daily spending limit reached";
+  const hard = describeHardLimits(u);
+  if (hard) return hard;
   // A reached warning is shown where the reader looks, not only inside the closed usage panel (review #190).
   if (u.spending?.warnings.length) return `Spending warning: ${u.spending.warnings.join(" and ")} limit reached`;
   const used = u.tokens ? `${fmt(u.tokens.total)} tokens used, all time` : "Usage unknown";
@@ -633,13 +655,13 @@ export function describeSpending(s: Spending): string[] {
     return `about ${rp(w.spent)}` + (n > 0 ? `; minimum (${n} ${n === 1 ? "call has" : "calls have"} no known price and ${n === 1 ? "is" : "are"} not counted)` : "");
   };
   const lines = [`Estimated spend today (UTC): ${spent(s.day)}`, `Estimated spend this month: ${spent(s.month)}`];
-  if (s.dailySoft !== null) lines.push(`Daily warning at ${rp(s.dailySoft)}${s.warnings.includes("daily") ? ": reached (a warning only; messages still go through)" : ""}`);
-  if (s.monthlySoft !== null) lines.push(`Monthly warning at ${rp(s.monthlySoft)}${s.warnings.includes("monthly") ? ": reached (a warning only; messages still go through)" : ""}`);
+  if (s.dailySoft !== null) lines.push(`Daily warning at ${rp(s.dailySoft)}${s.warnings.includes("daily") ? ": reached" : ""}`);
+  if (s.monthlySoft !== null) lines.push(`Monthly warning at ${rp(s.monthlySoft)}${s.warnings.includes("monthly") ? ": reached" : ""}`);
   if (s.dailyHard !== null)
     lines.push(
       s.hardReached
-        ? `Daily spending limit of ${rp(s.dailyHard)} reached: new messages are refused until tomorrow (UTC) or until you raise or remove it. A reply already running finishes.`
-        : `Daily spending limit at ${rp(s.dailyHard)}: at the limit new messages are refused. It is an estimate, not a provider cap.`,
+        ? `Daily spending limit of ${rp(s.dailyHard)} reached: until tomorrow (UTC) or until you raise or remove it. A reply already running finishes.`
+        : `Daily spending limit at ${rp(s.dailyHard)}: an estimate, not a provider cap.`,
     );
   if (s.dailySoft === null && s.monthlySoft === null && s.dailyHard === null) lines.push("No spending limits set. They are optional.");
   return lines;
@@ -679,13 +701,11 @@ export const putBudget = (limitTokens: number | null) => call("PUT", "/api/me/bu
 export const MIN_BUDGET = 10_000;
 export const MAX_BUDGET = 1_000_000_000;
 
-/** Reads the limit field: "" is no limit (null); a whole number in range is that number; anything else is undefined and is never sent. */
+/** Reads the limit field: "" is no limit (null); raw digits or one consistent grouping in threes in range is that number; anything else is undefined and is never sent. */
 export function parseLimitInput(text: string): number | null | undefined {
-  const t = text.replace(/[,\s]/g, "");
-  if (t === "") return null;
-  if (!/^\d+$/.test(t)) return undefined;
-  const n = Number(t);
-  return Number.isSafeInteger(n) && n >= MIN_BUDGET && n <= MAX_BUDGET ? n : undefined;
+  const n = parseRupiah(text);
+  if (n === undefined || n === null) return n;
+  return n >= MIN_BUDGET && n <= MAX_BUDGET ? n : undefined;
 }
 
 /** One line per reply: its own tokens, or a dash when it reported none. */

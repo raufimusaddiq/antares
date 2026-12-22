@@ -171,6 +171,31 @@ describe("user detail", () => {
     expect(html).toContain("Requeue verification");
   });
 
+  it("disables provisioning requeues known to be refused, sharing the approval rule as their reason", () => {
+    const tag = (html: string, label: string) => html.match(new RegExp(`<button[^>]*>${label}</button>`))?.[0] ?? "";
+    const pending = detail(user({ approvalStatus: "PENDING" }));
+    for (const label of ["Requeue provisioning", "Requeue verification"]) {
+      expect(tag(pending, label)).toContain("disabled");
+      expect(tag(pending, label)).toContain('aria-describedby="requeue-rule"');
+    }
+    expect(pending).toContain('id="requeue-rule"');
+    expect(pending).toContain("Provisioning can only be requeued for approved accounts.");
+    expect(pending).not.toContain("Both are refused");
+
+    const ready = detail(user({ approvalStatus: "APPROVED", binding: { status: "READY", verifiedAt: "" } }));
+    for (const label of ["Requeue provisioning", "Requeue verification"]) {
+      expect(tag(ready, label)).not.toContain("disabled");
+      expect(tag(ready, label)).not.toContain("aria-describedby");
+    }
+    expect(ready).not.toContain('id="requeue-rule"');
+
+    const unbound = detail(user({ approvalStatus: "APPROVED" }));
+    expect(tag(unbound, "Requeue provisioning")).not.toContain("disabled");
+    expect(tag(unbound, "Requeue verification")).toContain("disabled");
+    expect(tag(unbound, "Requeue verification")).toContain('aria-describedby="requeue-rule"');
+    expect(unbound).toContain("Requeue verification needs an existing binding.");
+  });
+
   it("no action runs from the detail screen itself: nothing is confirmed until the panel is", () => {
     expect(detail(user())).not.toContain("Confirm:");
   });
@@ -222,6 +247,8 @@ describe("audit log", () => {
   it("starts with the h1, keeps Export in its header row, and names the accounts while keeping their ids", () => {
     const html = table([entry(1)], false, false);
     expect(html.indexOf("<h1")).toBeLessThan(html.indexOf("Export audit log"));
+    expect(html).not.toContain("Who did what");
+    expect(html).toContain("Metadata only. No conversation content.");
     expect(html).toContain("Ada Admin");
     expect(html).toContain("adm@example.test");
     expect(html).toContain(`title="adm"`);

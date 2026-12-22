@@ -101,7 +101,7 @@ export function Recorder() {
             {clock(phase.seconds)} / {clock(MAX_SECONDS)}
           </span>
           <button type="button" onClick={() => rec.current?.stop()}>
-            Stop
+            Stop recording
           </button>
         </>
       ) : (
@@ -118,7 +118,7 @@ export function Recorder() {
         </>
       )}
       {phase.name === "error" && <span role="alert">{phase.message}</span>}
-      <span className="recorder-note">Stays on this device. Recordings are not transcribed: use Dictate for text.</span>
+      <span className="recorder-note">Record stays on this device. Dictate adds text.</span>
     </div>
   );
 }
