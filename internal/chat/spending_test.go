@@ -2,18 +2,22 @@ package chat
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/raufimusaddiq/antares/internal/literouter"
 	"github.com/raufimusaddiq/antares/internal/store"
 )
 
 type spendingAnswer struct {
-	Currency   string
-	Day, Month struct {
+	Currency       string
+	CostsAvailable bool
+	Day, Month     struct {
 		Spent        *float64
 		UnpricedRuns int
+		Minimum      bool
 	}
 	DailySoft   *float64
 	MonthlySoft *float64
@@ -21,6 +25,8 @@ type spendingAnswer struct {
 	Warnings    []string
 	HardReached bool
 }
+
+const spendingUnknownMessage = "Your spending can't be checked right now, so your daily limit can't be applied. Try again in a moment, or remove the limit."
 
 func putSpending(t *testing.T, p *person, body map[string]any) spendingAnswer {
 	t.Helper()
@@ -31,39 +37,51 @@ func putSpending(t *testing.T, p *person, body map[string]any) spendingAnswer {
 	return decodeBody[spendingAnswer](t, w)
 }
 
-// spent seeds one finished reply on the priced model costing exactly idr (1,000,000 output tokens = Rp 5,500).
-func spent(t *testing.T, a *app, p *person, chat string, outputTokens int64, model string) string {
+func getSpending(t *testing.T, p *person) spendingAnswer {
 	t.Helper()
-	runID := runWithUsage(t, a, p, chat, "seed", usageFrame)
-	if err := store.RecordRunUsage(context.Background(), a.db, p.id, runID, store.RunUsage{Output: outputTokens, Model: model}); err != nil {
-		t.Fatal(err)
+	w := p.get("/api/me/spending-limits")
+	if w.Code != 200 {
+		t.Fatalf("get spending: %d %s", w.Code, w.Body.String())
 	}
-	return runID
+	return decodeBody[spendingAnswer](t, w)
+}
+
+func today() string { return time.Now().UTC().Format("2006-01-02") }
+
+// usdRow is one finished gateway row costing cost USD for p's tenant.
+func usdRow(day string, cost float64, unpriced int64) literouter.Row {
+	return literouter.Row{Day: day, Model: "deepseek-v4-1-flash", Calls: 1, InputTokens: 10, OutputTokens: 20, CachedTokens: 3, CostUSD: cost, UnpricedCalls: unpriced}
+}
+
+func gatewayApp(t *testing.T) (*app, *fakeGateway) {
+	t.Helper()
+	f := newFakeGateway(t)
+	return newApp(t, appOpts{gateway: f.client()}), f
 }
 
 func send(p *person, chat, key string) int {
 	return p.do("POST", "/api/chats/"+chat+"/messages", map[string]string{"Idempotency-Key": key}, map[string]string{"input": "next"}).Code
 }
 
-// #152: the daily hard limit is an admission gate at the boundary, a soft limit only warns, and another user is not
-// affected.
+// #152: the daily hard limit is an admission gate at the boundary using the gateway's cost, a soft limit only warns,
+// and another user is not affected.
 func TestDailyHardSpendingLimitIsAnAdmissionGate(t *testing.T) {
 	for _, c := range []struct {
 		name string
 		hard float64
 		want int
 	}{
-		{"just under the limit", 5501, 202},
-		{"exactly at the limit", 5500, 403},
-		{"over the limit", 5000, 403},
+		{"just under the limit", 18001, 202},
+		{"exactly at the limit", 18000, 403},
+		{"over the limit", 17000, 403},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			a := newApp(t)
+			a, f := gatewayApp(t)
 			alice := a.user("alice")
+			f.add(alice.profile, usdRow(today(), 1, 0)) // $1 = Rp 18.000
 			chat := alice.newChat()
-			spent(t, a, alice, chat, 1_000_000, "deepseek-v4-1-flash") // Rp 5,500 today
 			sp := putSpending(t, alice, map[string]any{"dailySoft": nil, "monthlySoft": nil, "dailyHard": c.hard})
-			if sp.Day.Spent == nil || *sp.Day.Spent != 5500 || sp.Currency != "IDR" {
+			if sp.Day.Spent == nil || *sp.Day.Spent != 18000 || sp.Currency != "IDR" || !sp.CostsAvailable {
 				t.Fatalf("spend today: %+v", sp)
 			}
 			if got := send(alice, chat, nextIdem()); got != c.want {
@@ -78,11 +96,11 @@ func TestDailyHardSpendingLimitIsAnAdmissionGate(t *testing.T) {
 }
 
 func TestSoftSpendingLimitsWarnAndNeverBlock(t *testing.T) {
-	a := newApp(t)
+	a, f := gatewayApp(t)
 	alice := a.user("alice")
 	chat := alice.newChat()
-	spent(t, a, alice, chat, 1_000_000, "deepseek-v4-1-flash")
-	sp := putSpending(t, alice, map[string]any{"dailySoft": 1000, "monthlySoft": 2000, "dailyHard": nil})
+	f.add(alice.profile, usdRow(today(), 1, 0))
+	sp := putSpending(t, alice, map[string]any{"dailySoft": 10000, "monthlySoft": 15000, "dailyHard": nil})
 	if len(sp.Warnings) != 2 || sp.HardReached {
 		t.Fatalf("warnings: %+v", sp)
 	}
@@ -94,50 +112,47 @@ func TestSoftSpendingLimitsWarnAndNeverBlock(t *testing.T) {
 	}
 }
 
-// Unknown cost is never zero cost: a reply on an unpriced model is reported and does not count, so it neither trips
-// the gate nor hides behind a "0".
-func TestUnpricedRepliesAreReportedNotCountedAsZero(t *testing.T) {
-	a := newApp(t)
+// #152: calls with no known price make the spend a minimum; they are reported, never silently zero.
+func TestUnpricedCallsMakeSpendAMinimum(t *testing.T) {
+	a, f := gatewayApp(t)
 	alice := a.user("alice")
 	chat := alice.newChat()
-	spent(t, a, alice, chat, 1_000_000, "")
-	sp := putSpending(t, alice, map[string]any{"dailySoft": nil, "monthlySoft": nil, "dailyHard": 1})
-	if sp.Day.Spent != nil || sp.Day.UnpricedRuns != 1 || sp.HardReached {
-		t.Fatalf("unpriced spend: %+v", sp)
+	f.add(alice.profile, usdRow(today(), 0.5, 2)) // Rp 9.000 known, 2 unpriced calls
+	sp := putSpending(t, alice, map[string]any{"dailySoft": nil, "monthlySoft": nil, "dailyHard": 10000})
+	if sp.Day.Spent == nil || *sp.Day.Spent != 9000 || sp.Day.UnpricedRuns != 2 || !sp.Day.Minimum || sp.HardReached {
+		t.Fatalf("unpriced minimum: %+v", sp.Day)
 	}
 	if got := send(alice, chat, nextIdem()); got != 202 {
-		t.Fatalf("an unpriced reply tripped the gate: %d", got)
+		t.Fatalf("known minimum below limit blocked: %d", got)
 	}
 }
 
-// Yesterday's spend is not today's; it still counts for the month when the month is the same.
+// Yesterday is not today; another month is not this month.
 func TestSpendingWindowsAreTheUTCDayAndMonth(t *testing.T) {
-	a := newApp(t)
+	a, f := gatewayApp(t)
 	alice := a.user("alice")
-	chat := alice.newChat()
-	runID := spent(t, a, alice, chat, 1_000_000, "deepseek-v4-1-flash")
 	now := time.Now().UTC()
-	var earlier time.Time
-	if now.Day() > 1 {
-		earlier = now.AddDate(0, 0, -1) // yesterday, same month
-	} else {
-		earlier = now.AddDate(0, -1, 0) // first of the month: last month
+	yesterday := now.AddDate(0, 0, -1)
+	prevMonth := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC).AddDate(0, -1, 0)
+	f.add(alice.profile, usdRow(now.Format("2006-01-02"), 2, 0))
+	f.add(alice.profile, usdRow(yesterday.Format("2006-01-02"), 1, 0))
+	f.add(alice.profile, usdRow(prevMonth.Format("2006-01-02"), 4, 0))
+	sp := getSpending(t, alice)
+	if sp.Day.Spent == nil || *sp.Day.Spent != 36000 {
+		t.Fatalf("today: %+v", sp.Day)
 	}
-	if _, err := a.db.Exec(`UPDATE runs SET created_at = ? WHERE id = ?`, earlier.Format("2006-01-02T15:04:05.000000000Z"), runID); err != nil {
-		t.Fatal(err)
+	wantMonth := 36000.0
+	if yesterday.Month() == now.Month() {
+		wantMonth += 18000
 	}
-	sp := putSpending(t, alice, map[string]any{"dailySoft": nil, "monthlySoft": nil, "dailyHard": 1})
-	if sp.Day.Spent != nil || sp.HardReached {
-		t.Fatalf("yesterday counted as today: %+v", sp)
-	}
-	if now.Day() > 1 && (sp.Month.Spent == nil || *sp.Month.Spent != 5500) {
-		t.Fatalf("this month: %+v", sp.Month)
+	if sp.Month.Spent == nil || *sp.Month.Spent != wantMonth {
+		t.Fatalf("this month: %+v want %v", sp.Month, wantMonth)
 	}
 }
 
 // A replay of a message already admitted gets its run back even at the limit; nothing is sent twice.
 func TestReplayAtTheHardLimitReturnsTheSameRun(t *testing.T) {
-	a := newApp(t)
+	a, f := gatewayApp(t)
 	alice := a.user("alice")
 	chat := alice.newChat()
 	key := nextIdem()
@@ -146,15 +161,8 @@ func TestReplayAtTheHardLimitReturnsTheSameRun(t *testing.T) {
 		t.Fatalf("first send: %d", w.Code)
 	}
 	first := decodeBody[struct{ RunID string }](t, w).RunID
-	_, fr := a.hx.runWithInput(t, "first")
-	s := alice.open(first, "")
-	recv(t, fr.opens, "stream")
-	a.hx.push(fr, "run.completed", `{"output":"ok"}`)
-	s.waitFor(t, "run.completed")
-	if err := store.RecordRunUsage(context.Background(), a.db, alice.id, first, store.RunUsage{Output: 1_000_000, Model: "deepseek-v4-1-flash"}); err != nil {
-		t.Fatal(err)
-	}
-	putSpending(t, alice, map[string]any{"dailySoft": nil, "monthlySoft": nil, "dailyHard": 100})
+	f.add(alice.profile, usdRow(today(), 1, 0))
+	putSpending(t, alice, map[string]any{"dailySoft": nil, "monthlySoft": nil, "dailyHard": 10000})
 	w = alice.do("POST", "/api/chats/"+chat+"/messages", map[string]string{"Idempotency-Key": key}, map[string]string{"input": "first"})
 	if w.Code != 202 || decodeBody[struct{ RunID string }](t, w).RunID != first {
 		t.Fatalf("replay at the limit: %d %s", w.Code, w.Body.String())
@@ -162,7 +170,7 @@ func TestReplayAtTheHardLimitReturnsTheSameRun(t *testing.T) {
 }
 
 func TestSpendingLimitsInputIsStrictAndOwnerScoped(t *testing.T) {
-	a := newApp(t)
+	a, _ := gatewayApp(t)
 	alice, bob := a.user("alice"), a.user("bobby")
 	for name, body := range map[string]any{
 		"missing member": map[string]any{"dailySoft": 1, "monthlySoft": 1},
@@ -182,8 +190,8 @@ func TestSpendingLimitsInputIsStrictAndOwnerScoped(t *testing.T) {
 	if *first.DailyHard != 30 || *again.DailyHard != 30 || *again.MonthlySoft != 20 {
 		t.Fatalf("set twice: %+v %+v", first, again)
 	}
-	if w := bob.get("/api/me/spending-limits"); w.Code != 200 || decodeBody[spendingAnswer](t, w).DailyHard != nil {
-		t.Errorf("bob sees alice's limits: %s", w.Body.String())
+	if got := getSpending(t, bob); got.DailyHard != nil || got.DailySoft != nil || got.MonthlySoft != nil {
+		t.Errorf("bob sees alice's limits: %+v", got)
 	}
 	cleared := putSpending(t, alice, map[string]any{"dailySoft": nil, "monthlySoft": nil, "dailyHard": nil})
 	if cleared.DailySoft != nil || cleared.MonthlySoft != nil || cleared.DailyHard != nil {
@@ -191,13 +199,13 @@ func TestSpendingLimitsInputIsStrictAndOwnerScoped(t *testing.T) {
 	}
 }
 
-// Review #190: deleting the chat that spent the money does not reset the limit or the warnings.
+// Deleting the chat that spent the money does not reset the gateway-backed limit or the warnings.
 func TestDeletingAChatDoesNotResetSpending(t *testing.T) {
-	a := newApp(t)
+	a, f := gatewayApp(t)
 	alice := a.user("alice")
 	spender := alice.newChat()
-	spent(t, a, alice, spender, 1_000_000, "deepseek-v4-1-flash") // Rp 5,500 today
-	putSpending(t, alice, map[string]any{"dailySoft": 1000, "monthlySoft": nil, "dailyHard": 5500})
+	f.add(alice.profile, usdRow(today(), 1, 0))
+	putSpending(t, alice, map[string]any{"dailySoft": 10000, "monthlySoft": nil, "dailyHard": 18000})
 	ctx := context.Background()
 	if _, err := store.BeginDeleteChat(ctx, a.db, alice.id, spender, time.Now()); err != nil {
 		t.Fatal(err)
@@ -205,9 +213,8 @@ func TestDeletingAChatDoesNotResetSpending(t *testing.T) {
 	if _, err := store.FinishDeleteChat(ctx, a.db, alice.id, spender); err != nil {
 		t.Fatal(err)
 	}
-	w := alice.get("/api/me/spending-limits")
-	sp := decodeBody[spendingAnswer](t, w)
-	if sp.Day.Spent == nil || *sp.Day.Spent != 5500 || !sp.HardReached || len(sp.Warnings) != 1 {
+	sp := getSpending(t, alice)
+	if sp.Day.Spent == nil || *sp.Day.Spent != 18000 || !sp.HardReached || len(sp.Warnings) != 1 {
 		t.Fatalf("spend after deleting the chat: %+v", sp)
 	}
 	if got := send(alice, alice.newChat(), nextIdem()); got != 403 {
@@ -215,13 +222,12 @@ func TestDeletingAChatDoesNotResetSpending(t *testing.T) {
 	}
 }
 
-// #152 review: a send that read the chat while its run was active, and is admitted after that run finished and took the
-// day past the hard limit, is still refused: the gate is decided in the admission transaction, never skipped.
+// The gate is fetched before the admission transaction and still refuses when the spend arrives during the send.
 func TestHardLimitHoldsWhenTheChatsRunFinishesDuringTheSend(t *testing.T) {
-	a := newApp(t)
+	a, f := gatewayApp(t)
 	alice := a.user("alice")
 	chat := alice.newChat()
-	putSpending(t, alice, map[string]any{"dailySoft": nil, "monthlySoft": nil, "dailyHard": 5500})
+	putSpending(t, alice, map[string]any{"dailySoft": nil, "monthlySoft": nil, "dailyHard": 18000})
 	w := alice.do("POST", "/api/chats/"+chat+"/messages", map[string]string{"Idempotency-Key": nextIdem()}, map[string]string{"input": "first"})
 	if w.Code != 202 {
 		t.Fatalf("first send: %d", w.Code)
@@ -235,11 +241,106 @@ func TestHardLimitHoldsWhenTheChatsRunFinishesDuringTheSend(t *testing.T) {
 		a.hx.push(fr, "run.completed", `{"output":"ok"}`)
 		s.waitFor(t, "run.completed")
 		eventually(t, func() bool { return alice.runStatus(first) == store.RunCompleted }, "the first run to finish")
-		if err := store.RecordRunUsage(context.Background(), a.db, alice.id, first, store.RunUsage{Output: 1_000_000, Model: "deepseek-v4-1-flash"}); err != nil {
-			t.Error(err)
-		}
+		f.add(alice.profile, usdRow(today(), 1, 0))
+		a.svc.gateway = f.client() // fresh cache: the gateway now reports the spend
 	}
 	if got := send(alice, chat, nextIdem()); got != 403 {
 		t.Fatalf("send admitted past the hard limit: %d", got)
+	}
+}
+
+// #152 fail closed: a hard limit with an unreadable gateway refuses with SPENDING_UNKNOWN; no hard limit never waits.
+func TestHardLimitFailsClosedWhenCostUnreadable(t *testing.T) {
+	a, f := gatewayApp(t)
+	alice, bob := a.user("alice"), a.user("bobby")
+	f.fail(503)
+	chat := alice.newChat()
+	putSpending(t, alice, map[string]any{"dailySoft": nil, "monthlySoft": nil, "dailyHard": 10000})
+	w := alice.do("POST", "/api/chats/"+chat+"/messages", map[string]string{"Idempotency-Key": nextIdem()}, map[string]string{"input": "blocked"})
+	if w.Code != 403 || errCode(t, w) != "SPENDING_UNKNOWN" {
+		t.Fatalf("want fail closed: %d %s", w.Code, w.Body.String())
+	}
+	var body struct{ Error struct{ Message string } }
+	_ = decodeBody[struct {
+		Error struct{ Code, Message string }
+	}](t, w)
+	if !strings.Contains(w.Body.String(), spendingUnknownMessage) || strings.Contains(w.Body.String(), "gateway-error-body-secret") {
+		t.Fatalf("message/leak: %s", w.Body.String())
+	}
+	_ = body
+	sp := getSpending(t, alice)
+	if sp.CostsAvailable || sp.Day.Spent != nil || sp.Month.Spent != nil || sp.DailyHard == nil || *sp.DailyHard != 10000 {
+		t.Fatalf("unreadable spends must be unknown, not zero: %+v", sp)
+	}
+	// Bob has no hard limit: the down gateway does not delay or block him, and he never asks it.
+	before := f.requests()
+	if got := send(bob, bob.newChat(), nextIdem()); got != 202 {
+		t.Fatalf("bob without hard limit blocked: %d", got)
+	}
+	if got := f.requests(); got != before {
+		t.Fatalf("gateway asked for a user without hard limit: %d -> %d", before, got)
+	}
+	// Removing the limit while costs are unreadable is still possible and unblocks.
+	putSpending(t, alice, map[string]any{"dailySoft": nil, "monthlySoft": nil, "dailyHard": nil})
+	if got := send(alice, alice.newChat(), nextIdem()); got != 202 {
+		t.Fatalf("after removing hard limit with gateway down: %d", got)
+	}
+}
+
+func TestHardLimitReachedFollowsTheSameRule(t *testing.T) {
+	a, f := gatewayApp(t)
+	alice, bob := a.user("alice"), a.user("bobby")
+	ctx := context.Background()
+	// No limit: no gateway read.
+	reached, err := a.svc.HardLimitReached(ctx, alice.id)
+	if err != nil || reached || f.requests() != 0 {
+		t.Fatalf("no limit: reached=%v err=%v requests=%d", reached, err, f.requests())
+	}
+	putSpending(t, alice, map[string]any{"dailySoft": nil, "monthlySoft": nil, "dailyHard": 18000})
+	f.add(alice.profile, usdRow(today(), 1, 0))
+	reached, err = a.svc.HardLimitReached(ctx, alice.id)
+	if err != nil || !reached {
+		t.Fatalf("at limit: reached=%v err=%v", reached, err)
+	}
+	// Unreadable cost with a hard limit is an error (fail closed).
+	a2, f2 := gatewayApp(t)
+	alice2 := a2.user("alice")
+	putSpending(t, alice2, map[string]any{"dailySoft": nil, "monthlySoft": nil, "dailyHard": 10000})
+	f2.fail(404)
+	reached, err = a2.svc.HardLimitReached(context.Background(), alice2.id)
+	if reached || !errors.Is(err, ErrSpendingUnknown) {
+		t.Fatalf("unreadable: reached=%v err=%v", reached, err)
+	}
+	_ = bob
+}
+
+// #152 two-user negative: A never sees or is limited by B's gateway rows, and vice versa.
+func TestTwoUsersSpendingNeverCrossesGatewayTenants(t *testing.T) {
+	a, f := gatewayApp(t)
+	alice, bob := a.user("alice"), a.user("bobby")
+	// Bob has a large gateway cost; Alice has none.
+	f.add(bob.profile, usdRow(today(), 2, 0)) // Rp 36.000
+	putSpending(t, alice, map[string]any{"dailySoft": nil, "monthlySoft": nil, "dailyHard": 18000})
+	putSpending(t, bob, map[string]any{"dailySoft": nil, "monthlySoft": nil, "dailyHard": 18000})
+	asp := getSpending(t, alice)
+	if asp.Day.Spent == nil || *asp.Day.Spent != 0 || asp.HardReached {
+		t.Fatalf("alice sees bob's gateway row: %+v", asp)
+	}
+	bsp := getSpending(t, bob)
+	if bsp.Day.Spent == nil || *bsp.Day.Spent != 36000 || !bsp.HardReached {
+		t.Fatalf("bob's own row: %+v", bsp)
+	}
+	if got := send(alice, alice.newChat(), nextIdem()); got != 202 {
+		t.Fatalf("alice limited by bob's gateway rows: %d", got)
+	}
+	if got := send(bob, bob.newChat(), nextIdem()); got != 403 {
+		t.Fatalf("bob not limited by his own rows: %d", got)
+	}
+	seen := map[string]bool{}
+	for _, t := range f.seenTenants() {
+		seen[t] = true
+	}
+	if !seen[alice.profile] || !seen[bob.profile] || len(seen) != 2 {
+		t.Fatalf("gateway tenants seen: %v", seen)
 	}
 }

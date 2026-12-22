@@ -36,6 +36,7 @@ const (
 
 var (
 	ErrBudget       = errors.New("blog: the daily spending limit is reached")
+	ErrSpendUnknown = errors.New("blog: spending cannot be checked")
 	ErrNoCheck      = errors.New("blog: no check")
 	ErrCheckRunning = errors.New("blog: a check is already running")
 	ErrUnavailable  = errors.New("blog: checking is not available")
@@ -468,7 +469,7 @@ func (s *Service) StartCheck(ctx context.Context, author, postID string) (*Check
 	if s.spend != nil {
 		reached, err := s.spend.HardLimitReached(ctx, author)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("%w: %v", ErrSpendUnknown, err)
 		}
 		if reached {
 			return nil, ErrBudget

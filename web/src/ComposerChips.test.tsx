@@ -9,7 +9,7 @@ import { Chat } from "./Chat";
 
 const ok = <T,>(value: T) => ({ ok: true as const, value });
 const summaryText = (text: string) => (_content: string, el: Element | null) => el?.tagName === "SUMMARY" && el.textContent === text;
-const usage = { tokens: { input: 900, output: 100, cacheRead: 0, cacheWrite: 0, total: 1000 }, finishedRuns: 1, reportedRuns: 1, costIDR: null, unpricedRuns: 0, unknownModelRuns: 0, turns: [], turnsTruncated: false, priceListDate: "", windowTokens: 128000, carriedTokens: null, spending: null, budget: { limit: null, used: null, enforced: false, reached: false, basis: "" } };
+const usage = { tokens: { input: 900, output: 100, cacheRead: 0, cacheWrite: 0, total: 1000 }, finishedRuns: 1, reportedRuns: 1, turns: [], turnsTruncated: false, windowTokens: 128000, carriedTokens: null, spending: null, budget: { limit: null, used: null, enforced: false, reached: false, basis: "" } };
 
 beforeEach(() => {
   vi.stubGlobal("EventSource", class { addEventListener() {} close() {} });

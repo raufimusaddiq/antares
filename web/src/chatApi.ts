@@ -5,7 +5,7 @@
 import { purgeUserState } from "./pwa";
 import { purgeDrafts } from "./drafts";
 import type { AttachmentRef } from "./MediaPreview";
-import { formatDay, grouped } from "./format";
+import { grouped } from "./format";
 
 export interface ChatSummary {
   id: string;
@@ -60,6 +60,7 @@ const CODES = [
   "HISTORY_CHANGED",
   "SEARCH_TIMEOUT",
   "BUDGET_REACHED",
+  "SPENDING_UNKNOWN",
   "MODEL_UNAVAILABLE",
   "MODEL_TRANSPORT_UNAVAILABLE",
   "OPTION_UNSUPPORTED",
@@ -105,6 +106,8 @@ export function describeCode(code: string): string {
       return "The search took too long. Try more specific words.";
     case "BUDGET_REACHED":
       return "You have reached a limit you set (the token limit or the daily spending limit), so no new message was sent. Raise or remove it under Options to continue.";
+    case "SPENDING_UNKNOWN":
+      return "Your spending can't be checked right now, so your daily limit can't be applied. Try again in a moment, or remove the limit.";
     case "MODEL_UNAVAILABLE":
       return "That model or option is not available right now. Nothing was changed.";
     case "MODEL_TRANSPORT_UNAVAILABLE":
@@ -458,14 +461,9 @@ export interface ChatUsage {
   tokens: { input: number; output: number; cacheRead: number; cacheWrite: number; total: number } | null;
   finishedRuns: number;
   reportedRuns: number;
-  costIDR: number | null;
-  unpricedRuns: number;
-  /** Replies whose model the assistant did not name (recovered by polling): no cost can be estimated for them. */
-  unknownModelRuns: number;
   /** Per-reply usage, oldest first; tokens null means that reply reported none. */
   turns: { runId: string; status: string; tokens: { input: number; output: number; total: number } | null }[];
   turnsTruncated: boolean;
-  priceListDate: string;
   /** The size the provider publishes for the last model; null when unknown. Not how full it is. */
   windowTokens: number | null;
   /** How much of the window the conversation fills now. null is unknown (the assistant does not report it): never 0. */
@@ -496,10 +494,9 @@ function parseTurns(v: unknown): ChatUsage["turns"] {
 export function parseUsage(v: unknown): ChatUsage | null {
   const o = obj(v);
   const runs = obj(o?.runs);
-  const cost = obj(o?.cost);
   const ctx = obj(o?.context);
   const b = obj(o?.budget);
-  if (!o || !runs || !cost || !ctx || !b) return null;
+  if (!o || !runs || !ctx || !b) return null;
   const limit = b.limitTokens === null ? null : num(b.limitTokens);
   const used = b.usedTokens === null ? null : num(b.usedTokens);
   if ((b.limitTokens !== null && limit === null) || (b.usedTokens !== null && used === null)) return null;
@@ -512,12 +509,8 @@ export function parseUsage(v: unknown): ChatUsage | null {
     tokens,
     finishedRuns: finished,
     reportedRuns: reported,
-    costIDR: num(cost.amount),
-    unpricedRuns: num(cost.unpricedRuns) ?? 0,
-    unknownModelRuns: num(cost.unknownModelRuns) ?? 0,
     turns: parseTurns(o.turns),
     turnsTruncated: o.turnsTruncated === true,
-    priceListDate: str(cost.priceListDate),
     windowTokens: num(ctx.windowTokens),
     // Only an explicit REPORTED state makes a number an occupancy; anything else stays unknown.
     carriedTokens: ctx.occupancy === "REPORTED" ? num(ctx.carriedTokens) : null,
@@ -529,21 +522,17 @@ export function parseUsage(v: unknown): ChatUsage | null {
 export const getUsage = (chatId: string) => call("GET", `/api/chats/${encodeURIComponent(chatId)}/usage`, parseUsage);
 
 const fmt = grouped;
-const priceDay = (iso: string) => (iso ? formatDay(iso) : iso);
 
-/** The words shown for a chat's usage. Unknown is "—", cost is always labelled an estimate, the budget behaviour is stated. */
+/** The words shown for a chat's usage. Unknown is "—"; tokens, context and the budget behaviour are stated. */
 export function describeUsage(u: ChatUsage): string[] {
   const lines: string[] = [];
   lines.push(u.tokens ? `Used in this chat, all replies (all time): ${fmt(u.tokens.total)} tokens (${fmt(u.tokens.input)} in, ${fmt(u.tokens.output)} out)` : "Used in this chat, all replies (all time): — (none reported)");
-  lines.push(u.costIDR !== null ? `Estimated cost: about Rp ${fmt(Math.round(u.costIDR))}, from the provider price list of ${priceDay(u.priceListDate)}; not a bill` : "Estimated cost: — (no price for the model)");
   lines.push(`Model context window: ${u.windowTokens !== null ? `${fmt(u.windowTokens)} tokens` : "— (unknown)"}`);
   lines.push(
     u.carriedTokens !== null
       ? `Context in use now: ${fmt(u.carriedTokens)} tokens${u.windowTokens ? ` (${Math.min(100, Math.round((u.carriedTokens / u.windowTokens) * 100))}% of the window)` : ""}`
       : "Context in use now: — (the assistant does not report it; the total above is not how full the window is)",
   );
-  if (u.unknownModelRuns > 0) lines.push(`${u.unknownModelRuns} ${u.unknownModelRuns === 1 ? "reply" : "replies"} did not report which model answered (recovered after a disconnect), so no cost is estimated for ${u.unknownModelRuns === 1 ? "it" : "them"}`);
-  if (u.unpricedRuns > u.unknownModelRuns) lines.push(`${u.unpricedRuns - u.unknownModelRuns} ${u.unpricedRuns - u.unknownModelRuns === 1 ? "reply was" : "replies were"} from a model with no known price and ${u.unpricedRuns - u.unknownModelRuns === 1 ? "is" : "are"} left out of the estimate`);
   if (u.finishedRuns > u.reportedRuns) lines.push(`${u.finishedRuns - u.reportedRuns} finished ${u.finishedRuns - u.reportedRuns === 1 ? "reply" : "replies"} reported no usage and ${u.finishedRuns - u.reportedRuns === 1 ? "is" : "are"} not counted`);
   lines.push(...describeBudget(u));
   return lines;
@@ -586,12 +575,13 @@ const parseBudget = (v: unknown): { limit: number | null; min: number; max: numb
   return { limit, min, max };
 };
 
-/** A user's money limits and what they spent (#152). Amounts are estimates in the price list's currency; spent null is
- *  unknown (no reply could be priced), never zero. Soft limits only warn; the daily hard limit refuses new messages. */
+/** A user's money limits and what they spent (#152). Amounts are rupiah estimates converted from gateway USD; spent
+ *  null is unknown/unavailable, never zero. Soft limits only warn; the daily hard limit refuses new messages. */
 export interface Spending {
   currency: string;
-  day: { spent: number | null; unpricedRuns: number };
-  month: { spent: number | null; unpricedRuns: number };
+  costsAvailable: boolean;
+  day: { spent: number | null; unpricedRuns: number; minimum: boolean };
+  month: { spent: number | null; unpricedRuns: number; minimum: boolean };
   dailySoft: number | null;
   monthlySoft: number | null;
   dailyHard: number | null;
@@ -606,10 +596,15 @@ export function parseSpending(v: unknown): Spending | null {
   const d = obj(o?.day);
   const m = obj(o?.month);
   if (!o || !d || !m) return null;
+  const win = (w: Record<string, unknown>) => {
+    const unpriced = amount(w.unpricedRuns) ?? 0;
+    return { spent: amount(w.spent), unpricedRuns: unpriced, minimum: w.minimum === true || unpriced > 0 };
+  };
   return {
     currency: str(o.currency) || "IDR",
-    day: { spent: amount(d.spent), unpricedRuns: amount(d.unpricedRuns) ?? 0 },
-    month: { spent: amount(m.spent), unpricedRuns: amount(m.unpricedRuns) ?? 0 },
+    costsAvailable: o.costsAvailable !== false,
+    day: win(d),
+    month: win(m),
     dailySoft: amount(o.dailySoft),
     monthlySoft: amount(o.monthlySoft),
     dailyHard: amount(o.dailyHard),
@@ -620,10 +615,14 @@ export function parseSpending(v: unknown): Spending | null {
 
 const rp = (n: number) => `Rp ${fmt(Math.round(n))}`;
 
-/** The spending lines: estimates, unknown stays unknown, warnings and the hard limit said differently. */
+/** The spending lines: rupiah estimates, unknown stays unknown, a minimum says so, warnings and the hard limit said differently. */
 export function describeSpending(s: Spending): string[] {
-  const spent = (w: Spending["day"]) =>
-    (w.spent === null ? "— (no priced reply)" : `about ${rp(w.spent)}`) + (w.unpricedRuns > 0 ? `, plus ${w.unpricedRuns} ${w.unpricedRuns === 1 ? "reply" : "replies"} with no known price (not counted)` : "");
+  const spent = (w: Spending["day"]) => {
+    if (!s.costsAvailable) return "unavailable (costs can't be read right now)";
+    if (w.spent === null) return "— (unknown)";
+    const n = w.unpricedRuns;
+    return `about ${rp(w.spent)}` + (n > 0 ? `; minimum (${n} ${n === 1 ? "call has" : "calls have"} no known price and ${n === 1 ? "is" : "are"} not counted)` : "");
+  };
   const lines = [`Estimated spend today (UTC): ${spent(s.day)}`, `Estimated spend this month: ${spent(s.month)}`];
   if (s.dailySoft !== null) lines.push(`Daily warning at ${rp(s.dailySoft)}${s.warnings.includes("daily") ? ": reached (a warning only; messages still go through)" : ""}`);
   if (s.monthlySoft !== null) lines.push(`Monthly warning at ${rp(s.monthlySoft)}${s.warnings.includes("monthly") ? ": reached (a warning only; messages still go through)" : ""}`);
@@ -1113,50 +1112,78 @@ const parseChatNotes = (v: unknown): ChatNotes | null => {
 
 export const getChatNotes = (chatId: string) => call("GET", `/api/chats/${encodeURIComponent(chatId)}/notes`, parseChatNotes);
 export const putChatNotes = (chatId: string, text: string) => call("PUT", `/api/chats/${encodeURIComponent(chatId)}/notes`, parseChatNotes, { text });
-/** One group of the usage dashboard (#151). estimate is null when nothing in it could be priced. */
+/** One gateway group of the usage dashboard (#151); estimate is rupiah, null when costs are unavailable. */
 export interface UsageTotals {
   runs: number;
+  calls?: number;
   unreported: number;
   unpriced: number;
   input: number;
   output: number;
   cacheRead: number;
   estimate: number | null;
+  minimum?: boolean;
+}
+export interface UsageByChat {
+  chatId: string;
+  title: string;
+  deleted: boolean;
+  runs: number;
+  unreported: number;
+  input: number;
+  output: number;
+  cacheRead: number;
 }
 export interface UsageRange {
   days: number;
   since: string;
   currency: string;
-  priceDate: string;
+  costsAvailable: boolean;
+  costSince?: string;
   total: UsageTotals;
   byModel: (UsageTotals & { model: string })[];
-  byChat: (UsageTotals & { chatId: string; title: string; deleted: boolean })[];
+  byChat: UsageByChat[];
   byDay: (UsageTotals & { day: string })[];
 }
 
+const reqNum = (o: Record<string, unknown>, k: string): number | null => (typeof o[k] === "number" && Number.isFinite(o[k]) ? (o[k] as number) : null);
+
 function totals(v: unknown): UsageTotals | null {
-  if (typeof v !== "object" || v === null) return null;
-  const o = v as Record<string, unknown>;
-  const n = (k: string) => (typeof o[k] === "number" ? (o[k] as number) : NaN);
-  const t = { runs: n("runs"), unreported: n("unreported"), unpriced: n("unpriced"), input: n("input"), output: n("output"), cacheRead: n("cacheRead") };
-  if (Object.values(t).some(Number.isNaN)) return null;
+  const o = obj(v);
+  if (!o) return null;
+  const runs = reqNum(o, "runs");
+  const input = reqNum(o, "input");
+  const output = reqNum(o, "output");
+  const cacheRead = reqNum(o, "cacheRead");
+  if (runs === null || input === null || output === null || cacheRead === null) return null;
   const e = o.estimate;
-  if (e !== null && typeof e !== "number") return null;
-  return { ...t, estimate: e as number | null };
+  if (e !== undefined && e !== null && typeof e !== "number") return null;
+  const calls = o.calls === undefined ? undefined : reqNum(o, "calls");
+  if (o.calls !== undefined && calls === null) return null;
+  const unpriced = o.unpriced === undefined ? 0 : reqNum(o, "unpriced");
+  const unreported = o.unreported === undefined ? 0 : reqNum(o, "unreported");
+  if (unpriced === null || unreported === null) return null;
+  return { runs, ...(calls !== undefined ? { calls: calls ?? undefined } : {}), unreported, unpriced, input, output, cacheRead, estimate: typeof e === "number" ? e : null, minimum: o.minimum === true || unpriced > 0 };
 }
 
 export function parseUsageRange(v: unknown): UsageRange | null {
-  if (typeof v !== "object" || v === null) return null;
-  const o = v as Record<string, unknown>;
+  const o = obj(v);
+  if (!o || !Array.isArray(o.byModel) || !Array.isArray(o.byChat) || !Array.isArray(o.byDay)) return null;
   const total = totals(o.total);
-  const list = <T,>(x: unknown, extra: (r: Record<string, unknown>) => T | null) =>
-    Array.isArray(x) ? x.map((r) => { const t = totals(r); const e = typeof r === "object" && r ? extra(r as Record<string, unknown>) : null; return t && e ? { ...t, ...e } : null; }) : null;
-  const byModel = list(o.byModel, (r) => (typeof r.model === "string" ? { model: r.model } : null));
-  const byChat = list(o.byChat, (r) => (typeof r.chatId === "string" && typeof r.title === "string" && typeof r.deleted === "boolean" ? { chatId: r.chatId, title: r.title, deleted: r.deleted } : null));
-  const byDay = list(o.byDay, (r) => (typeof r.day === "string" ? { day: r.day } : null));
-  if (!total || !byModel || !byChat || !byDay || [byModel, byChat, byDay].some((l) => l.some((x) => x === null))) return null;
-  if (typeof o.days !== "number" || typeof o.since !== "string" || typeof o.currency !== "string" || typeof o.priceDate !== "string") return null;
-  return { days: o.days, since: o.since, currency: o.currency, priceDate: o.priceDate, total, byModel: byModel as UsageRange["byModel"], byChat: byChat as UsageRange["byChat"], byDay: byDay as UsageRange["byDay"] };
+  const byModel = o.byModel.map((r) => { const o2 = obj(r); const t = totals(r); return o2 && t && typeof o2.model === "string" ? { ...t, model: o2.model } : null; });
+  const byChat = o.byChat.map((r) => {
+    const c = obj(r);
+    if (!c || typeof c.chatId !== "string" || typeof c.title !== "string" || typeof c.deleted !== "boolean") return null;
+    const runs = reqNum(c, "runs"), input = reqNum(c, "input"), output = reqNum(c, "output"), cacheRead = reqNum(c, "cacheRead");
+    const unreported = c.unreported === undefined ? 0 : reqNum(c, "unreported");
+    if (runs === null || input === null || output === null || cacheRead === null || unreported === null) return null;
+    return { chatId: c.chatId, title: c.title, deleted: c.deleted, runs, unreported, input, output, cacheRead };
+  });
+  const byDay = o.byDay.map((r) => { const o2 = obj(r); const t = totals(r); return o2 && t && typeof o2.day === "string" ? { ...t, day: o2.day } : null; });
+  if (!total || byModel.some((x) => x === null) || byChat.some((x) => x === null) || byDay.some((x) => x === null)) return null;
+  if (reqNum(o, "days") === null || typeof o.since !== "string" || typeof o.currency !== "string" || typeof o.costsAvailable !== "boolean") return null;
+  if (o.costSince !== undefined && o.costSince !== null && typeof o.costSince !== "string") return null;
+  return { days: o.days as number, since: o.since, currency: o.currency, costsAvailable: o.costsAvailable, costSince: typeof o.costSince === "string" && o.costSince ? o.costSince : undefined, total, byModel: byModel as UsageRange["byModel"], byChat: byChat as UsageRange["byChat"], byDay: byDay as UsageRange["byDay"] };
 }
 
 export const getUsageRange = (days: 7 | 30 | 90) => call("GET", `/api/me/usage?days=${days}`, parseUsageRange);

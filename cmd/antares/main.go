@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -18,6 +19,7 @@ import (
 	"github.com/raufimusaddiq/antares/internal/chat"
 	"github.com/raufimusaddiq/antares/internal/config"
 	"github.com/raufimusaddiq/antares/internal/kenari"
+	"github.com/raufimusaddiq/antares/internal/literouter"
 	"github.com/raufimusaddiq/antares/internal/modelpolicy"
 	"github.com/raufimusaddiq/antares/internal/nouride"
 	"github.com/raufimusaddiq/antares/internal/push"
@@ -166,6 +168,11 @@ func run() error {
 	var titler chat.Titler         // without a key, a chat's title is its first words
 	var summarizer chat.Summarizer // and a shared picture is the whole answer
 	chatCat := kenari.NewWithAuth(cfg.ModelsURL, string(cfg.ModelsAPIKey), nil)
+	var usageGateway *literouter.Client
+	if cfg.ModelsURL != kenari.DefaultURL {
+		base := strings.TrimSuffix(strings.TrimRight(cfg.ModelsURL, "/"), "/models")
+		usageGateway = literouter.New(base, cfg.ModelsAPIKey, nil)
+	}
 	var mediaCat auth.ModelCatalogue
 	if cfg.ModelsURL != kenari.DefaultURL {
 		mediaCat = kenari.New(kenari.DefaultURL, nil)
@@ -185,7 +192,7 @@ func run() error {
 			}}
 		titler, summarizer = m, m
 	}
-	chats, err := chat.New(chat.Options{DB: db, Box: box, Nouride: nourideClient, Kenari: chatCat, Notifier: pusher,
+	chats, err := chat.New(chat.Options{DB: db, Box: box, Nouride: nourideClient, Kenari: chatCat, Gateway: usageGateway, IDRPerUSD: cfg.IDRPerUSD, Notifier: pusher,
 		Jobs: os.Getenv("ANTARES_JOBS") == "on", Media: mediaSource, Titler: titler, Summarizer: summarizer})
 	if err != nil {
 		return err

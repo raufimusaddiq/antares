@@ -135,6 +135,8 @@ func reply(w http.ResponseWriter, p Post, err error) {
 		apiError(w, http.StatusUnprocessableEntity, "INVALID_REQUEST", "That cannot be saved or published as it is", nil)
 	case errors.Is(err, ErrBudget):
 		apiError(w, http.StatusForbidden, "BUDGET_REACHED", "You have reached the daily spending limit you set; raise or remove it to continue", nil)
+	case errors.Is(err, ErrSpendUnknown):
+		apiError(w, http.StatusForbidden, "SPENDING_UNKNOWN", "Your spending can't be checked right now, so your daily limit can't be applied. Try again in a moment, or remove the limit.", nil)
 	case errors.Is(err, ErrCheckRunning):
 		apiError(w, http.StatusConflict, "CHECK_RUNNING", "A check is already running for this post", nil)
 	case errors.Is(err, ErrUnavailable):

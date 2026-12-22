@@ -152,7 +152,7 @@ func SetTokenBudget(ctx context.Context, db *sql.DB, userID string, limit int64,
 	return err
 }
 
-// SpendingLimits are a user's optional money limits in the price list's currency (#152). Zero means not set.
+// SpendingLimits are a user's optional money limits in whole rupiah (#152). Zero means not set.
 type SpendingLimits struct {
 	DailySoft, MonthlySoft, DailyHard float64
 }

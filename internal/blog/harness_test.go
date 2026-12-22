@@ -48,9 +48,12 @@ func newApp(t testing.TB) *app { return newAppWithBackend(t, nil) }
 // newAppWithBackend also turns the AI check on, against a scripted backend (nil: checking is not offered).
 func newAppWithBackend(t testing.TB, fh *fakeNouride) *app { return newAppWith(t, fh, nil) }
 
-type spendFake struct{ reached bool }
+type spendFake struct {
+	reached bool
+	err     error
+}
 
-func (s *spendFake) HardLimitReached(context.Context, string) (bool, error) { return s.reached, nil }
+func (s *spendFake) HardLimitReached(context.Context, string) (bool, error) { return s.reached, s.err }
 
 func newAppWith(t testing.TB, fh *fakeNouride, spend Spend) *app {
 	t.Helper()

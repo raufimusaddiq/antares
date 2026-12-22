@@ -2022,7 +2022,7 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
   );
 }
 
-/** Optional money limits (#152): two warnings and one hard limit, in the price list's currency. Empty means none. */
+/** Optional money limits (#152): two warnings and one hard limit, in whole rupiah. Empty means none. */
 function SpendingForm({ spending, onSaved }: { spending: Spending; onSaved: () => void }) {
   const server = spendingFields(spending);
   const [v, setV] = useState(server);

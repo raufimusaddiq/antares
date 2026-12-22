@@ -14,26 +14,6 @@ import (
 	"github.com/raufimusaddiq/antares/internal/store"
 )
 
-// Price list. Taken 2026-10-23 from https://kenari.id/v1/models, the provider
-// Hermes is configured with (base_url https://kenari.id/v1, model
-// deepseek-v4-1-flash). The provider quotes IDR in micro-IDR per 1M tokens and
-// publishes no cache-write price. Only models whose price was read there are
-// listed: any other model is shown as unpriced, never guessed. Re-read the URL
-// and change this table together with its date when the provider changes.
-const (
-	priceListDate = "2026-10-23"
-	priceCurrency = "IDR"
-)
-
-type price struct {
-	inMicro, outMicro, cacheReadMicro float64 // micro-IDR per 1M tokens
-	window                            int64   // context_length, tokens
-}
-
-var prices = map[string]price{
-	"deepseek-v4-1-flash": {inMicro: 2_750_000_000, outMicro: 5_500_000_000, cacheReadMicro: 65_000_000, window: 1_000_000},
-}
-
 // Token budget. There is none unless the user sets one (PUT /api/me/budget): no
 // default, no constant. The limit is per user: admission sums the reported
 // input+output tokens of all the user's chats, so a new chat does not reset it (the
@@ -45,17 +25,6 @@ const (
 	maxTokenBudget int64 = 1_000_000_000
 	budgetBasis          = "input + output tokens reported across all your chats; input includes cache reads"
 )
-
-// estimateIDR prices one model's usage. Hermes' input_tokens includes cache
-// reads and writes, so cache reads are priced at the cache rate and everything
-// else (cache writes included, as no write price is published) at the input rate.
-func estimateIDR(p price, u store.RunUsage) float64 {
-	fresh := u.Input - u.CacheRead
-	if fresh < 0 {
-		fresh = 0
-	}
-	return (float64(fresh)*p.inMicro + float64(u.Output)*p.outMicro + float64(u.CacheRead)*p.cacheReadMicro) / 1e6 / 1e6
-}
 
 type usageView struct {
 	ChatID string `json:"chatId"`
@@ -76,16 +45,6 @@ type usageView struct {
 		Occupancy     string `json:"occupancy"`     // UNKNOWN; REPORTED only when an upstream field says how full the window is
 		CarriedTokens *int64 `json:"carriedTokens"` // set only when Occupancy is REPORTED
 	} `json:"context"`
-	Cost struct {
-		Estimated    bool     `json:"estimated"`
-		Currency     string   `json:"currency"`
-		Amount       *float64 `json:"amount"` // null when no reported run could be priced
-		UnpricedRuns int      `json:"unpricedRuns"`
-		// UnknownModelRuns are reported replies whose model Hermes did not say (a reply
-		// recovered by polling): they cannot be priced, and are also in UnpricedRuns.
-		UnknownModelRuns int    `json:"unknownModelRuns"`
-		PriceListDate    string `json:"priceListDate"`
-	} `json:"cost"`
 	// Budget: LimitTokens is null when the user set none. UsedTokens is null while no
 	// finished reply reported usage: unknown, not zero. Enforced is true only when a
 	// limit is set and usage is known; otherwise the limit, if any, is not being applied.
@@ -124,13 +83,12 @@ type tokensView struct {
 
 const atLimit = "new messages are refused until the limit is raised or removed; a reply already running finishes"
 
-func buildUsage(chatID string, cu store.ChatUsage, limit, userUsed int64, userKnown bool) usageView {
+func buildUsage(chatID string, cu store.ChatUsage, limit, userUsed int64, userKnown bool, window *int64) usageView {
 	var v usageView
 	v.Context.Occupancy = "UNKNOWN"
+	v.Context.WindowTokens = window
 	v.ChatID = chatID
 	v.Runs.Finished, v.Runs.Reported = cu.Finished, cu.Reported
-	v.Cost.Estimated, v.Cost.Currency = true, priceCurrency
-	v.Cost.PriceListDate = priceListDate
 	v.Budget.Basis, v.Budget.AtLimit, v.Budget.Scope = budgetBasis, atLimit, "all your chats"
 	if limit > 0 {
 		v.Budget.LimitTokens = &limit
@@ -151,36 +109,18 @@ func buildUsage(chatID string, cu store.ChatUsage, limit, userUsed int64, userKn
 		}
 		v.Turns = append(v.Turns, tv)
 	}
-	if p, ok := prices[cu.LastModel]; ok {
-		w := p.window
-		v.Context.WindowTokens = &w
-	}
 	if cu.Reported == 0 {
 		return v
 	}
 	var t tokensView
-	var sum float64
-	priced := false
 	for _, m := range cu.ByModel {
 		t.Input += m.Input
 		t.Output += m.Output
 		t.CacheRead += m.CacheRead
 		t.CacheWrite += m.CacheWrite
-		if p, ok := prices[m.Model]; ok {
-			sum += estimateIDR(p, m.RunUsage)
-			priced = true
-		} else {
-			v.Cost.UnpricedRuns += m.Runs
-			if m.Model == "" {
-				v.Cost.UnknownModelRuns += m.Runs
-			}
-		}
 	}
 	t.Total = t.Input + t.Output
 	v.Tokens = &t
-	if priced {
-		v.Cost.Amount = &sum
-	}
 	return v
 }
 
@@ -213,8 +153,15 @@ func (s *Service) chatUsage(w http.ResponseWriter, r *http.Request) {
 		internalError(w, "user usage", err)
 		return
 	}
-	v := buildUsage(chatID, cu, limit, used, known)
-	sp, err := s.spending(r.Context(), s.db, uid)
+	var window *int64
+	if cu.LastModel != "" && s.kenari != nil {
+		if m, found, err := s.kenari.Get(r.Context(), cu.LastModel); err == nil && found && m.ContextLength != nil && *m.ContextLength > 0 {
+			w := int64(*m.ContextLength)
+			window = &w
+		}
+	}
+	v := buildUsage(chatID, cu, limit, used, known, window)
+	sp, err := s.spending(r.Context(), uid)
 	if err != nil {
 		internalError(w, "spending", err)
 		return

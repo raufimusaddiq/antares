@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/raufimusaddiq/antares/internal/auth"
+	"github.com/raufimusaddiq/antares/internal/literouter"
 	"github.com/raufimusaddiq/antares/internal/nouride"
 	"github.com/raufimusaddiq/antares/internal/push"
 	"github.com/raufimusaddiq/antares/internal/secrets"
@@ -988,6 +989,8 @@ type appOpts struct {
 	titler    Titler
 	summary   Summarizer
 	media     MediaSource
+	gateway   *literouter.Client
+	idrPerUSD float64
 }
 
 func newApp(t testing.TB, o ...appOpts) *app {
@@ -1025,6 +1028,8 @@ func newApp(t testing.TB, o ...appOpts) *app {
 		Media:      opt.media,
 		Titler:     opt.titler,
 		Summarizer: opt.summary,
+		Gateway:    opt.gateway,
+		IDRPerUSD:  opt.idrPerUSD,
 	})
 	if err != nil {
 		t.Fatal(err)

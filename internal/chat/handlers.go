@@ -451,13 +451,21 @@ func (s *Service) admit(w http.ResponseWriter, r *http.Request, uid, chatID, ide
 	if s.admitHook != nil {
 		s.admitHook()
 	}
-	run, created, err := store.AdmitRunGated(r.Context(), s.db, uid, chatID, idem, s.now(), budget, s.hardLimitGate(uid))
+	spendGate, err := s.prepareHardLimitGate(r.Context(), uid)
+	if err != nil {
+		internalError(w, "spending gate", err)
+		return store.Run{}, false
+	}
+	run, created, err := store.AdmitRunGated(r.Context(), s.db, uid, chatID, idem, s.now(), budget, spendGate)
 	switch {
 	case errors.Is(err, store.ErrBudget):
 		apiError(w, http.StatusForbidden, "BUDGET_REACHED", "This conversation has reached the token limit you set; raise or remove it to continue")
 		return store.Run{}, false
 	case errors.Is(err, errSpendLimit):
 		apiError(w, http.StatusForbidden, "BUDGET_REACHED", "You have reached the daily spending limit you set; raise or remove it to continue")
+		return store.Run{}, false
+	case errors.Is(err, ErrSpendingUnknown):
+		apiError(w, http.StatusForbidden, "SPENDING_UNKNOWN", spendingUnknownMsg)
 		return store.Run{}, false
 	case errors.Is(err, store.ErrNoChat):
 		notFound(w)

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"net/url"
 	"path/filepath"
 	"regexp"
@@ -78,6 +79,9 @@ type Config struct {
 	ModelsURL    string
 	ModelsAPIKey Secret
 
+	// IDRPerUSD converts gateway USD costs to rupiah estimates (ANTARES_IDR_PER_USD, default 18000). Must be positive.
+	IDRPerUSD float64
+
 	// Automatic chat titles (internal/chat/title.go): an OpenAI-compatible endpoint, key and small model that
 	// write a chat's title from its first message. Without TitleAPIKey a title is the message's first words.
 	// The key is an inference key (the same kind every tenant profile is given); it never reaches a browser or a log.
@@ -94,6 +98,7 @@ type Config struct {
 const (
 	defaultIssuer          = "https://accounts.google.com"
 	defaultContainerPrefix = "antares-nouride-"
+	defaultIDRPerUSD       = 18000
 )
 
 var containerPrefixRE = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,40}$`)
@@ -206,6 +211,14 @@ func Load(getenv func(string) string) (Config, error) {
 	}
 	if raw := strings.TrimSpace(getenv("ANTARES_KENARI_API_KEY")); raw != "" {
 		c.KenariAPIKey = Secret(raw)
+	}
+	c.IDRPerUSD = defaultIDRPerUSD
+	if raw := strings.TrimSpace(getenv("ANTARES_IDR_PER_USD")); raw != "" {
+		if n, err := strconv.ParseFloat(raw, 64); err != nil || math.IsNaN(n) || math.IsInf(n, 0) || n <= 0 {
+			problems = append(problems, "ANTARES_IDR_PER_USD must be a positive number")
+		} else {
+			c.IDRPerUSD = n
+		}
 	}
 	c.ModelsURL = "https://kenari.id/v1/models" // kenari.DefaultURL; config cannot import kenari
 	if raw := strings.TrimSpace(getenv("ANTARES_MODELS_URL")); raw != "" {

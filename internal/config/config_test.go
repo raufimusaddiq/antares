@@ -390,3 +390,22 @@ func TestModelsCatalogueConfig(t *testing.T) {
 		}
 	}
 }
+
+func TestIDRPerUSDConfig(t *testing.T) {
+	base := map[string]string{"ANTARES_DB_PATH": "/x/a.db", "ANTARES_SECRET_KEY": goodKey}
+	c, err := Load(env(base))
+	if err != nil || c.IDRPerUSD != 18000 {
+		t.Fatalf("default: %v %v", c.IDRPerUSD, err)
+	}
+	base["ANTARES_IDR_PER_USD"] = " 15500.5 "
+	c, err = Load(env(base))
+	if err != nil || c.IDRPerUSD != 15500.5 {
+		t.Fatalf("override: %v %v", c.IDRPerUSD, err)
+	}
+	for _, bad := range []string{"0", "-1", "NaN", "Inf", "abc"} {
+		base["ANTARES_IDR_PER_USD"] = bad
+		if _, err := Load(env(base)); err == nil || !strings.Contains(err.Error(), "ANTARES_IDR_PER_USD") {
+			t.Errorf("%q accepted or unnamed: %v", bad, err)
+		}
+	}
+}

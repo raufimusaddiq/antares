@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/raufimusaddiq/antares/internal/kenari"
+	"github.com/raufimusaddiq/antares/internal/literouter"
 	"github.com/raufimusaddiq/antares/internal/nouride"
 	"github.com/raufimusaddiq/antares/internal/secrets"
 	"github.com/raufimusaddiq/antares/internal/store"
@@ -59,6 +60,10 @@ type Options struct {
 	Titler Titler
 	// Summarizer, if set, writes the summary on a shared picture (summary.go). Nil: no summary, the picture is the answer.
 	Summarizer Summarizer
+	// Gateway reads LiteRouter usage for spending limits and the usage dashboard. Nil means costs cannot be read.
+	Gateway *literouter.Client
+	// IDRPerUSD converts gateway USD costs to rupiah estimates. Positive; zero uses 18000.
+	IDRPerUSD float64
 }
 
 // MediaSource reads a generated media file from the caller's tenant bucket on media-mcp.
@@ -84,6 +89,8 @@ type Service struct {
 	stall     time.Duration
 	notifier  Notifier
 	kenari    *kenari.Catalogue
+	gateway   *literouter.Client
+	idrPerUSD float64
 
 	// queueConflictHook, when set by a test, runs after a queued message was refused for a busy chat and
 	// before its claim is released (queue.go), to place the run's end inside that window.
@@ -132,8 +139,11 @@ func New(o Options) (*Service, error) {
 	if o.Heartbeat <= 0 {
 		o.Heartbeat = 15 * time.Second
 	}
+	if !(o.IDRPerUSD > 0) {
+		o.IDRPerUSD = defaultIDRPerUSD
+	}
 	ctx, cancel := context.WithCancel(context.Background())
-	s := &Service{db: o.DB, box: o.Box, hx: o.Nouride, now: o.Now, backoff: o.Backoff, heartbeat: o.Heartbeat, stall: o.RunStall, notifier: o.Notifier, kenari: o.Kenari, jobs: o.Jobs, media: o.Media, titler: o.Titler, summarizer: o.Summarizer,
+	s := &Service{db: o.DB, box: o.Box, hx: o.Nouride, now: o.Now, backoff: o.Backoff, heartbeat: o.Heartbeat, stall: o.RunStall, notifier: o.Notifier, kenari: o.Kenari, gateway: o.Gateway, idrPerUSD: o.IDRPerUSD, jobs: o.Jobs, media: o.Media, titler: o.Titler, summarizer: o.Summarizer,
 		base: ctx, stop: cancel, live: map[string]*liveRun{}}
 	s.wg.Add(1)
 	go s.jobShutdownLoop()
