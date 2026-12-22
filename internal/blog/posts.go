@@ -55,7 +55,7 @@ type Options struct {
 	Spend   Spend // checks are refused while the author is over their daily hard limit; nil applies none
 	// CheckMode is "on" (the default when empty), "smoke" (synthetic test accounts only) or "off"; a value that is none of them turns the check off (New logs it).
 	CheckMode string
-	// Catalogue, if set, lets the administrator's default model for the post check be validated against Kenari's list; nil trusts a default that is switched on.
+	// Catalogue, if set, lets the administrator's default model for the post check be validated against the model list; nil trusts a default that is switched on.
 	Catalogue modelpolicy.Catalogue
 }
 

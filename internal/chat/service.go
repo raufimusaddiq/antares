@@ -45,8 +45,8 @@ type Options struct {
 	Heartbeat time.Duration
 	// RunStall bounds the silence of a running chat run (defaultRunStall when zero).
 	RunStall time.Duration
-	// Kenari is the model catalogue image input is checked against. Nil means image input is
-	// reported unavailable (CATALOGUE_NOT_CONFIGURED), never assumed.
+	// The model list (internal/kenari) is what image input is checked against. Nil means image
+	// input is reported unavailable (CATALOGUE_NOT_CONFIGURED), never assumed.
 	Kenari *kenari.Catalogue
 	// Notifier, if set, is told when a run reaches a terminal status (UXP-002).
 	Notifier Notifier

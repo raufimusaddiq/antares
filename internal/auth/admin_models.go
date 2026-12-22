@@ -19,7 +19,7 @@ import (
 	"github.com/raufimusaddiq/antares/internal/store"
 )
 
-// Admin → Models (specs/004-admin-full-control): every model Kenari offers with an on/off switch (the block list), the default
+// Admin → Models (specs/004-admin-full-control): every model the model list offers with an on/off switch (the block list), the default
 // per purpose, and per-model usage totals. One read for the screen; the writes are PUT /api/admin/model-policy (switches)
 // and PUT /api/admin/model-defaults.
 
@@ -94,7 +94,7 @@ func (a *Auth) modelsView(ctx context.Context) (modelsView, error) {
 			r.Purposes = append(r.Purposes, "chat", "summary", "blog_assistant")
 		}
 	}
-	for _, id := range blocked { // a switched-off model Kenari no longer lists must still be switchable back on
+	for _, id := range blocked { // a switched-off model the model list no longer lists must still be switchable back on
 		add(id, "", false)
 	}
 	for _, p := range purposeOrder {
@@ -165,8 +165,8 @@ func validModelID(id string) bool {
 }
 
 // adminSetModelDefaults saves the default for chat, summaries and titles, and the blog assistant. A purpose left out is unchanged,
-// "" returns it to the service default; a model must be one Kenari lists for chat, not past its sunset and switched on (a
-// default that is already saved may stay: Kenari may be unreadable right now, or have dropped it).
+// "" returns it to the service default; a model must be one LiteRouter lists for chat, not past its sunset and switched on (a
+// default that is already saved may stay: LiteRouter may be unreadable right now, or have dropped it).
 func (a *Auth) adminSetModelDefaults(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<10)
 	dec := json.NewDecoder(r.Body)

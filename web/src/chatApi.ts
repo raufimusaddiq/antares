@@ -732,7 +732,7 @@ export interface ProviderEntry {
 }
 
 export interface ModelCatalog {
-  /** When Kenari was last read. */
+  /** When the model list was last read. */
   fetchedAt: string;
   /** True when that read is older than the freshness window because the latest read failed. */
   stale: boolean;
@@ -822,13 +822,13 @@ export const putModelVisibility = (hidden: string[]) =>
 /** Words for a model's published price; a value the catalogue left out is "unknown", never 0. */
 export function describePrice(p: ModelPrice | null): string {
   if (!p) return "Price: unknown";
-  if (p.free) return "Price: free (Kenari)";
+  if (p.free) return "Price: free";
   const money = (v: number | null) => {
     if (v === null) return "unknown";
     return p.currency === "IDR" && p.unit === "micro_idr_per_1m_tokens" ? `Rp ${(v / 1e6).toLocaleString("id-ID")}` : `${v} ${p.currency}`;
   };
   const per = p.currency === "IDR" && p.unit === "micro_idr_per_1m_tokens" ? " per 1M tokens" : ` (${p.unit})`;
-  return `Price (Kenari): in ${money(p.input)}, out ${money(p.output)}, cached in ${money(p.cacheRead)}${per}`;
+  return `Price: in ${money(p.input)}, out ${money(p.output)}, cached in ${money(p.cacheRead)}${per}`;
 }
 
 // ---- capability discovery -------------------------------------------------------

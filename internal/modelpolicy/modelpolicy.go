@@ -13,7 +13,7 @@ import (
 	"github.com/raufimusaddiq/antares/internal/store"
 )
 
-// Catalogue is the Kenari model list.
+// Catalogue is the model list (LiteRouter).
 type Catalogue interface {
 	List(ctx context.Context) ([]kenari.Model, error)
 }
@@ -21,12 +21,12 @@ type Catalogue interface {
 // Why a saved default cannot be used.
 const (
 	OK        = ""
-	NotListed = "not_listed" // Kenari no longer lists it for this purpose
+	NotListed = "not_listed" // the model list no longer lists it for this purpose
 	Sunset    = "sunset"
 	Off       = "off" // an administrator switched it off
 )
 
-// ChatUsable is true for a model Kenari lists for chat that has not been sunset.
+// ChatUsable is true for a model LiteRouter lists for chat that has not been sunset.
 func ChatUsable(m kenari.Model, now time.Time) bool { return m.Chat() && !pastSunset(m, now) }
 
 func pastSunset(m kenari.Model, now time.Time) bool {

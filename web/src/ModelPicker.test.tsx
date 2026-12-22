@@ -40,7 +40,7 @@ describe("parseModels", () => {
   });
   it("prints a price with its provenance and a missing number as unknown, never 0", () => {
     const c = parseModels(catalog)!;
-    expect(describePrice(c.providers[0].models[0].price)).toBe("Price (Kenari): in Rp 2.750, out Rp 5.500, cached in unknown per 1M tokens");
+    expect(describePrice(c.providers[0].models[0].price)).toBe("Price: in Rp 2.750, out Rp 5.500, cached in unknown per 1M tokens");
     expect(describePrice(null)).toBe("Price: unknown");
   });
 });
@@ -426,7 +426,7 @@ describe("ModelPicker on demand (#145)", () => {
     expect(document.body.textContent).toMatch(/lists no models/i);
   });
 
-  it("says when the catalogue is stale and when Kenari was last read", async () => {
+  it("says when the model list is stale and when it was last read", async () => {
     const d = deferred();
     render(<ModelPicker chatId="A" disabled={false} />);
     await answerGet(d, "/api/chats/A", 0, chatOf("A", null));
