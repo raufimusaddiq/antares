@@ -85,7 +85,7 @@ export function UsageDashboard({ page = false }: { page?: boolean } = {}) {
                 )}
               </p>
               {hasCosts ? (
-                <p className="label">Estimated costs are rupiah estimates converted from the gateway's USD costs, not the provider's bill.</p>
+                <p className="label">Costs are rupiah estimates converted from dollar prices, not the provider's bill.</p>
               ) : (
                 <p className="label" role="status">
                   Costs are unavailable right now; the token numbers are what Antares recorded.
@@ -119,20 +119,20 @@ export function UsageDashboard({ page = false }: { page?: boolean } = {}) {
                     <thead>
                       <tr>
                         <th scope="col">Day (UTC)</th>
+                        {hasCosts && <th scope="col">Est. cost</th>}
                         <th scope="col">{hasCosts ? "Calls" : "Replies"}</th>
                         <th scope="col">Tokens</th>
                         <th scope="col">Cached</th>
-                        {hasCosts && <th scope="col">Estimated cost</th>}
                       </tr>
                     </thead>
                     <tbody>
                       {data.byDay.map((d) => (
                         <tr key={d.day}>
                           <td>{formatDay(d.day)}</td>
+                          {hasCosts && <td>{costText(data, d)}</td>}
                           <td>{num(d.runs)}</td>
                           <td>{tokens(d)}</td>
                           <td>{num(d.cacheRead)}</td>
-                          {hasCosts && <td>{costText(data, d)}</td>}
                         </tr>
                       ))}
                     </tbody>
@@ -149,22 +149,22 @@ export function UsageDashboard({ page = false }: { page?: boolean } = {}) {
                     <thead>
                       <tr>
                         <th scope="col">Model</th>
+                        {hasCosts && <th scope="col">Est. cost</th>}
                         <th scope="col">{hasCosts ? "Calls" : "Replies"}</th>
                         <th scope="col">Input</th>
                         <th scope="col">Output</th>
                         <th scope="col">Cached</th>
-                        {hasCosts && <th scope="col">Estimated cost</th>}
                       </tr>
                     </thead>
                     <tbody>
                       {data.byModel.map((m) => (
                         <tr key={m.model}>
                           <td>{m.model || "not reported"}</td>
+                          {hasCosts && <td>{costText(data, m)}</td>}
                           <td>{num(m.runs)}</td>
                           <td>{num(m.input)}</td>
                           <td>{num(m.output)}</td>
                           <td>{num(m.cacheRead)}</td>
-                          {hasCosts && <td>{costText(data, m)}</td>}
                         </tr>
                       ))}
                     </tbody>
@@ -183,7 +183,6 @@ export function UsageDashboard({ page = false }: { page?: boolean } = {}) {
                         <th scope="col">Chat</th>
                         <th scope="col">Replies</th>
                         <th scope="col">Tokens</th>
-                        <th scope="col">Cached</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -195,7 +194,6 @@ export function UsageDashboard({ page = false }: { page?: boolean } = {}) {
                             {c.unreported ? ` (${c.unreported} unreported)` : ""}
                           </td>
                           <td>{tokens(c)}</td>
-                          <td>{num(c.cacheRead)}</td>
                         </tr>
                       ))}
                     </tbody>
