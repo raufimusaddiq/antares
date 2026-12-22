@@ -59,7 +59,9 @@ export function followUpText(event: unknown): string | null {
   if (!e) return null;
   const params = obj(e.params) ?? {};
   const message = typeof params.message === "string" ? params.message : typeof e.humanFriendlyMessage === "string" ? e.humanFriendlyMessage : "";
-  const extra = obj(e.formState) ?? (params.context !== undefined ? { context: params.context } : null);
+  // An empty formState is still sent by the renderer; keep @ToAssistant's context in that case.
+  const form = obj(e.formState);
+  const extra = form && Object.keys(form).length > 0 ? form : params.context !== undefined ? { context: params.context } : form;
   const json = extra && Object.keys(extra).length > 0 ? "\n\n```json\n" + JSON.stringify(extra, null, 2) + "\n```" : "";
   return cleanReply(message + json);
 }

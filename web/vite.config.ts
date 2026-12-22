@@ -17,7 +17,7 @@ function stripOpenUITelemetry(): Plugin {
       ["function isRuntimeTelemetryEnabled(env) {", "function isRuntimeTelemetryEnabled(env) { return false;"],
       ["function getPostHogConfig(env) {", "function getPostHogConfig(env) { return void 0;"],
     ],
-    "lang-core/dist/index.mjs": [
+    "lang-core/dist/validation-": [
       ["function recordSystemPromptGeneration(spec, inputShape) {", "function recordSystemPromptGeneration(spec, inputShape) { return;"],
       ["function prepareParserParseTelemetry() {", "function prepareParserParseTelemetry() { return void 0;"],
       ["async function postCapture(event, properties, runtime) {", "async function postCapture(event, properties, runtime) { return;"],

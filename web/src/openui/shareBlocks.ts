@@ -108,11 +108,18 @@ function node(v: unknown): Block[] {
 // scatter chart, or one with a negative value, is named.
 function chart(t: string, p: Record<string, unknown>): Block[] {
   const labels = list(p.labels).map(str);
-  const nums = (v: unknown) => list(v).filter((n): n is number => typeof n === "number");
+  // Series values may now be null (a missing point): keep the hole, never shift or replace it with 0.
+  const nums = (v: unknown): (number | null)[] => list(v).map((n) => (typeof n === "number" && Number.isFinite(n) ? n : null));
   const series = p.series === undefined ? [{ name: "", values: nums(p.values) }] : list(p.series).map((x) => ({ name: str(propsOf(x).category), values: nums(propsOf(x).values) }));
-  const drawn = /^(Bar|HorizontalBar|Pie|Radial|SingleStackedBar)Chart$/.test(t) && series.length > 0 && series.length <= 5 && series.every((x) => x.values.length === labels.length && labels.length > 0 && x.values.every((v) => v >= 0));
+  const grouped = typeof p.stackGroups === "object" && p.stackGroups !== null && Object.keys(p.stackGroups).length > 0;
+  const drawn =
+    /^(Bar|HorizontalBar|Pie|Radial|SingleStackedBar)Chart$/.test(t) &&
+    !grouped &&
+    series.length > 0 &&
+    series.length <= 5 &&
+    series.every((x) => x.values.length === labels.length && labels.length > 0 && x.values.every((v) => typeof v === "number" && v >= 0));
   if (!drawn) return muted("A chart is in the chat; it is not drawn here.");
-  return [{ kind: "bars", unit: str(p.yLabel), series: series.map((x) => x.name), bars: labels.map((l, i): [string, number[]] => [l, series.map((x) => x.values[i])]) }];
+  return [{ kind: "bars", unit: str(p.yLabel), series: series.map((x) => x.name), bars: labels.map((l, i): [string, number[]] => [l, series.map((x) => x.values[i] as number)]) }];
 }
 
 // Inline Markdown (bold, code, links) as one run list; paragraphs and list items each start a line. A table, code or

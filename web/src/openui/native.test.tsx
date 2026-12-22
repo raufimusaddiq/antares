@@ -3,7 +3,8 @@
 // built-in actions, which only ever reach the composer or a confirmed new tab.
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
-import { openuiChatExamples } from "@openuidev/react-ui/genui-lib";
+import { Renderer } from "@openuidev/react-lang";
+import { openuiChatExamples, openuiChatLibrary } from "@openuidev/react-ui/genui-lib";
 import { ALLOWED_ACTIONS, followUpText, runAction, safeUrl } from "./actions";
 import RichBlock from "./Block";
 import { ReplyContext } from "./reply";
@@ -38,6 +39,9 @@ describe("the gate over the chat library", () => {
     expect(check('$n = 0\nroot = Card([TextContent("x")])').ok).toBe(false); // state
     expect(check(`root = Card([TextContent("${"a".repeat(20_001)}")])`).ok).toBe(false);
   });
+  it("accepts the library's new nullable Series points and BarChart stackGroups", () => {
+    expect(check('root = Card([c])\nc = BarChart(["A", "B", "C"], [Series("S", [1, null, 3])], "grouped", "X", "Y", 200, {S: "g"})')).toEqual({ ok: true });
+  });
 });
 
 describe("whole-reply detection", () => {
@@ -71,6 +75,7 @@ describe("actions", () => {
   it("turns a follow-up into composer text, with form values as JSON", () => {
     expect(followUpText({ type: "continue_conversation", params: { message: "Tell me more" }, humanFriendlyMessage: "x" })).toBe("Tell me more");
     expect(followUpText({ type: "continue_conversation", params: {}, humanFriendlyMessage: "Plan it", formState: { days: 3 } })).toBe('Plan it\n\n```json\n{\n  "days": 3\n}\n```');
+    expect(followUpText({ type: "continue_conversation", params: { context: "hidden" }, humanFriendlyMessage: "Plan it", formState: {} })).toBe('Plan it\n\n```json\n{\n  "context": "hidden"\n}\n```');
     const reply = vi.fn();
     expect(runAction("continue_conversation", { params: { message: "Go" } }, { reply })).toEqual({ ok: true });
     expect(reply).toHaveBeenCalledWith("Go");
@@ -345,5 +350,45 @@ describe("rendering", () => {
       { kind: "md", text: "Here it is:\n\n" },
       { kind: "openui", source: 'root = Card([t])\n\nt = TextContent("```bash\\necho hi\\n```")', closed: true },
     ]);
+  });
+});
+
+// Audit package C's nine broken-output shapes, rendered by the new OpenUI Renderer WITHOUT repair():
+// 5 (ragged/scalar columns), 7a (invalid Button.type dropped, both buttons kept) and 9 (a cut-off string
+// closed by the parser) render on OpenUI's own; the rest still lose or duplicate content and keep repair().
+describe("the new OpenUI Renderer on the audit fixtures, without repair()", () => {
+  const renderRaw = (source: string) => {
+    const { container } = render(
+      <Renderer.Root response={source} library={openuiChatLibrary} isStreaming={false} onAction={() => {}} onError={() => {}}>
+        <Renderer.Content />
+      </Renderer.Root>,
+    );
+    return {
+      text: container.textContent!,
+      controls: [...container.querySelectorAll("button,input,select,textarea")].map((e) => e.getAttribute("aria-label") || e.textContent || e.getAttribute("name") || ""),
+    };
+  };
+  it.each([
+    ["1 a name assigned inside ListBlock and used by a sibling", 'root = Card([list, item1])\nlist = ListBlock([\n  item1 = ListItem("Alpha", "first")\n  item2 = ListItem("Beta", "second")\n])', "12Alphafirst34Betasecond", []],
+    ["2 a nested repeated wrapper list", 'root = Card([a, [b, [c]], d])\na = TextContent("alpha")\nb = TextContent("beta")\nc = TextContent("gamma")\nd = TextContent("delta")', "alphadelta", []],
+    ["3 an unreferenced list after an InlineHeader", 'root = Card([head])\nhead = InlineHeader("Plan", "Steps")\nitems = ListBlock([item1, item2])\nitem1 = ListItem("Alpha", "first")\nitem2 = ListItem("Beta", "second")', "PlanSteps", []],
+    ["4 a missing Col closer followed by a valid statement", 'root = Card([tbl, note])\ntbl = Table([\n  Col("Name", ["A", "B"],\n  Col("Count", [1, 2])\n])\nnote = TextContent("After")', "NameAB", []],
+    ["5 scalar and ragged columns", 'root = Card([tbl])\ntbl = Table([Col("Name", ["A", "B"]), Col("Count", [1]), Col("Total", 5)])', "NameCountTotalA15B", []],
+    ["6 variant: and header: in positional calls", 'root = Card([list, facts])\nlist = ListBlock([item1], variant: "number")\nitem1 = ListItem("One", "first")\nfacts = EntityList([{left: "A", right: "1"}], header: {left: "K", right: "V"})', "1OnefirstA1KV", []],
+    ["7a invalid Button.type", 'root = Card([b])\nb = Buttons([Button("One", @ToAssistant("one"), "primary", "submit"), Button("Two", @ToAssistant("two"), "secondary")])', "OneTwo", ["One", "Two"]],
+    ["7b Form receiving a raw array", 'root = Card([form])\nform = Form("ask", [Button("Send", @ToAssistant("sent"))], [fc])\nfc = FormControl("Name", Input("name", "Your name"))', "", []],
+    ["8 null suggestions", 'root = Card([TextContent("hi"), follow])\nfollow = FollowUpBlock([null, FollowUpItem("More"), null])', "hiRelated QueriesMore", ["", "More", ""]],
+    ["9 a genuinely cut-off string", 'root = Card([a, b])\na = TextContent("first")\nb = TextContent("cut of', "firstcut of", []],
+  ])("%s", (_name, source, text, controls) => {
+    const got = renderRaw(source);
+    expect(got.text).toBe(text);
+    expect(got.controls).toEqual(controls);
+  });
+  it("does not inject a style element while rendering a rich block", () => {
+    const create = vi.spyOn(document, "createElement");
+    const source = 'root = Card([head, txt, quote, code, list, table, tabs, follow], [{title: "A", sourceName: "Site", url: "https://example.com/a"}])\nhead = CardHeader("Title")\ntxt = TextContent("A claim [1]")\nquote = Callout("info", "Note", "Read this")\ncode = CodeBlock("javascript", "const a = 1;")\nlist = ListBlock([item1])\nitem1 = ListItem("One", "first")\ntable = Table([Col("A", ["x"]), Col("B", [1])])\ntabs = Tabs([tab])\ntab = TabItem("a", "First", [TextContent("Inside")])\nfollow = FollowUpBlock([FollowUpItem("More")])';
+    const { container } = render(<RichBlock source={source} />);
+    expect(container.textContent).toContain("A claim");
+    expect(create.mock.calls.some(([tag]) => String(tag).toLowerCase() === "style")).toBe(false);
   });
 });
