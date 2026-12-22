@@ -407,6 +407,11 @@ button.danger:where(:not(.openui-root *)):hover:not(:disabled) { background: col
 .chat-topbar-status[data-phase="disconnected"], .chat-topbar-status[data-phase="detached"], .chat-topbar-status[data-phase="failed"], .chat-topbar-status[data-phase="cancelled"] { background: var(--blush); }
 .drawer-scrim, .mobile-drawer-open, .mobile-drawer-close, .mobile-new-chat { display: none; }
 .log { --log-pad: 1rem; flex: 1; min-height: 0; overflow: auto; padding: var(--log-pad) 0 3.5rem; position: relative; overflow-anchor: none; overscroll-behavior: contain; }
+@media (max-width: 40rem), (max-height: 560px) {
+  .conversation:has(.extras.open) .log,
+  .conversation:has([data-media="strip"]) .log { padding-block: 0; }
+  .conversation:has(.extras.open) .extras.open { flex-shrink: 1; min-height: 0; padding-block: 8px; }
+}
 
 /* ---- starting card: calm open editorial welcome above the composer ------------ */
 .pane.empty .log { flex: 0 0 0; min-height: 0; padding: 0; overflow: hidden; }
@@ -796,8 +801,11 @@ textarea:where(:not(.openui-root *)) { font-family: var(--font-ui); font-size: v
 .draft-note { margin: 0 0 0.5rem; font-size: var(--fs-body-sm); }
 .template-manager { margin: 0 0 0.5rem; font-size: var(--fs-body-sm); }
 .template-manager ul { margin: 0.25rem 0; padding: 0; list-style: none; }
-.template-manager li { display: flex; align-items: center; gap: 0.5rem; }
-.template-manager form { display: grid; gap: 0.5rem; margin-top: 0.5rem; }
+.template-manager li { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; min-width: 0; max-width: 100%; box-sizing: border-box; }
+.template-manager code { min-width: 0; max-width: 100%; overflow-wrap: anywhere; box-sizing: border-box; }
+.template-manager form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.5rem; margin-top: 0.5rem; min-width: 0; max-width: 100%; box-sizing: border-box; }
+.template-manager label { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; max-width: 100%; box-sizing: border-box; }
+.template-manager :is(input, textarea) { min-width: 0; max-width: 100%; box-sizing: border-box; }
 /* Pending approvals and questions from the assistant (RunPrompts). */
 /* Tool activity (issue #163): one group per reply, folded once the reply ends. */
 .activity { margin: 0.25rem 0 0.5rem; }

@@ -74,6 +74,13 @@ describe("final visual check: short home and Options (item 11)", () => {
     expect(entry).toMatch(/\.chat-home \.write:has\(\.extras\.open\) (?:> )?\.composer \{[^}]*flex:\s*none/);
     expect(entry).toMatch(/\.chat-home \.write:has\(\.extras\.open\) \.extras\.open \{[^}]*min-height:\s*0;[^}]*overflow-y:\s*auto/);
     expect(entry).toMatch(/\.chat-home \.write:has\(\.extras\.open\) \.composer textarea \{[^}]*min-height:\s*3\.25rem/);
-    expect(entry).toMatch(/@media \(max-height: 360px\) \{[\s\S]*?\.chat-home \.write:has\(\.extras\.open\) h1 \{[^}]*clip: rect\(0 0 0 0\)/);
+    expect(entry).toMatch(/@media \(max-height: 455px\) \{[\s\S]*?\.chat-home \.write:has\(\.extras\.open\) h1 \{[^}]*clip: rect\(0 0 0 0\)/);
+    expect(entry).toMatch(/@media \(max-height: 455px\) \{[\s\S]*?\.chat-home \.write:has\(\.extras\.open\) \.composer \{[^}]*padding-block:\s*4px/);
+    expect(entry).toMatch(/@media \(max-height: 455px\) \{[\s\S]*?\.chat-home \.write:has\(\.extras\.open\) \.extras\.open \{[^}]*padding-block:\s*4px;[^}]*margin-block:\s*0 4px/);
+    expect(entry).toMatch(/@media \(max-height: 455px\) \{[\s\S]*?\.chat-home \.write:has\(\.extras\.open\) \.model-choice \{[^}]*text-overflow:\s*ellipsis/);
+    expect(entry).toMatch(/@media \(max-height: 455px\) \{[\s\S]*?\.chat-home \.write:has\(\.extras\.open\) \.composer-bar \{[^}]*flex-wrap:\s*nowrap/);
+    expect(entry).toMatch(/\.chat-home:has\(\.extras\.open\) \{[^}]*overflow-y:\s*hidden;[^}]*padding-bottom:\s*env\(safe-area-inset-bottom\)/);
+    expect(entry).toMatch(/\.chat-home \.write:has\(\.extras\.open\) \{[^}]*padding-block:\s*0/);
+    expect(styles).toMatch(/@media \(max-width: 40rem\), \(max-height: 560px\) \{[\s\S]*?\.conversation:has\(\.extras\.open\) \.log,[\s\S]*?\.conversation:has\(\[data-media="strip"\]\) \.log \{ padding-block: 0; \}/);
   });
 });

@@ -413,13 +413,23 @@ describe("final visual check must-fix contracts", () => {
     expect(css).not.toMatch(/max\(12rem/);
   });
   it("lays out narrow attachment strips as a capped two-column grid with a 40px preview and 44px remove icon", () => {
-    expect(media).toMatch(/\.composer \[data-media="strip"\] \{[^}]*display:\s*grid;[^}]*grid-template-columns:\s*repeat\(2, minmax\(0, 1fr\)\)[^}]*gap:\s*4px[^}]*max-height:\s*min\(120px, 30dvh\)[^}]*overflow-y:\s*auto/);
+    expect(media).toMatch(/\.composer \[data-media="strip"\] \{[^}]*display:\s*grid;[^}]*grid-template-columns:\s*repeat\(2, minmax\(0, 1fr\)\)[^}]*gap:\s*4px[^}]*max-height:\s*clamp\(70px,\s*calc\(var\(--keyboard-h,\s*100dvh\) - 15rem\),\s*112px\)[^}]*min-height:\s*0;[^}]*overflow-y:\s*auto/);
     expect(media).toMatch(/\.composer \[data-media="thumb"\] \{ width: 40px; height: 40px; \}/);
     expect(media).toMatch(/\.composer \[data-media="item"\] \{[^}]*grid-template-columns: 40px minmax\(0, 1fr\) var\(--ctl-lg\)/);
     expect(media).toMatch(/\[data-media="remove"\][^}]*min-width:\s*var\(--ctl-lg\)[^}]*min-height:\s*var\(--ctl-lg\)/);
-    expect(media).toMatch(/\.composer \[data-media="item"\]\[data-status="failed"\] \{[^}]*grid-column:\s*1 \/ -1/);
+    expect(media).toMatch(/\.composer \[data-media="item"\]\[data-status="failed"\] \{[^}]*grid-column:\s*1 \/ -1;[^}]*display:\s*grid;[^}]*grid-template-columns:\s*minmax\(0, 1fr\) auto var\(--ctl-lg\)/);
+    expect(media).toMatch(/\.composer \[data-media="item"\]\[data-status="failed"\] \[data-media="thumb"\] \{ display: none; \}/);
+    expect(media).toMatch(/@media \(max-width: 40rem\) and \(max-height: 360px\) \{[\s\S]*?\.composer \[data-media="strip"\] \{ max-height: 74px; \}/);
+    expect(media).toMatch(/@media \(max-width: 40rem\), \(max-height: 560px\) \{[\s\S]*?\.composer \[data-media="wait"\]\[role="status"\] \{[^}]*clip-path:\s*inset\(50%\)/);
     expect(media).toMatch(/@media \(max-width: 40rem\) and \(max-height: 36rem\)[\s\S]*?\.composer \[data-media="detail"\]/);
     expect(css).not.toMatch(/\.composer \[data-media="item"\] \{ flex: none;/);
+  });
+  it("keeps template forms inside the Options panel and wraps their actions", () => {
+    expect(css).toMatch(/\.template-manager form \{ display: grid; grid-template-columns: minmax\(0, 1fr\)[^}]*min-width: 0; max-width: 100%; box-sizing: border-box/);
+    expect(css).toMatch(/\.template-manager label \{[^}]*display: grid;[^}]*grid-template-columns: minmax\(0, 1fr\)/);
+    expect(css).toMatch(/\.template-manager :is\(input, textarea\) \{[^}]*min-width: 0;[^}]*max-width: 100%;[^}]*box-sizing: border-box/);
+    expect(css).toMatch(/\.template-manager li \{[^}]*flex-wrap: wrap/);
+    expect(css).toMatch(/\.template-manager code \{[^}]*overflow-wrap: anywhere/);
   });
   it("stacks narrow Markdown tables into labelled rows with table roles", () => {
     const wrap = block(".tablewrap.stacked {");

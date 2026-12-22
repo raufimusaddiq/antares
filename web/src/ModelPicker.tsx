@@ -317,6 +317,8 @@ export function ModelPicker({
         const next = e.currentTarget.open;
         setOpen(next);
         if (next) {
+          const menu = e.currentTarget.querySelector<HTMLElement>(".model-menu");
+          if (menu) menu.scrollTop = 0;
           load(true);
           place();
         }

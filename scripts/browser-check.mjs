@@ -133,7 +133,7 @@ function transcript(rich) {
 const DATA = { [PLAIN]: transcript(false), [RICH]: transcript(true) };
 const b64 = (s) => Buffer.from(s).toString("base64url");
 
-const state = { manyPosts: false, visitor: false, meState: "ACTIVE", noWriting: false, log: [], delayMs: 15, models: false, admin: false, email: "reader@example.test", budgetReached: false, emptyList: false, hold: false, assets: new Map(), deleted: [], sent: [], failNextUpload: false, runs: new Map(), blogCheck: false, takedown: false, notices: [], posts: null, models: null, ai: null, progress: null, progressAnchor: null, entryPost: false, entryLong: false, entryDelayMs: 0, jobsTab: false };
+const state = { manyPosts: false, visitor: false, meState: "ACTIVE", noWriting: false, log: [], delayMs: 15, models: false, admin: false, email: "reader@example.test", budgetReached: false, emptyList: false, hold: false, assets: new Map(), deleted: [], sent: [], failNextUpload: false, runs: new Map(), blogCheck: false, takedown: false, notices: [], posts: null, models: null, ai: null, progress: null, progressAnchor: null, entryPost: false, entryLong: false, entryDelayMs: 0, jobsTab: false, logoutFail: false, logoutDelayMs: 0, logoutStarted: false, notifications: false, templates: [], longModel: false, manyChats: false };
 // A slow runner answers later than a fast one. MOCK_DELAY_MS adds that latency to the image endpoints of the mock (upload, delete, send) so
 // the ordering a slow CI runner produces can be reproduced on demand. Unset (the default) the mock answers at once.
 const MOCK_DELAY = Number(process.env.MOCK_DELAY_MS || 0);
@@ -149,6 +149,15 @@ function api(req, res, url) {
   state.log.push(`${req.method} ${url.pathname}${url.search}`);
   if (req.method === "POST" && /^\/api\/chats\/[^/]+\/messages\/\d+\/summary$/.test(url.pathname)) return send(200, { summary: "# Hosting yourself costs less\n- Seats scale with headcount\n- A small server is cheap until someone patches it" });
   if (url.pathname === "/api/me") return state.visitor ? send(401, {}) : send(200, { email: state.email, displayName: "Reader", requestedAt: "", state: state.meState, ...(state.admin ? { canAdmin: true } : {}) });
+  if (state.notifications && url.pathname === "/api/me/notifications" && req.method === "GET") return send(200, { configured: true, mode: "off", devices: [] });
+  if (url.pathname === "/api/auth/logout" && req.method === "POST") {
+    req.resume(); state.logoutStarted = true;
+    const fail = state.logoutFail;
+    return void setTimeout(() => {
+      if (fail) return send(503, { error: { code: "INTERNAL", message: "x", requestId: "r" } });
+      res.writeHead(204); res.end();
+    }, state.logoutDelayMs);
+  }
   // The blog (specs/001-blog-cms-openui-publish): the same shapes the Go server documents, with text that tries to push a
   // phone sideways (a long unbroken address, a long code line).
   if (url.pathname === "/api/blog/capabilities") return send(200, { writing: !state.noWriting, check: state.blogCheck === true, webSearch: state.blogCheck === true });
@@ -306,7 +315,9 @@ function api(req, res, url) {
   if (url.pathname === "/api/chats") {
     if (state.emptyList) return send(200, { chats: [], nextCursor: "" });
     const c = (id, title) => ({ id, title, createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z", activeRunId: "" });
-    return send(200, { chats: [c(PLAIN, "Plain conversation"), c(RICH, "Rich conversation")], nextCursor: "" });
+    const chats = [c(PLAIN, "Plain conversation"), c(RICH, "Rich conversation")];
+    if (state.manyChats) chats.unshift(...Array.from({ length: 18 }, (_, i) => c((i + 1).toString(16).padStart(32, "0"), `Earlier chat ${i + 1}`)));
+    return send(200, { chats, nextCursor: "" });
   }
   const m = /^\/api\/chats\/([0-9a-f]{32})\/messages$/.exec(url.pathname);
   if (m && DATA[m[1]]) {
@@ -322,7 +333,7 @@ function api(req, res, url) {
   if (url.pathname === "/api/capabilities") return send(200, { capabilities: [...(state.models ? [{ id: "models", label: "Models", status: "available" }] : []), ...(state.hold ? [{ id: "steer", label: "Steer", status: "available" }] : []), ...(state.jobsTab ? [{ id: "jobs", label: "Scheduled tasks", status: "available" }] : [])], toolsets: [], providers: [], skills: [] });
   // ONLY=shots shows the model picker with a long catalogue, as in production.
   if (state.models && url.pathname === "/api/models") {
-    const model = (i) => ({ id: `model-${String(i).padStart(2, "0")}-${["flash", "pro", "mini", "vision"][i % 4]}`, available: true, hidden: false, reasoning: i % 3 === 0, reasoningEfforts: i % 3 === 0 ? ["low", "high"] : [], modalities: { input: i % 4 === 3 ? ["text", "image"] : ["text"], output: ["text"] }, contextWindow: 128000, price: null });
+    const model = (i) => ({ id: state.longModel && i === 1 ? "litellm-reasoning-preview-2026-12-16-with-extended-context" : `model-${String(i).padStart(2, "0")}-${["flash", "pro", "mini", "vision"][i % 4]}`, available: true, hidden: false, reasoning: i % 3 === 0, reasoningEfforts: i % 3 === 0 ? ["low", "high"] : [], modalities: { input: i % 4 === 3 ? ["text", "image"] : ["text"], output: ["text"] }, contextWindow: 128000, price: null });
     return send(200, { source: "literouter", fetchedAt: "2026-10-28T08:00:00Z", stale: false, default: { provider: "custom", model: "model-00-flash" }, unsupported: {}, providers: [{ slug: "custom", name: "Kenari", available: true, models: Array.from({ length: 40 }, (_, i) => model(i)) }] });
   }
   // Settings → Memory & skills (#248): what the assistant remembers, with a long entry that must wrap.
@@ -333,7 +344,17 @@ function api(req, res, url) {
     const c = (runs, input, output, cacheRead = 0, unreported = 0) => ({ runs, unreported, input, output, cacheRead });
     return send(200, { days: 7, since: "2026-10-23", currency: "IDR", costsAvailable: true, costSince: "2026-10-23", total: t(37, 1267791, 34914, 12000, 5500), byModel: [{ model: "minimax-m3-1-flash", ...t(37, 1267791, 34914, 12000, 5500) }], byChat: [{ chatId: PLAIN, title: "Kemampuan yang Bisa Dibantu", deleted: false, ...c(5, 340000, 6743, 100) }, { chatId: RICH, title: "Saran Game untuk Weekend", deleted: false, ...c(1, 38000, 1047, 10) }, { chatId: "", title: "", deleted: true, ...c(29, 830000, 21168, 50, 9) }], byDay: Array.from({ length: 7 }, (_, i) => ({ day: `2026-10-${23 + i}`, ...t(i * 2, 40000 * i * i, 1000 * i, 100 * i, 100 * i) })) });
   }
-  if (url.pathname === "/api/me/templates") return send(200, { templates: [] });
+  if (url.pathname === "/api/me/templates" && req.method === "GET") return send(200, { templates: state.templates });
+  if (url.pathname === "/api/me/templates" && req.method === "POST") {
+    let raw = ""; req.on("data", (d) => (raw += d));
+    req.on("end", () => { const b = JSON.parse(raw || "{}"); const t = { id: hex32(), name: b.name, body: b.body }; state.templates.push(t); send(201, t); }); return;
+  }
+  const tpl = /^\/api\/me\/templates\/([0-9a-f]{32})$/.exec(url.pathname);
+  if (tpl && req.method === "PUT") {
+    let raw = ""; req.on("data", (d) => (raw += d));
+    req.on("end", () => { const b = JSON.parse(raw || "{}"); const t = state.templates.find((x) => x.id === tpl[1]); if (!t) return send(404, { error: { code: "NOT_FOUND", message: "x", requestId: "r" } }); t.name = b.name; t.body = b.body; send(200, t); }); return;
+  }
+  if (tpl && req.method === "DELETE") { state.templates = state.templates.filter((x) => x.id !== tpl[1]); res.writeHead(204); return void res.end(); }
   if (url.pathname === "/api/blog/capabilities") return send(200, { writing: true, check: state.blogCheck === true, webSearch: state.blogCheck === true });
   if (url.pathname === "/api/blog/limits") return send(200, BLOG_LIMITS);
   if (/^\/api\/(me\/new-chat-draft|chats\/[0-9a-f]{32}\/draft)$/.test(url.pathname)) {
@@ -2339,6 +2360,278 @@ async function visualFixes(browser) {
     await page.screenshot({ path: path.join(outDir, "visual-fixes-chat-" + v.name + ".png") });
     check("visual-fixes chat " + v.name + ": no console errors", consoleErrors.length === 0, consoleErrors.slice(0, 2).join(" | "));
     await ctx.close();
+  }
+
+  // Item 3: reopening the model picker starts at the top so Search is visible, then normal scrolling and Escape still work.
+  state.models = true; state.longModel = false; state.emptyList = true;
+  try {
+    for (const v of [{ name: "390", w: 390, h: 844, big: false }, { name: "568x320-125", w: 568, h: 320, big: true }]) {
+      const { ctx, page, consoleErrors } = await openPage(browser, { viewport: { width: v.w, height: v.h }, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+      try {
+        await page.goto(base + "/");
+        await page.waitForSelector(".chat-home .composer", { timeout: 8000 });
+        if (v.big) { await page.evaluate(() => document.documentElement.setAttribute("data-text", "larger")); await page.waitForTimeout(100); }
+        await page.waitForFunction(() => /Default/.test(document.querySelector(".composer-bar .model-picker > summary")?.textContent ?? ""), null, { timeout: 5000 }).catch(() => {});
+        await page.locator(".model-picker > summary").click();
+        await page.waitForSelector(".model-menu .model-row");
+        await page.locator(".model-menu").evaluate((e) => { e.scrollTop = e.scrollHeight; });
+        await page.waitForTimeout(50);
+        const scrolled = await page.locator(".model-menu").evaluate((e) => e.scrollTop);
+        await page.locator(".model-menu .model-row input").last().check();
+        await page.keyboard.press("Escape");
+        await page.waitForFunction(() => !document.querySelector(".model-picker").open);
+        const closedFocus = await page.evaluate(() => document.activeElement === document.querySelector(".model-picker > summary"));
+        await page.locator(".model-picker > summary").click();
+        await page.waitForSelector(".model-menu .model-row");
+        await page.waitForTimeout(120);
+        const m = await page.evaluate(() => {
+          const menu = document.querySelector(".model-menu");
+          const search = menu.querySelector('input[type="search"]');
+          const mr = menu.getBoundingClientRect(), sr = search.getBoundingClientRect();
+          const top = menu.scrollTop;
+          menu.scrollTop = 80;
+          const canScroll = menu.scrollTop > 0;
+          menu.scrollTop = 0;
+          return { top, searchTop: sr.top, searchBottom: sr.bottom, searchLeft: sr.left, searchRight: sr.right, menuTop: mr.top, menuBottom: mr.bottom, vh: innerHeight, vw: innerWidth, searchVisible: sr.top >= mr.top - 1 && sr.bottom <= mr.bottom + 1 && sr.top >= 0 && sr.bottom <= innerHeight && sr.left >= 0 && sr.right <= innerWidth, canScroll, menuScrolls: menu.scrollHeight > menu.clientHeight + 4, overflowX: document.documentElement.scrollWidth - innerWidth };
+        });
+        await page.screenshot({ path: path.join(outDir, "visual-fixes-picker-reopen-" + v.name + ".png") });
+        check("3 picker reopen " + v.name + ": list returns to top, Search is visible, list still scrolls and Escape returns focus", scrolled > 20 && m.menuScrolls && m.top === 0 && m.searchVisible && m.canScroll && closedFocus && m.overflowX <= 0, JSON.stringify({ ...m, scrolled, closedFocus }));
+        await page.keyboard.press("Escape");
+        check("3 picker reopen " + v.name + ": no console errors", consoleErrors.length === 0, consoleErrors.slice(0, 2).join(" | "));
+      } finally { await ctx.close(); }
+    }
+  } finally { state.emptyList = false; state.models = false; }
+
+  // Item 4: four files and a failed one fit on a short phone / landscape / keyboard, keeping the entire Send target visible.
+  const attachPng = (name) => ({ name, mimeType: "image/png", buffer: Buffer.concat([PNG, Buffer.from(name.replace(/\.png$/, ""), "latin1")]) });
+  for (const v of [
+    { name: "320x420-125", w: 320, h: 420, big: true, kb: false, cap: 112 },
+    { name: "568x320-125", w: 568, h: 320, big: true, kb: false, cap: 74 },
+    { name: "568x320", w: 568, h: 320, big: false, kb: false, cap: 74 },
+    { name: "390x844-125-keyboard", w: 390, h: 844, big: true, kb: true, cap: 112 },
+  ]) {
+    state.emptyList = false; state.models = false; state.failNextUpload = false; state.assets.clear(); state.deleted.length = 0;
+    const { ctx, page, consoleErrors } = await openPage(browser, { viewport: { width: v.w, height: v.h }, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+    try {
+      await page.goto(base + "/");
+      await page.waitForSelector(".vitem", { timeout: 8000 });
+      await page.waitForSelector("#composer-input", { timeout: 8000 });
+      if (v.big) { await page.evaluate(() => document.documentElement.setAttribute("data-text", "larger")); await page.waitForTimeout(100); }
+      const files = ["one-very-long-image-name-that-should-be-ellipsized-in-a-narrow-column-but-still-accessible.png", "two.png", "three.png", "four.png"];
+      await page.locator('input[type=file][aria-label="Choose images"]').setInputFiles(files.map(attachPng));
+      await until(page, () => document.querySelectorAll('.composer [data-media="item"]').length === 4 && [...document.querySelectorAll('.composer [data-media="item"]')].every((x) => x.dataset.status === "ready"));
+      await page.fill("#composer-input", "Please describe these.");
+      if (v.kb) await page.evaluate(() => { document.documentElement.dataset.keyboard = "open"; document.documentElement.style.setProperty("--keyboard-h", "420px"); });
+      await page.waitForTimeout(140);
+      const measureAttach = () => page.evaluate((kb) => {
+        const r = (e) => { const x = e.getBoundingClientRect(); return { top: x.top, bottom: x.bottom, left: x.left, right: x.right, width: x.width, height: x.height }; };
+        const strip = document.querySelector('.composer [data-media="strip"]');
+        const comp = document.querySelector(".composer");
+        const send = document.querySelector('.composer button[type="submit"]');
+        const ta = document.querySelector("#composer-input");
+        const wait = document.querySelector('.composer [data-media="wait"]');
+        const failed = document.querySelector('.composer [data-media="item"][data-status="failed"]');
+        const items = [...document.querySelectorAll('.composer [data-media="item"]')];
+        const vh = kb ? 420 : innerHeight;
+        const wr = wait ? wait.getBoundingClientRect() : null;
+        return {
+          vw: innerWidth, winH: innerHeight, vh, strip: strip ? r(strip) : null, comp: comp ? r(comp) : null, send: send ? r(send) : null, ta: ta ? r(ta) : null,
+          stripOverflowY: strip ? getComputedStyle(strip).overflowY : null,
+          wait: wait ? { role: wait.getAttribute("role"), w: wr.width, h: wr.height } : null,
+          overflowX: document.documentElement.scrollWidth - innerWidth, scrollY: window.scrollY, docH: document.documentElement.scrollHeight, bodyH: document.body.scrollHeight,
+          sendDisabled: send?.disabled, items: items.length,
+          failed: failed ? {
+            rect: r(failed),
+            error: failed.querySelector('[role="alert"]') ? r(failed.querySelector('[role="alert"]')) : null,
+            retry: failed.querySelector("button:not([data-media=remove])") ? r(failed.querySelector("button:not([data-media=remove])")) : null,
+            remove: failed.querySelector('[data-media="remove"]') ? r(failed.querySelector('[data-media="remove"]')) : null,
+            thumbHidden: !failed.querySelector('[data-media="thumb"]') || getComputedStyle(failed.querySelector('[data-media="thumb"]')).display === "none",
+          } : null,
+        };
+      }, v.kb);
+      const m = await measureAttach();
+      const wholeSend = m.send && m.send.top >= 0 && m.send.bottom <= m.vh + 0.5 && m.send.left >= 0 && m.send.right <= m.vw + 0.5 && m.send.bottom <= m.comp.bottom + 1;
+      const capped = m.strip && m.strip.height <= v.cap + 1 && m.stripOverflowY === "auto" && m.ta && m.ta.top >= m.strip.bottom - 1 && m.ta.bottom <= m.vh + 0.5;
+      const waitHidden = !m.wait || (m.wait.role === "status" && m.wait.w <= 1 && m.wait.h <= 1);
+      check("4 attachments " + v.name + ": four files fit visible height, Send whole and enabled, strip capped at " + v.cap + "px", wholeSend && capped && waitHidden && m.overflowX <= 0 && m.scrollY === 0 && m.docH <= m.winH + 1 && m.bodyH <= m.vh + 1 && !m.sendDisabled && m.items === 4, JSON.stringify(m));
+      await page.screenshot({ path: path.join(outDir, "visual-fixes-attach-" + v.name + ".png") });
+      await page.locator('.composer [data-media="item"] [data-media="remove"]').first().click();
+      state.failNextUpload = true;
+      await page.locator('input[type=file][aria-label="Choose images"]').setInputFiles(attachPng("error.png"));
+      await page.waitForSelector('.composer [data-media="item"][data-status="failed"]');
+      await page.locator('.composer [data-media="strip"]').evaluate((e) => { e.scrollTop = e.scrollHeight; });
+      await page.waitForTimeout(120);
+      const f = await measureAttach();
+      const failedFull = f.failed && Math.abs(f.failed.rect.width - f.strip.width) <= 1 && f.failed.thumbHidden;
+      const errorInView = f.failed && f.failed.error && f.failed.error.width > 0 && f.failed.error.height > 0 && f.failed.error.top >= f.strip.top - 1 && f.failed.error.bottom <= f.strip.bottom + 1 && f.failed.error.bottom <= f.vh + 1;
+      const separated = f.failed && f.failed.error && f.failed.retry && f.failed.remove && f.failed.error.right <= f.failed.retry.left + 1 && f.failed.retry.right <= f.failed.remove.left + 1 && f.failed.retry.height >= 44 && f.failed.remove.height >= 44;
+      const failSend = f.send && f.send.top >= 0 && f.send.bottom <= f.vh + 0.5 && f.send.left >= 0 && f.send.right <= f.vw + 0.5 && f.send.bottom <= f.comp.bottom + 1 && f.sendDisabled;
+      const waitHiddenF = !f.wait || (f.wait.role === "status" && f.wait.w <= 1 && f.wait.h <= 1);
+      check("4 attachments " + f.vw + "x" + f.vh + (v.kb ? "-kb" : "") + ": failed row full width, error visible, Retry/Remove apart, Send disabled and whole", failedFull && errorInView && separated && failSend && waitHiddenF && f.overflowX <= 0 && f.scrollY === 0 && f.docH <= f.winH + 1 && f.bodyH <= f.vh + 1, JSON.stringify(f));
+      await page.screenshot({ path: path.join(outDir, "visual-fixes-attach-failed-" + v.name + ".png") });
+      await page.locator('.composer [data-media="item"][data-status="failed"] button:not([data-media="remove"])').click();
+      await until(page, () => document.querySelectorAll('.composer [data-media="item"]').length === 4 && [...document.querySelectorAll('.composer [data-media="item"]')].every((x) => x.dataset.status === "ready"));
+      check("4 attachments " + v.name + ": Retry resolves and Send enables", !(await page.locator('.composer button[type="submit"]').isDisabled()) && (await page.locator('.composer [data-media="item"]').count()) === 4);
+      const unexpectedAttach = consoleErrors.filter((e) => !/status of 415/.test(e));
+      check("4 attachments " + v.name + ": no unexpected console errors", unexpectedAttach.length === 0, unexpectedAttach.slice(0, 2).join(" | "));
+    } finally { await ctx.close(); state.failNextUpload = false; state.assets.clear(); state.deleted.length = 0; }
+  }
+
+  // Item E: Options on home (short phone and tablet) with a long model and My templates, then the in-chat hard-limit form.
+  for (const v of [
+    { name: "320x420-125", w: 320, h: 420, big: true },
+    { name: "568x320-125", w: 568, h: 320, big: true },
+    { name: "768x1024-125", w: 768, h: 1024, big: true },
+  ]) {
+    state.emptyList = true; state.models = true; state.longModel = true; state.budgetReached = false;
+    state.templates = [{ id: "c".repeat(32), name: "deploy-long-template-name", body: "A body long enough to wrap in the template text box without scrolling the Options panel sideways." }];
+    const { ctx, page, consoleErrors } = await openPage(browser, { viewport: { width: v.w, height: v.h }, deviceScaleFactor: 1, isMobile: v.w <= 640, hasTouch: v.w <= 768 });
+    try {
+      await page.goto(base + "/");
+      await page.waitForSelector(".chat-home .composer", { timeout: 8000 });
+      if (v.big) { await page.evaluate(() => document.documentElement.setAttribute("data-text", "larger")); await page.waitForTimeout(120); }
+      await page.waitForFunction(() => /Default/.test(document.querySelector(".composer-bar .model-picker > summary")?.textContent ?? ""), null, { timeout: 5000 }).catch(() => {});
+      await page.locator(".model-picker > summary").click();
+      await page.waitForSelector(".model-menu .model-row");
+      await page.locator(".model-row", { hasText: "litellm-reasoning-preview" }).locator('input[type="radio"]').check();
+      await page.keyboard.press("Escape");
+      await page.waitForFunction(() => !document.querySelector(".model-picker").open);
+      await page.locator(".extras-toggle").click();
+      await page.waitForSelector(".chat-home .extras.open");
+      await page.waitForTimeout(120);
+      const b = await page.evaluate(() => {
+        const r = (e) => { const x = e.getBoundingClientRect(); return { top: x.top, bottom: x.bottom, left: x.left, right: x.right, width: x.width, height: x.height }; };
+        const home = document.querySelector(".chat-home");
+        const panel = document.querySelector(".chat-home .extras.open");
+        const comp = document.querySelector(".chat-home .write .composer");
+        const send = comp.querySelector('button[type="submit"]');
+        const h1 = document.querySelector(".chat-home .write h1");
+        const model = document.querySelector(".composer-bar .model-picker > summary");
+        const choice = model.querySelector(".model-choice");
+        const cs = getComputedStyle(choice);
+        return {
+          panel: r(panel), comp: r(comp), send: r(send), homeScroll: { st: home.scrollTop, sh: home.scrollHeight, ch: home.clientHeight },
+          panelOverflow: getComputedStyle(panel).overflowY, panelSW: panel.scrollWidth, panelCW: panel.clientWidth,
+          h1: h1 ? r(h1) : null, model: r(model), choiceWhite: cs.whiteSpace, choiceOverflow: cs.textOverflow,
+          overflowX: document.documentElement.scrollWidth - innerWidth, windowScrollY: window.scrollY, vw: innerWidth, vh: innerHeight,
+        };
+      });
+      const edges = Math.abs(b.panel.left - b.comp.left) <= 1 && Math.abs(b.panel.right - b.comp.right) <= 1;
+      const oneControl = b.panel.height >= b.send.height - 1;
+      const composerVisible = b.comp.top >= 0 && b.comp.bottom <= b.vh + 0.5 && b.send.top >= 0 && b.send.bottom <= b.vh + 0.5 && b.send.right <= b.vw + 0.5;
+      const onlyPanel = b.homeScroll.st === 0 && b.homeScroll.sh <= b.homeScroll.ch + 1 && b.panelOverflow === "auto" && b.windowScrollY === 0 && b.overflowX <= 0;
+      const headingHidden = v.h > 455 || (b.h1 && b.h1.height <= 2 && b.h1.width <= 2);
+      const shortCompact = v.h > 455 || (Math.abs(b.model.height - b.send.height) <= 2 && b.choiceWhite === "nowrap" && b.choiceOverflow === "ellipsis");
+      check("11 Options " + v.name + ": panel at least one control high, edges match, only panel scrolls, composer and Send inside view", edges && oneControl && composerVisible && onlyPanel && headingHidden && shortCompact, JSON.stringify(b));
+      await page.locator(".extras.open summary", { hasText: "My templates" }).click();
+      await page.waitForSelector(".extras.open .template-manager[open]");
+      await page.waitForTimeout(220);
+      const tpl = await page.evaluate(() => {
+        const tm = document.querySelector(".extras.open .template-manager");
+        const form = tm.querySelector("form");
+        const name = tm.querySelector("input");
+        const area = tm.querySelector("textarea");
+        const panel = tm.closest(".extras.open");
+        const label = name.closest("label");
+        const range = document.createRange(); range.selectNodeContents(label.firstChild);
+        const textRect = range.getBoundingClientRect();
+        const code = tm.querySelector("li code");
+        const rr = (e) => { const x = e.getBoundingClientRect(); return { top: x.top, bottom: x.bottom, left: x.left, right: x.right, width: x.width, height: x.height }; };
+        return { sw: tm.scrollWidth - tm.clientWidth, formSw: form.scrollWidth - form.clientWidth, panelSw: panel.scrollWidth - panel.clientWidth, liSw: code ? code.closest("li").scrollWidth - code.closest("li").clientWidth : 0, name: rr(name), area: rr(area), labelText: { top: textRect.top, bottom: textRect.bottom, left: textRect.left, right: textRect.right }, panel: rr(panel), nameSw: name.scrollWidth - name.clientWidth, areaSw: area.scrollWidth - area.clientWidth };
+      });
+      const fieldsInside = tpl.name.left >= tpl.panel.left && tpl.name.right <= tpl.panel.right && tpl.area.right <= tpl.panel.right && tpl.nameSw <= 1 && tpl.areaSw <= 1;
+      const labelClear = tpl.labelText.bottom <= tpl.name.top + 1;
+      check("11 Options " + v.name + ": template form fits without sideways scroll and label does not overlap its field", tpl.sw <= 1 && tpl.formSw <= 1 && tpl.panelSw <= 1 && tpl.liSw <= 1 && fieldsInside && labelClear, JSON.stringify(tpl));
+      await page.getByRole("button", { name: "Edit template deploy-long-template-name" }).click();
+      const edited = await page.evaluate(() => ({ name: document.querySelector(".template-manager input").value, cancel: !! [...document.querySelectorAll(".template-manager button")].find((x) => x.textContent.trim() === "Cancel") }));
+      await page.getByRole("button", { name: "Cancel", exact: true }).click();
+      const exited = await page.evaluate(() => ({ name: document.querySelector(".template-manager input").value, add: !! [...document.querySelectorAll(".template-manager button")].find((x) => x.textContent.trim() === "Add template") }));
+      await page.locator(".extras.open summary", { hasText: "My templates" }).click();
+      await page.screenshot({ path: path.join(outDir, "visual-fixes-options-" + v.name + ".png") });
+      check("11 Options " + v.name + ": Edit loads the template and Cancel exits editing", edited.name === "deploy-long-template-name" && edited.cancel && exited.name === "" && exited.add, JSON.stringify({ edited, exited }));
+      check("11 Options " + v.name + ": no console errors", consoleErrors.length === 0, consoleErrors.slice(0, 2).join(" | "));
+    } finally { await ctx.close(); }
+  }
+  state.templates = []; state.longModel = false;
+
+  for (const v of [{ name: "320x420-125", w: 320, h: 420, big: true }, { name: "568x320-125", w: 568, h: 320, big: true }]) {
+    state.emptyList = false; state.models = true; state.longModel = false; state.budgetReached = true; state.templates = [];
+    const { ctx, page, consoleErrors } = await openPage(browser, { viewport: { width: v.w, height: v.h }, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
+    try {
+      await page.goto(base + "/");
+      if (v.big) await page.evaluate(() => document.documentElement.setAttribute("data-text", "larger"));
+      await page.waitForSelector(".composer", { timeout: 8000 });
+      await page.waitForFunction(() => !!document.querySelector(".extras.open") || !!document.querySelector(".limit-notice"), null, { timeout: 5000 }).catch(() => {});
+      if (!(await page.locator(".extras.open").count())) await page.locator(".extras-toggle").click();
+      await page.waitForSelector(".extras.open");
+      await page.waitForSelector(".extras.open details.usage");
+      if (!(await page.locator(".extras.open details.usage").evaluate((d) => d.open))) await page.locator(".extras.open details.usage > summary").click();
+      await page.waitForSelector(".extras.open details.usage form", { state: "visible" });
+      await page.waitForTimeout(100);
+      const m = await page.evaluate(() => {
+        const rr = (e) => { const x = e.getBoundingClientRect(); return { top: x.top, bottom: x.bottom, left: x.left, right: x.right, width: x.width, height: x.height }; };
+        const panel = document.querySelector(".extras.open");
+        const comp = document.querySelector(".composer");
+        const send = comp.querySelector('button[type="submit"]');
+        const log = document.querySelector(".log");
+        const form = panel.querySelector("details.usage form");
+        const label = form.querySelector("label");
+        const input = label.querySelector("input");
+        const range = document.createRange(); range.selectNodeContents(label.firstChild);
+        const textRect = range.getBoundingClientRect();
+        const lc = log ? getComputedStyle(log) : null;
+        return { panel: rr(panel), comp: rr(comp), send: rr(send), vw: innerWidth, vh: innerHeight, logPad: lc ? [lc.paddingTop, lc.paddingBottom] : null, panelOverflow: getComputedStyle(panel).overflowY, panelSW: panel.scrollWidth - panel.clientWidth, formSw: form.scrollWidth - form.clientWidth, input: rr(input), labelText: { top: textRect.top, bottom: textRect.bottom }, inputSW: input.scrollWidth - input.clientWidth, overflowX: document.documentElement.scrollWidth - innerWidth, scrollY: window.scrollY, docH: document.documentElement.scrollHeight };
+      });
+      const visible = m.comp.top >= 0 && m.comp.bottom <= m.vh + 0.5 && m.send.top >= 0 && m.send.bottom <= m.vh + 0.5;
+      const logZero = m.logPad && m.logPad[0] === "0px" && m.logPad[1] === "0px";
+      const fits = m.panel.height >= m.send.height - 1 && m.panelOverflow === "auto" && m.panelSW <= 1 && m.formSw <= 1 && m.inputSW <= 1 && m.input.left >= m.panel.left && m.input.right <= m.panel.right && m.labelText.bottom <= m.input.top + 1;
+      check("11 Options in-chat " + v.name + ": hard-limit form fits, log block padding removed, Send inside visible height, only panel scrolls", visible && logZero && fits && m.overflowX <= 0 && m.scrollY === 0 && m.docH <= m.vh + 1, JSON.stringify(m));
+      check("11 Options in-chat " + v.name + ": no console errors", consoleErrors.length === 0, consoleErrors.slice(0, 2).join(" | "));
+    } finally { await ctx.close(); state.budgetReached = false; }
+  }
+  state.budgetReached = false; state.models = false; state.emptyList = false;
+
+  // A: a late sign-out refusal is revealed inside the open drawer, above the scrolled history, with Menu still reachable.
+  for (const v of [
+    { name: "320x420-125", w: 320, h: 420, big: true },
+    { name: "568x320", w: 568, h: 320, big: false },
+    { name: "568x320-125", w: 568, h: 320, big: true },
+  ]) {
+    state.emptyList = false; state.models = false; state.manyChats = true; state.notifications = true; state.logoutFail = true; state.logoutDelayMs = 300; state.logoutStarted = false;
+    const { ctx, page, consoleErrors } = await openPage(browser, { viewport: { width: v.w, height: v.h }, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+    try {
+      await page.goto(base + "/chat/" + "a".repeat(32));
+      await page.waitForSelector(".vitem", { timeout: 8000 });
+      await page.waitForSelector(".composer", { timeout: 8000 });
+      if (v.big) { await page.evaluate(() => document.documentElement.setAttribute("data-text", "larger")); await page.waitForTimeout(100); }
+      await page.locator(".mobile-drawer-open").click();
+      await page.waitForSelector('.chat-app[data-drawer="open"] .side');
+      await page.waitForTimeout(120);
+      await page.locator(".bar-toggle").click();
+      await page.waitForSelector(".bar-actions.open");
+      await page.getByRole("button", { name: "Sign out", exact: true }).click();
+      const end = Date.now() + 3000;
+      while (!state.logoutStarted && Date.now() < end) await page.waitForTimeout(10);
+      await page.locator(".bar-toggle").click();
+      await page.waitForFunction(() => !document.querySelector(".bar-actions.open"));
+      await page.waitForSelector('.side [role="alert"]', { timeout: 5000 });
+      await page.waitForTimeout(140);
+      const m = await page.evaluate(() => {
+        const rr = (e) => { const x = e.getBoundingClientRect(); return { top: x.top, bottom: x.bottom, left: x.left, right: x.right, width: x.width, height: x.height }; };
+        const alert = document.querySelector('.side [role="alert"]');
+        const side = document.querySelector(".side");
+        const menu = document.querySelector(".bar-toggle");
+        const ar = rr(alert), sr = rr(side), mr = rr(menu);
+        const hit = document.elementFromPoint(mr.left + mr.width / 2, mr.top + mr.height / 2);
+        return { alert: ar, side: sr, menu: mr, vw: innerWidth, vh: innerHeight, sideScroll: side.scrollTop, alertCount: document.querySelectorAll('[role="alert"]').length, text: alert.textContent, menuHit: hit === menu || menu.contains(hit), overflowX: document.documentElement.scrollWidth - innerWidth };
+      });
+      const visible = m.alert.top >= m.side.top - 1 && m.alert.bottom <= m.side.bottom + 1 && m.alert.top >= 0 && m.alert.bottom <= m.vh && m.alert.left >= 0 && m.alert.right <= m.vw;
+      const menuOk = m.menu.top >= 0 && m.menu.bottom <= m.vh && m.menuHit;
+      check("A late sign-out " + v.name + ": one full refusal visible inside open drawer without page scroll, Menu reachable", visible && menuOk && m.alertCount === 1 && m.text === "Could not sign out. Try again." && m.overflowX <= 0, JSON.stringify(m));
+      await page.screenshot({ path: path.join(outDir, "visual-fixes-late-logout-" + v.name + ".png") });
+      const unexpectedSignOut = consoleErrors.filter((e) => !/status of 503/.test(e));
+      check("A late sign-out " + v.name + ": no unexpected console errors", unexpectedSignOut.length === 0, unexpectedSignOut.slice(0, 2).join(" | "));
+    } finally { await ctx.close(); state.manyChats = false; state.notifications = false; state.logoutFail = false; state.logoutDelayMs = 0; state.logoutStarted = false; }
   }
 }
 

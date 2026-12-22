@@ -542,6 +542,26 @@
   .chat-home .write .starters button {
     padding-inline: 0.375rem;
   }
+  .chat-home:has(.extras.open) {
+    overflow-y: hidden;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  .chat-home .write:has(.extras.open) {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    padding-block: 0;
+  }
+  .chat-home .write:has(.extras.open) :is(.sky, .starters) {
+    display: none;
+  }
+  .chat-home .write:has(.extras.open) .composer {
+    flex: none;
+  }
+  .chat-home .write:has(.extras.open) .extras.open {
+    min-height: 0;
+    overflow-y: auto;
+  }
 }
 @media (max-width: 900px) {
   .chat-home .write .starters {
@@ -619,26 +639,6 @@
     height: var(--ctl-lg);
     min-width: 0;
     padding: 0;
-  }
-  .chat-home .write:has(.extras.open) {
-    display: flex;
-    flex-direction: column;
-    min-height: 0;
-    padding-top: 0.5rem;
-    padding-bottom: 0.75rem;
-  }
-  .chat-home .write:has(.extras.open) :is(.sky, .starters) {
-    display: none;
-  }
-  .chat-home .write:has(.extras.open) .composer {
-    flex: none;
-  }
-  .chat-home .write:has(.extras.open) .extras.open {
-    min-height: 0;
-    overflow-y: auto;
-  }
-  .chat-home:has(.extras.open) {
-    overflow-y: hidden;
   }
   .chat-home .write:has(.extras.open) .composer textarea {
     min-height: 3.25rem;
@@ -811,6 +811,40 @@
   .entry .edition {
     margin-top: 1.75rem;
   }
+  .chat-home .write:has(.extras.open) h1 {
+    position: absolute;
+    width: 0.0625rem;
+    height: 0.0625rem;
+    margin: 0;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .chat-home .write:has(.extras.open) .composer {
+    padding-block: 4px;
+  }
+  .chat-home .write:has(.extras.open) .composer textarea {
+    min-height: var(--ctl-lg);
+  }
+  .chat-home .write:has(.extras.open) .extras.open {
+    padding-block: 4px;
+    margin-block: 0 4px;
+  }
+  .chat-home .write:has(.extras.open) .model-choice {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .chat-home .write:has(.extras.open) .composer-bar {
+    flex-wrap: nowrap;
+  }
+  .chat-home .write:has(.extras.open) .composer-bar-left {
+    flex: none;
+  }
+  .chat-home .write:has(.extras.open) .composer-bar-right {
+    flex: 1 1 0;
+  }
 }
 @media (max-height: 450px) {
   .chat-home .write {
@@ -830,16 +864,6 @@
   }
 }
 @media (max-height: 360px) {
-  .chat-home .write:has(.extras.open) h1 {
-    position: absolute;
-    width: 0.0625rem;
-    height: 0.0625rem;
-    margin: 0;
-    overflow: hidden;
-    clip: rect(0 0 0 0);
-    clip-path: inset(50%);
-    white-space: nowrap;
-  }
   .entry .entry-main {
     padding-top: 1.125rem;
   }

@@ -892,9 +892,9 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
   const signOutAlertRef = useRef<HTMLParagraphElement>(null);
   const [settings, setSettings] = useState<SettingsTab | null>(() => settingsFromSearch(window.location.search));
   useEffect(() => {
-    if (!signOutError || !menuOpen || settings) return;
+    if (!signOutError || settings || (!menuOpen && !drawerOpen)) return;
     signOutAlertRef.current?.scrollIntoView?.({ block: "nearest" });
-  }, [signOutError, menuOpen, settings]);
+  }, [signOutError, menuOpen, drawerOpen, settings]);
   const settingsRef = useRef<SettingsTab | null>(settings);
   settingsRef.current = settings;
   const settingsReturnRef = useRef<HTMLElement | null>(null);
@@ -2073,7 +2073,7 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
       </header>
       {settingsTab && <SettingsDialog tab={settingsTab} jobs={jobsTab} onClose={closeSettings} onTab={chooseSettingsTab} onSignOutEverywhere={() => onSignOut(true)} signOutBusy={signOutBusy} signOutError={signOutError} />}
       <nav id="chat-rail" className="side" aria-label="Conversations">
-        {signOutError && !settingsTab && !menuOpen && drawerOpen && <p className="notice" role="alert">{signOutError}</p>}
+        {signOutError && !settingsTab && !menuOpen && drawerOpen && <p ref={signOutAlertRef} className="notice" role="alert">{signOutError}</p>}
         <button type="button" data-icon="plus" onClick={() => void startChat()}>
           New chat
         </button>
