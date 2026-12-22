@@ -1189,6 +1189,25 @@ func TestImageStatusRegistryLatest(t *testing.T) {
 	if stFail.ImageID != "sha256:active" || stFail.PullTarget != "ghcr.io/nouverse/nouride:latest" {
 		t.Fatalf("existing status lost on registry failure: %+v", stFail)
 	}
+
+	// With no local digest no comparison was made, so latestCheckedAt stays empty even when the registry answers.
+	fail = false
+	digest = "sha256:" + strings.Repeat("c", 64)
+	frNoLocal := newFakeRunner()
+	frNoLocal.handlers["image"] = func(args []string) (string, string, error) {
+		return "sha256:active|2026-12-07T10:00:00Z|\n", "", nil
+	}
+	mgrNoLocal, err := NewManager(testProvisionerConfig(t.TempDir(), pol), frNoLocal, hc)
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	stNoLocal, err := mgrNoLocal.ImageStatus(context.Background())
+	if err != nil {
+		t.Fatalf("ImageStatus without local digest: %v", err)
+	}
+	if stNoLocal.LatestDigest != digest || stNoLocal.LatestCheckedAt != "" || stNoLocal.UpdateAvailable != nil {
+		t.Fatalf("expected unchecked latest state without local digest: %+v", stNoLocal)
+	}
 }
 
 func TestOldStateFileWithoutLastUpdateLoads(t *testing.T) {

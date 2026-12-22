@@ -126,8 +126,8 @@ func TestSpendLimitStopsTheJobBeforeTheProvider(t *testing.T) {
 	}
 }
 
-// A video whose cost cannot be worked out is never sent: not when the price list cannot be read, and not when the list
-// has a price but no length for the clip. A length the caller gives is then used and priced.
+// A video whose cost cannot be worked out is never sent: not when the price list cannot be read, the model is missing
+// or has no pricing lines, or the list has a price but no length for the clip. A length the caller gives is then used and priced.
 func TestVideoWithUnknownCostIsNotStarted(t *testing.T) {
 	t.Setenv("MEDIA_MCP_DAILY_IDR", "5000")
 	var posts atomic.Int32
@@ -154,6 +154,12 @@ func TestVideoWithUnknownCostIsNotStarted(t *testing.T) {
 		posts int32
 	}{
 		{"list unreadable", func(w http.ResponseWriter) { w.WriteHeader(http.StatusBadGateway) }, map[string]any{"prompt": "a cat"}, "prices can't be read", 0},
+		{"model missing from list", func(w http.ResponseWriter) {
+			_, _ = w.Write([]byte(`{"data":[{"id":"other-model","pricing_lines":[{"billable":"output_video","endpoint":"videos","micro_idr":500000000,"unit":"second","variant":"720p"}]}]}`))
+		}, map[string]any{"prompt": "a cat"}, "can't be worked out", 0},
+		{"model without pricing lines", func(w http.ResponseWriter) {
+			_, _ = w.Write([]byte(`{"data":[{"id":"veo-3.1-lite","video_resolutions":["720p"]}]}`))
+		}, map[string]any{"prompt": "a cat"}, "can't be worked out", 0},
 		{"no length anywhere", func(w http.ResponseWriter) { _, _ = w.Write([]byte(noLengths)) }, map[string]any{"prompt": "a cat"}, "can't be worked out", 0},
 		{"over the limit by the given length", func(w http.ResponseWriter) { _, _ = w.Write([]byte(noLengths)) }, map[string]any{"prompt": "a cat", "duration": 12}, "Rp 5.000", 0},
 		{"given length is used", func(w http.ResponseWriter) { _, _ = w.Write([]byte(noLengths)) }, map[string]any{"prompt": "a cat", "duration": 6}, "", 1},

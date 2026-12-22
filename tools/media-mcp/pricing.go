@@ -131,16 +131,6 @@ func (m mediaModel) videoCost(resolution string, seconds int) (int64, bool) {
 	return p * int64(seconds), true
 }
 
-// pricesVideo says whether Kenari publishes any video price for the model.
-func (m mediaModel) pricesVideo() bool {
-	for _, l := range m.lines {
-		if l.Endpoint == "videos" && l.Billable == "output_video" {
-			return true
-		}
-	}
-	return false
-}
-
 // formatIDR writes micro-IDR as rupiah, rounded up to a whole rupiah: "Rp 4.000".
 func formatIDR(micro int64) string {
 	n := micro / microPerIDR

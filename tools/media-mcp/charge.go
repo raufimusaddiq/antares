@@ -27,8 +27,8 @@ type mediaCharge struct {
 	refunded   bool
 }
 
-// ReserveCharge checks the rupiah limit before the provider is called. An unknown price is not free: it is left to the
-// count limit, because there is no amount to add up.
+// ReserveCharge checks the rupiah limit before the provider is called. For an image, an unknown price is not free: it
+// is left to the count limit, because there is no amount to add up.
 func (s *Store) ReserveCharge(slug, kind string, cost int64, known bool) (*mediaCharge, error) {
 	if !ValidSlug(slug) || cost < 0 {
 		return nil, errors.New("invalid media charge")

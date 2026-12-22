@@ -552,7 +552,7 @@ func (k *KenariClient) GenerateVideoJob(ctx context.Context, model, prompt, aspe
 	seconds, _ := body["duration"].(int)
 	tier, _ := body["resolution"].(string)
 	cost, known := info.videoCost(tier, seconds)
-	if !known && hooks.MustPrice && info.pricesVideo() { // it has a price, just not one for this clip: never run it past the rupiah limit
+	if !known && hooks.MustPrice { // no price for this clip (or none listed for the model): never run it past the rupiah limit
 		return nil, "", "", &mediaError{code: reasonBadRequest, msg: "The cost of this video can't be worked out, so it was not started. Give a duration in seconds and a resolution the model supports."}
 	}
 	if err := hooks.reserve(cost, known); err != nil {
