@@ -130,6 +130,104 @@ function loadKatexOnlyForMath(): Plugin {
   };
 }
 
+// Radix Select and react-remove-scroll inject inline <style> elements into the DOM (a viewport rule and a
+// body scroll lock). The strict style-src 'self' refuses them, logging a CSP violation every time a select opens.
+// The two rules live in styles.css instead; the build removes the injected elements.
+function stripOpenUIInlineStyles(): Plugin {
+  const selectStyle = /\/\* @__PURE__ \*\/ jsx\(\s*"style",\s*\{\s*dangerouslySetInnerHTML:\s*\{\s*__html: `\[data-radix-select-viewport\][^`]*`\s*\},\s*nonce\s*\}\s*\),/;
+  const scrollStyle = "return React.createElement(Style, { styles: getStyles(gap, !noRelative, gapMode, !noImportant ? '!important' : '') });";
+  return {
+    name: "strip-openui-inline-styles",
+    enforce: "pre",
+    transform(code, id) {
+      const p = id.replace(/\\/g, "/");
+      if (p.includes("@radix-ui/react-select/dist/index.mjs")) {
+        if (!selectStyle.test(code)) this.error("strip-openui-inline-styles: Radix Select style tag changed; review it");
+        return { code: code.replace(selectStyle, ""), map: null };
+      }
+      if (p.includes("@openuidev/react-ui/dist/genui-lib/index.mjs")) {
+        const dateInput = [
+          '		className: clsx("openui-date-picker-renderer-floating-input-container", {',
+          '			"openui-date-picker-renderer-floating-input-container-open": isOpen,',
+          '			"openui-date-picker-renderer-floating-input-container-not-open": !isOpen,',
+          '			"openui-date-picker-renderer-floating-input-container-has-no-selected-date": !hasSelectedDate',
+          '		}),',
+          '		onClick: (e) => {',
+          '			e.stopPropagation();',
+          '			setIsOpen(!isOpen);',
+          '		},',
+        ].join("\n");
+        const dateFixed = [
+          '		role: "button",',
+          '		tabIndex: 0,',
+          '		"aria-haspopup": "dialog",',
+          '		"aria-expanded": isOpen,',
+          '		className: clsx("openui-date-picker-renderer-floating-input-container", {',
+          '			"openui-date-picker-renderer-floating-input-container-open": isOpen,',
+          '			"openui-date-picker-renderer-floating-input-container-not-open": !isOpen,',
+          '			"openui-date-picker-renderer-floating-input-container-has-no-selected-date": !hasSelectedDate',
+          '		}),',
+          '		onClick: (e) => {',
+          '			e.stopPropagation();',
+          '			setIsOpen(!isOpen);',
+          '		},',
+          '		onKeyDown: (e) => {',
+          '			if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setIsOpen(!isOpen); }',
+          '		},',
+        ].join("\n");
+        if (!code.includes(dateInput)) this.error("strip-openui-inline-styles: DatePicker trigger changed; review it");
+        let out = code.replace(dateInput, dateFixed);
+        const openEffect = `		if (!isOpen) return;
+		const handleInteraction = (e) => {`;
+        const openFixed = `		if (!isOpen) return;
+		const focusTimer = setTimeout(() => { const day = menuRef.current?.querySelector('button[aria-selected="true"], td button:not([disabled])'); day?.focus(); }, 0);
+		const onEscape = (e) => { if (e.key === "Escape") setIsOpen(false); };
+		document.addEventListener("keydown", onEscape);
+		const handleInteraction = (e) => {`;
+        const cleanup = `		return () => {
+			document.body.removeEventListener("mousedown", handleInteraction);`;
+        const cleanupFixed = `		return () => {
+			clearTimeout(focusTimer);
+			document.removeEventListener("keydown", onEscape);
+			document.body.removeEventListener("mousedown", handleInteraction);`;
+        if (!out.includes(openEffect) || !out.includes(cleanup)) this.error("strip-openui-inline-styles: DatePicker effect changed; review it");
+        out = out.replace(openEffect, openFixed).replace(cleanup, cleanupFixed);
+        return { code: out, map: null };
+      }
+      if (p.includes("@openuidev/lang-core/dist/validation-") && p.endsWith(".mjs")) {
+        const from = `	if (typeof value === "object" && value !== null && !Array.isArray(value) && Object.keys(value).length === 0) return true;`;
+        const to = `	if (value instanceof Date) return false;
+` + from;
+        if (!code.includes(from)) this.error("strip-openui-inline-styles: validation isEmpty changed; review it");
+        return { code: code.replace(from, to), map: null };
+      }
+      if (p.includes("@radix-ui/react-roving-focus/dist/index.mjs")) {
+        const from = `      tabStopId,
+      children,
+      ...itemProps
+    } = props;`;
+        const to = `      tabStopId,
+      children,
+      asChild,
+      ...itemProps
+    } = props;`;
+        const from2 = `          Primitive.span,
+          {`;
+        const to2 = `          asChild ? Slot : Primitive.span,
+          {`;
+        if (!code.includes(from) || !code.includes(from2)) this.error("strip-openui-inline-styles: roving focus item changed; review it");
+        let out = 'import { Slot } from "@radix-ui/react-slot";\n' + code.replace(from, to).replace(from2, to2);
+        return { code: out, map: null };
+      }
+      if (p.includes("react-remove-scroll-bar/dist/es2015/component.js")) {
+        if (code.split(scrollStyle).length !== 2) this.error("strip-openui-inline-styles: RemoveScrollBar changed; review it");
+        return { code: code.replace(scrollStyle, "return null;"), map: null };
+      }
+      return null;
+    },
+  };
+}
+
 // @openuidev/react-ui's CodeBlock imports react-syntax-highlighter statically, so the whole Prism
 // grammar set (~1 MB) rode inside the chunk every rich reply loads, code or not. The build swaps in
 // src/openui/LazyPrism (a lazy chunk fetched when code first shows) and the two theme objects the
@@ -194,7 +292,7 @@ function lucideIconChunk(): Plugin {
 // The bundle is built into the directory the Go binary embeds (internal/webui),
 // so `go build` needs no Node. Production never runs Node: this is build-time only.
 export default defineConfig({
-  plugins: [react(), stripOpenUITelemetry(), stripThirdPartyFavicons(), labelSourceCarousel(), loadKatexOnlyForMath(), lazyCodeHighlighter(), lucideIconChunk()],
+  plugins: [react(), stripOpenUITelemetry(), stripOpenUIInlineStyles(), stripThirdPartyFavicons(), labelSourceCarousel(), loadKatexOnlyForMath(), lazyCodeHighlighter(), lucideIconChunk()],
   resolve: { alias: { "antares-lazy-prism": fileURLToPath(new URL("./src/openui/LazyPrism.tsx", import.meta.url)) } },
   build: {
     outDir: "../internal/webui/dist",

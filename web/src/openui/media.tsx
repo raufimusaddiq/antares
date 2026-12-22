@@ -400,6 +400,11 @@ function ReplyImageGallery({ props }: any) {
     if (found < 0) return;
     setFailed((prev) => new Set(prev).add(keyOf(found, decisions[found])));
   };
+  const captions = images.map((img) => {
+    const alt = typeof img?.alt === "string" ? img.alt.trim() : "";
+    const details = typeof img?.details === "string" ? img.details.trim() : "";
+    return [alt, details].filter(Boolean).join(" — ");
+  }).filter(Boolean);
   return (
     <div className="ou-media-gallery">
       {live.length > 0 && (
@@ -432,6 +437,11 @@ function ReplyImageGallery({ props }: any) {
             <MediaUnavailable key={`${i}:${d.key}`} d={d} reserve="gallery" />
           ))}
         </div>
+      )}
+      {captions.length > 0 && (
+        <ul className="ou-gallery-captions">
+          {captions.map((c, i) => <li key={i}>{c}</li>)}
+        </ul>
       )}
     </div>
   );
@@ -504,12 +514,127 @@ function backgroundDef(name: string, field: "bgImageSrc") {
   };
 }
 
+function propOf(v: any): Record<string, any> {
+  return v && typeof v === "object" && v.props && typeof v.props === "object" ? v.props : (v ?? {});
+}
+
+function ChartDataTable({ kind, rows, columns, caption }: { kind: string; rows: string[][]; columns: string[]; caption: string }) {
+  return (
+    <div className="ou-chart" data-ou-chart={kind}>
+      <table className="sr ou-chart-data">
+        <caption>{caption}</caption>
+        <thead>
+          <tr>{columns.map((c, i) => <th key={i} scope="col">{c}</th>)}</tr>
+        </thead>
+        <tbody>
+          {rows.map((r, i) => (
+            <tr key={i}>{r.map((cell, j) => (j === 0 ? <th key={j} scope="row">{cell}</th> : <td key={j}>{cell}</td>))}</tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function ChartOverride(name: string, kind: string) {
+  return function Chart(ctx: any) {
+    const p = ctx.props ?? {};
+    const labels = Array.isArray(p.labels) ? p.labels : [];
+    let columns: string[] = [];
+    let rows: string[][] = [];
+    let caption = kind + " chart";
+    if (kind === "scatter") {
+      const datasets = Array.isArray(p.datasets) ? p.datasets : [];
+      columns = ["Series", "X", "Y", "Z"];
+      rows = datasets.flatMap((ds: any) => {
+        const dp = propOf(ds);
+        const pts = Array.isArray(dp.points) ? dp.points : [];
+        return pts.map((pt: any) => {
+          const pp = propOf(pt);
+          return [String(dp.name ?? ""), String(pp.x ?? ""), String(pp.y ?? ""), pp.z === undefined || pp.z === null ? "" : String(pp.z)];
+        });
+      });
+    } else if (kind === "pie" || kind === "radial" || kind === "stacked") {
+      const values = Array.isArray(p.values) ? p.values : [];
+      if (labels.length > 0 && values.length > 0) {
+        columns = ["Label", "Value"];
+        rows = labels.map((l: any, i: number) => [String(l ?? ""), String(values[i] ?? "")]);
+      } else {
+        columns = ["Label", "Value"];
+        rows = labels.map((l: any) => {
+          const lp = propOf(l);
+          return [String(lp.category ?? l ?? ""), String(lp.value ?? "")];
+        });
+      }
+    } else {
+      const series = Array.isArray(p.series) ? p.series : [];
+      const names = series.map((s: any) => String(propOf(s).category ?? propOf(s).name ?? ""));
+      columns = ["Label", ...names.map((n: string, i: number) => n || "Series " + (i + 1))];
+      const vals = series.map((s: any) => (Array.isArray(propOf(s).values) ? propOf(s).values : []));
+      const count = Math.max(labels.length, ...vals.map((v: any[]) => v.length), 0);
+      rows = Array.from({ length: count }, (_, i) => [
+        String(labels[i] ?? (i < count ? "Index " + (i + 1) : "")),
+        ...vals.map((v: any[]) => String(v[i] ?? "")),
+      ]);
+      const xl = p.xLabel ? String(p.xLabel) : "";
+      const yl = p.yLabel ? String(p.yLabel) : "";
+      if (xl || yl) caption = kind + " chart" + (xl ? " — X: " + xl : "") + (yl ? " — Y: " + yl : "");
+    }
+    const native = createElement(chatDefs[name].component, ctx);
+    return (
+      <div className="ou-chart-wrap">
+        {native}
+        <ChartDataTable kind={kind} rows={rows} columns={columns} caption={caption} />
+      </div>
+    );
+  };
+}
+
+function ReplyEditableTable(ctx: any) {
+  const streaming = useIsStreaming();
+  const p = ctx.props ?? {};
+  const cols = Array.isArray(p.columns) ? p.columns : [];
+  const data = Array.isArray(p.data) ? p.data : [];
+  const colOk = (c: any) => { const cp = c?.props ?? c; return cp && typeof cp.key === "string" && typeof cp.type === "string"; };
+  const rowOk = (r: any) => { const rp = r?.props ?? r; return rp && typeof rp.id === "string" && Array.isArray(rp.values) && rp.values.length >= cols.length; };
+  if (streaming && (cols.length === 0 || data.length === 0 || !cols.every(colOk) || !data.every(rowOk))) return null;
+  return createElement(chatDefs.EditableTable.component, ctx);
+}
+
+function ReplySlice({ props }: any) {
+  const category = String(props?.category ?? "");
+  const value = props?.value;
+  return (
+    <span className="ou-slice">
+      <span className="ou-slice-label">{category}</span>
+      {value !== undefined && value !== null ? <span className="ou-slice-value">{String(value)}</span> : null}
+    </span>
+  );
+}
+
 const OVERRIDES: Record<string, (ctx: any) => ReactNode> = {
+  Slice: (ctx: any) => <ReplySlice props={ctx.props} />,
+  EditableTable: ReplyEditableTable,
+  BarChart: ChartOverride("BarChart", "bar"),
+  LineChart: ChartOverride("LineChart", "line"),
+  AreaChart: ChartOverride("AreaChart", "area"),
+  HorizontalBarChart: ChartOverride("HorizontalBarChart", "horizontal"),
+  RadarChart: ChartOverride("RadarChart", "radar"),
+  PieChart: ChartOverride("PieChart", "pie"),
+  RadialChart: ChartOverride("RadialChart", "radial"),
+  SingleStackedBarChart: ChartOverride("SingleStackedBarChart", "stacked"),
+  ScatterChart: ChartOverride("ScatterChart", "scatter"),
   Image: ReplyImage,
   ImageBlock: ReplyImageBlock,
   ImageText: ReplyImageText,
   ImageTextLarge: ReplyImageTextLarge,
   ImageGallery: ReplyImageGallery,
+  CodeBlock: (ctx: any) => (
+    <div className="ou-code-shell">
+      {ctx.props?.language ? <span className="ou-code-lang">{String(ctx.props.language)}</span> : null}
+      {createElement(chatDefs.CodeBlock.component, ctx)}
+    </div>
+  ),
   TextContent: (ctx: any) =>
     String(ctx.props?.text ?? "").includes("![") ? (
       <ReplyTextContent text={String(ctx.props?.text ?? "")} size={ctx.props?.size} />

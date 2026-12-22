@@ -1206,6 +1206,68 @@ details[open] > summary:where(:not(.openui-root *))::after { transform: none; }
 .openui-root .openui-card { gap: 0.875rem; padding: 1.125rem 1.25rem; background: var(--card); border: 1px solid var(--hair); border-radius: var(--r-lg); box-shadow: var(--hard); }
 .blog-block .openui-root .openui-card { padding: 0; background: transparent; border: 0; border-radius: 0; box-shadow: none; }
 .openui-root pre, .openui-root pre code { white-space: pre-wrap !important; overflow-wrap: anywhere; }
+/* Native code blocks, tables, tabs, carousels and chart data within the card: wrap instead of pushing the page sideways. */
+.openui-root .openui-code-block-wrapper { max-width: 100%; }
+.openui-root .openui-code-block-syntax-highlighter { max-width: 100%; overflow-x: auto; white-space: pre-wrap !important; }
+.openui-root .openui-code-block-syntax-highlighter code,
+.openui-root .openui-code-block-syntax-highlighter pre,
+.openui-root .openui-code-block-syntax-highlighter span { white-space: pre-wrap !important; overflow-wrap: anywhere; word-break: break-word; }
+.openui-root .openui-table { width: 100% !important; table-layout: fixed; }
+.openui-root .openui-image-block-image--mobile { box-sizing: border-box; display: block; width: 100%; max-width: 100%; height: auto; }
+.openui-root .openui-image-block-wrapper--mobile { min-height: 0; max-height: none; height: auto; }
+.openui-root .openui-steps-container { min-width: 0 !important; max-width: 100%; width: 100%; }
+.openui-root .openui-steps, .openui-root .openui-step-item, .openui-root .openui-step-content { min-width: 0; max-width: 100%; }
+.openui-root .openui-step-title, .openui-root .openui-step-details { overflow-wrap: anywhere; }
+.openui-root .openui-composite-card { min-width: 0 !important; max-width: 100%; width: 100%; }
+.openui-root .openui-stacked-legend { min-width: 0 !important; max-width: 100%; overflow-y: visible; height: auto; }
+.openui-root .openui-chart-with-stacked-legend, .openui-root .openui-stacked-legend-container { min-width: 0; max-width: 100%; }
+.openui-root .openui-stacked-legend__item { height: auto; min-height: var(--ctl-sm); flex-wrap: wrap; }
+.openui-root .openui-stacked-legend__item-label-text { white-space: normal !important; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
+.openui-root :is(.openui-text-block__primary, .openui-text-block__secondary, .openui-tag-text) { white-space: normal !important; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; max-width: 100%; }
+.openui-root :is(.openui-text-block, .openui-value-card__lhs .openui-icon-text, .openui-value-card__rhs, .openui-value-card__rhs-content, .openui-icon-text__content, .openui-tag, .openui-medium-card-block__item, .openui-small-card-block__item) { min-width: 0; max-width: 100%; }
+.openui-root .openui-tag { height: auto; white-space: normal; overflow-wrap: anywhere; }
+.openui-root .openui-value-card__lhs .openui-icon-text, .openui-root .openui-value-card__lhs .openui-text-block { overflow: visible; }
+.openui-root [style*="color: rgb(107, 114, 128)"] { color: var(--ink-2) !important; }
+.openui-root .openui-code-block-syntax-highlighter [style*="color: rgb(106, 153, 85)"],
+.openui-root .openui-code-block-syntax-highlighter .token.comment,
+.openui-root .openui-code-block-syntax-highlighter .token.prolog,
+.openui-root .openui-code-block-syntax-highlighter .token.doctype,
+.openui-root .openui-code-block-syntax-highlighter .token.cdata { color: #9fb58a !important; }
+.openui-root .ou-slice { display: inline-flex; align-items: center; gap: 0.5rem; max-width: 100%; padding: 0.25rem 0.625rem; border: 1px solid var(--hair); border-radius: var(--r-pill); background: var(--canvas); color: var(--ink); font: 500 var(--fs-small)/1.4 var(--font-ui); }
+.openui-root .ou-slice-label { min-width: 0; overflow-wrap: anywhere; }
+.openui-root .ou-slice-value { font-variant-numeric: tabular-nums; font-weight: 600; }
+.openui-root .ou-code-lang { display: block; margin: 0 0 0.125rem; padding: 0 0.125rem; font: 600 0.72rem/1.4 var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink-2); }
+.openui-root .ou-gallery-captions { list-style: none; margin: 0.25rem 0 0; padding: 0; display: flex; flex-direction: column; gap: 0.25rem; font: 400 var(--fs-caption)/1.45 var(--font-ui); color: var(--ink-2); overflow-wrap: anywhere; }
+.openui-root .ou-gallery-captions li { margin: 0; overflow-wrap: anywhere; }
+/* EditableTable: wrap cells instead of scrolling the card sideways. */
+.openui-root .openui-editable-table-scroll-container { overflow-x: visible !important; max-width: 100%; }
+.openui-root .openui-editable-table-table { width: 100% !important; table-layout: fixed; }
+.openui-root .openui-editable-table-table th, .openui-root .openui-editable-table-table td { width: auto !important; }
+.openui-root .openui-editable-table-table thead th { white-space: normal !important; text-overflow: clip; overflow: visible; height: auto; min-height: var(--ctl-lg); overflow-wrap: anywhere; }
+.openui-root .openui-editable-table-table tbody td { white-space: normal !important; height: auto; min-height: var(--ctl-lg); }
+.openui-root .openui-editable-table-cell-base { overflow-wrap: anywhere; }
+.openui-root .openui-editable-table-display-text, .openui-root .openui-editable-table-display-number { white-space: normal !important; overflow: visible !important; text-overflow: clip !important; overflow-wrap: anywhere; position: static; transform: none; width: auto; left: auto; top: auto; }
+.openui-root .openui-editable-table-display-number { text-align: left; }
+.openui-root .openui-editable-table-display-url-container { position: static; transform: none; width: auto; left: auto; top: auto; padding: var(--openui-space-s) var(--openui-space-m); }
+.openui-root .openui-editable-table-display-url { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
+@media (pointer: coarse), (any-pointer: coarse) {
+  .openui-root :is(button, a[href], summary, select, input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]), textarea, [role="button"], [role="tab"], [role="combobox"], [role="slider"], [role="switch"], [role="checkbox"], [role="radio"]) { min-height: var(--ctl-lg); }
+  .openui-root :is(button, a[href], [role="button"], [role="tab"], [role="combobox"], [role="slider"]) { min-width: var(--ctl-lg); }
+  .openui-root label { min-height: var(--ctl-lg); }
+  .openui-root .openui-slider-thumb { min-width: var(--ctl-lg); min-height: var(--ctl-lg); display: flex; align-items: center; justify-content: center; }
+}
+.openui-root .openui-table-cell, .openui-root .openui-table-head { white-space: normal !important; overflow-wrap: anywhere; word-break: break-word; }
+.openui-root .openui-scrollable-table-wrapper, .openui-root .openui-scrollable-table-scroll-container, .openui-root .openui-table-container { max-width: 100%; overflow-x: visible !important; }
+.openui-root .openui-tabs-list { flex-wrap: wrap; overflow-x: visible; max-width: 100%; }
+.openui-root .openui-tabs-list-container { overflow: visible; max-width: 100%; }
+.openui-root .openui-tabs-trigger { min-width: 0; width: auto; max-width: 100%; flex: 0 1 auto; }
+.openui-root .openui-tabs-trigger-text, .openui-root .openui-tabs-trigger-subtext { white-space: normal; overflow: visible; text-overflow: clip; max-width: 100%; }
+.openui-root .openui-carousel, .openui-root .openui-carousel-content { min-width: 0; max-width: 100%; width: 100%; }
+.openui-root .openui-chart-wrap, .openui-root .ou-chart-wrap, .openui-root .ou-chart { min-width: 0; max-width: 100%; }
+.openui-root .ou-code-shell { min-width: 0; max-width: 100%; }
+.ou-chart-data { border-collapse: collapse; }
+.openui-root .openui-chart-wrap svg, .openui-root .openui-bar-chart-container, .openui-root .openui-line-chart-container,
+.openui-root .openui-pie-chart-container, .openui-root .openui-radar-chart-container { max-width: 100%; }
 /* Simple labelled rows stack at phone widths so each value keeps its own line. */
 @media (max-width: 40rem) {
   .openui-root .openui-entity-list__row { flex-wrap: wrap; }
@@ -1291,6 +1353,11 @@ details[open] > summary:where(:not(.openui-root *))::after { transform: none; }
 .openui-root .openui-listed-sources-header { font: 600 0.72rem/1.4 var(--font-mono); letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink-2); }
 .openui-root .openui-listed-source-item { background: var(--canvas); border: 1px solid var(--hair); border-radius: var(--r-md); box-shadow: none; }
 .openui-root .openui-citation { background: var(--peri); color: var(--ink); border: 1px solid var(--hair); }
+
+/* Radix Select's viewport and scroll lock rules, moved out of injected <style> tags so CSP stays strict. */
+body[data-scroll-locked] { overflow: hidden !important; }
+[data-radix-select-viewport] { scrollbar-width: none; -ms-overflow-style: none; -webkit-overflow-scrolling: touch; }
+[data-radix-select-viewport]::-webkit-scrollbar { display: none; }
 
 /* OpenUI charts in the app's colours (#240). OpenUI themes charts through its ThemeProvider, which injects a <style> the CSP
    refuses, and genui-lib bundles its own theme context, so every chart falls back to one blue ramp. Each ramp step is mapped

@@ -18,6 +18,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+import { gunzipSync } from "node:zlib";
 import { measure, verdicts, CURRENT, pointerCheck } from "../web/scripts/mobile-layout.mjs";
 import { unexpectedMessages } from "../web/scripts/known-csp.mjs";
 
@@ -133,13 +134,86 @@ function transcript(rich) {
 const DATA = { [PLAIN]: transcript(false), [RICH]: transcript(true) };
 const b64 = (s) => Buffer.from(s).toString("base64url");
 
-const state = { manyPosts: false, visitor: false, meState: "ACTIVE", noWriting: false, log: [], delayMs: 15, models: false, admin: false, email: "reader@example.test", budgetReached: false, emptyList: false, hold: false, assets: new Map(), deleted: [], sent: [], failNextUpload: false, runs: new Map(), blogCheck: false, takedown: false, notices: [], posts: null, models: null, ai: null, progress: null, progressAnchor: null, entryPost: false };
+const state = { ouImages: [], ouQueries: [], manyPosts: false, visitor: false, meState: "ACTIVE", noWriting: false, log: [], delayMs: 15, models: false, admin: false, email: "reader@example.test", budgetReached: false, emptyList: false, hold: false, assets: new Map(), deleted: [], sent: [], failNextUpload: false, runs: new Map(), blogCheck: false, takedown: false, notices: [], posts: null, models: null, ai: null, progress: null, progressAnchor: null, entryPost: false };
 // A slow runner answers later than a fast one. MOCK_DELAY_MS adds that latency to the image endpoints of the mock (upload, delete, send) so
 // the ordering a slow CI runner produces can be reproduced on demand. Unset (the default) the mock answers at once.
 const MOCK_DELAY = Number(process.env.MOCK_DELAY_MS || 0);
 const later = (ms, fn) => (ms > 0 ? void setTimeout(fn, ms) : fn());
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
 const hex32 = () => Array.from({ length: 32 }, () => "0123456789abcdef"[Math.floor(Math.random() * 16)]).join("");
+
+const OU_GALLERY = JSON.parse(gunzipSync(fs.readFileSync(path.join(here, "..", "web", "src", "openui", "gallery.fixture.json.gz"))).toString("utf8"));
+const OU_ID = (n) => ("9" + n.toString(16) + "a".repeat(30));
+const OU_GROUP_IDS = [0, 1, 2, 3, 4].map(OU_ID);
+const OU_INTERACT_ID = OU_ID(5);
+const OU_STREAM_REF_ID = OU_ID(6);
+const OU_STREAM_ID = OU_ID(7);
+const OU_FAIL_ID = OU_ID(8);
+const OU_TRUSTED = [
+  "https://cdn.example.org/trusted.png", "https://cdn.example.org/inline.png",
+  "https://api.example.org/status.json", "https://api.example.org/data.json",
+  "https://fail.example.org/broken.png", "https://fail.example.org/query.json",
+  "https://api.example.org/empty.json",
+];
+const ouUrlsIn = (program) => [...program.matchAll(/https:\/\/[^\s"'\`),\]]+/g)].map((m) => m[0]);
+const OU_ADDRESS_LIST = [...new Set([...OU_GALLERY.flatMap((c) => ouUrlsIn(c.program)), ...OU_TRUSTED])];
+const OU_EXTRA = [
+  { component: "Image", kind: "trusted", program: 'root = Card([i])\ni = Image("Trusted picture", "https://cdn.example.org/trusted.png")', expectText: ["Trusted picture"], expectValues: [], safe: true, mode: "image", url: "https://cdn.example.org/trusted.png" },
+  { component: "Image", kind: "untrusted-gate", program: 'root = Card([i])\ni = Image("Secret picture", "https://untrusted.example.org/secret.png")', expectText: [], expectValues: [], safe: true, mode: "gate", url: "https://untrusted.example.org/secret.png" },
+  { component: "Image", kind: "markdown", program: 'root = Card([t])\nt = TextContent("See ![Inline diagram](https://cdn.example.org/inline.png)")', expectText: ["See", "Inline diagram"], expectValues: [], safe: true, mode: "markdown-image", url: "https://cdn.example.org/inline.png" },
+  { component: "Query", kind: "trusted", program: 'root = Card([t])\nq = Query("public_json", {url: "https://api.example.org/data.json"}, {title: "Default title"})\nt = TextContent(q.title)', expectText: ["Live data title"], expectValues: [], safe: true, mode: "query", url: "https://api.example.org/data.json" },
+  { component: "Query", kind: "untrusted-gate", program: 'root = Card([t])\nq = Query("public_json", {url: "https://untrusted-query.example.org/data.json"}, {title: "Default title"})\nt = TextContent("Untrusted query: " + q.title)', expectText: ["Untrusted query:"], expectValues: [], safe: true, mode: "query-gate", url: "https://untrusted-query.example.org/data.json" },
+];
+const OU_GROUPS = OU_GROUP_IDS.map((id) => ({ id, cases: [] }));
+OU_GALLERY.forEach((c, i) => OU_GROUPS[Math.min(4, Math.floor(i / 49))].cases.push({ ...c, seq: OU_GROUPS[Math.min(4, Math.floor(i / 49))].cases.length + 1 }));
+OU_EXTRA.forEach((c) => OU_GROUPS[4].cases.push({ ...c, seq: OU_GROUPS[4].cases.length + 1 }));
+for (const g of OU_GROUPS) {
+  DATA[g.id] = [
+    { seq: 0, role: "user", text: "Reference addresses: " + OU_ADDRESS_LIST.join(" ") },
+    ...g.cases.map((c) => ({ seq: c.seq, role: "assistant", text: c.program })),
+  ];
+}
+const OU_STREAM_INDICES = [0, 6, 9, 12, 28, 34, 19, 25, 38, 42, 58, 70, 104, 135, 117, 121, 113, 125, 129, 78, 100, 109, 147, 167, 155];
+const OU_STREAM_PROGRAMS = OU_STREAM_INDICES.map((i) => OU_GALLERY[i].program);
+DATA[OU_STREAM_REF_ID] = OU_STREAM_PROGRAMS.flatMap((program, i) => [
+  { seq: 2 * i, role: "user", text: "Stream case " + i },
+  { seq: 2 * i + 1, role: "assistant", text: program },
+]);
+DATA[OU_STREAM_ID] = [];
+DATA[OU_FAIL_ID] = [
+  { seq: 0, role: "user", text: "Failure cases: https://fail.example.org/broken.png https://fail.example.org/query.json" },
+  { seq: 1, role: "assistant", text: 'root = Card([i])\ni = Image("Broken picture", "https://fail.example.org/broken.png")' },
+  { seq: 2, role: "assistant", text: 'root = Card([t])\nq = Query("public_json", {url: "https://fail.example.org/query.json"}, {title: "Default"})\nt = TextContent("Query failure: " + q.title)' },
+];
+const OU_INTERACT_PROGRAMS = [
+  'root = Card([tabs])\ntabs = Tabs([t1, t2])\nt1 = TabItem("keyboard", "Keyboard", [c1])\nc1 = TextContent("Press Enter to confirm.")\nt2 = TabItem("touch", "Touch", [c2])\nc2 = TextContent("Tap OK to confirm.")',
+  'root = Card([acc])\nacc = Accordion([a1, a2, a3])\na1 = AccordionItem("what", "What is a cache?", [c1])\nc1 = TextContent("A cache stores results for faster reuse.")\na2 = AccordionItem("why", "Why use one?", [c2])\nc2 = TextContent("It reduces repeated work.")\na3 = AccordionItem("how", "How does it expire?", [c3])\nc3 = TextContent("Entries expire after a fixed time.")',
+  'root = Card([h, sb])\nh = CardHeader("Migration Report", "Two sections")\nsb = SectionBlock([s1, s2], true)\ns1 = SectionItem("summary", "Summary", [t1])\nt1 = TextContent("Everything completed on schedule.")\ns2 = SectionItem("next", "Next Steps", [t2])\nt2 = TextContent("Contact us with questions.")',
+  'root = Card([car])\ncar = Carousel([[s1, g1], [s2, g2], [s3, g3], [s4, g4]], "card")\ns1 = TextContent("First slide.")\ng1 = TagBlock(["One"], "sm")\ns2 = TextContent("Second slide.")\ng2 = TagBlock(["Two"], "sm")\ns3 = TextContent("Third slide.")\ng3 = TagBlock(["Three"], "sm")\ns4 = TextContent("Fourth slide.")\ng4 = TagBlock(["Four"], "sm")',
+  'root = Card([h, steps])\nh = CardHeader("Duplicate a file", "Three steps")\nsteps = Steps([s1, s2])\ns1 = StepsItem("Copy the file", "Run cp draft.txt draft-copy.txt")\ns2 = StepsItem("Check the copy", "Compare both files and confirm they match")',
+  'root = Card([txt, btns, fu])\ntxt = TextContent("Read [the guide](https://example.org/guide).")\nbtns = Buttons([b1, b2], "row")\nb1 = Button("Tell me more", @ToAssistant("Tell me more about plan A"), "primary")\nb2 = Button("Open docs", @OpenUrl("https://example.org/docs"), "secondary")\nfu = FollowUpBlock([f1])\nf1 = FollowUpItem("Show timeline")',
+  'root = Card([h, f])\nh = CardHeader("Preferences", "Ten fields in one form")\nf = Form("preferences", btns, [fc1, fc2, fc3, fc4, fc5, fc6, fc7, fc8, fc9, fc10])\nfc1 = FormControl("Name", i1)\ni1 = Input("fullName", "Your full name", "text", { required: true })\nfc2 = FormControl("Email", i2)\ni2 = Input("email", "you@example.org", "email", { required: true, email: true })\nfc3 = FormControl("Notes", ta1)\nta1 = TextArea("notes", "Tell us more", 3)\nfc4 = FormControl("Country", sel1)\nsel1 = Select("country", [si1, si2], "Select a country", { required: true })\nsi1 = SelectItem("id", "Indonesia")\nsi2 = SelectItem("sg", "Singapore")\nfc5 = FormControl("Start Date", dp1)\ndp1 = DatePicker("start", "single", { required: true })\nfc6 = FormControl("Budget", sl1)\nsl1 = Slider("budget", "discrete", 500, 10000, 500, [2500], "Budget (USD)", { required: true })\nfc7 = FormControl("Notifications", cbg1)\ncbg1 = CheckBoxGroup("notifications", [cb1, cb2], { required: true })\ncb1 = CheckBoxItem("Email alerts", "Daily summary by email", "emailAlerts", true)\ncb2 = CheckBoxItem("SMS alerts", "Urgent messages by text", "smsAlerts")\nfc8 = FormControl("Contact Method", rg1)\nrg1 = RadioGroup("contactMethod", [ri1, ri2], "email")\nri1 = RadioItem("Email", "Preferred for detailed replies", "email")\nri2 = RadioItem("Phone", "Call during office hours", "phone")\nfc9 = FormControl("Tools", chips1)\nchips1 = Chips("tools", "multiple", [ci1, ci2, ci3], {}, ["figma"])\nci1 = ChipItem("figma", "Figma", icon1)\nicon1 = Icon("figma", "design")\nci2 = ChipItem("slack", "Slack", icon2)\nicon2 = Icon("message-square", "communication")\nci3 = ChipItem("notion", "Notion")\nfc10 = FormControl("Plan", oc1)\noc1 = OptionCards("plan", "single", [oc2, oc3], { required: true })\noc2 = OptionCard("starter", "Starter", "For small teams", icon3)\nicon3 = Icon("target", "tools")\noc3 = OptionCard("growth", "Growth", "For growing teams", icon4)\nicon4 = Icon("users", "people")\nbtns = Buttons([b1, b2], "row")\nb1 = Button("Save preferences", @ToAssistant("Save preferences"), "primary")\nb2 = Button("Skip", @ToAssistant("Skip"), "secondary")',
+  'root = Card([et])\net = EditableTable("roster", [c1, c2], [r1, r2])\nc1 = { type: "text", key: "name", header: "Name" }\nc2 = { type: "select", key: "role", header: "Role", options: [o1, o2] }\no1 = { value: "eng", label: "Engineering" }\no2 = { value: "design", label: "Design" }\nr1 = { id: "1", values: ["Alex Kim", "eng"] }\nr2 = { id: "2", values: ["Jamie Lee", "design"] }',
+  'root = Card([i])\ni = Image("Secret picture", "https://untrusted.example.org/secret.png")',
+  'root = Card([t])\nq = Query("public_json", {url: "https://untrusted-query.example.org/data.json"}, {summary: "Pending"})\nt = TextContent("Query result: " + q.summary)',
+  'root = Card([sw])\nsw = SwitchGroup("preferences", [s1, s2], "card")\ns1 = SwitchItem("Email digest", "Receive a daily summary", "emailDigest", true)\ns2 = SwitchItem("Push alerts", "Notify me about urgent events", "pushAlerts", false)',
+];
+DATA[OU_INTERACT_ID] = [
+  { seq: 0, role: "user", text: "Interactive components" },
+  ...OU_INTERACT_PROGRAMS.map((text, i) => ({ seq: i + 1, role: "assistant", text })),
+];
+
+const OU_SMALL_PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAHgAAABQCAIAAABd+SbeAAAAp0lEQVR42u3ZsQ0AEAAAQYOpbWBTG6jtoVAYwQQahYRc8hNc+6GPqQsFBKBBCzRo0BRAgxboR6FjysfBBQ0aNGjQoPmCBg0aNGjQfEGDBg0aNGiBBg0aNGhzVqBBgxZo0AINGrRAg95Vavss0KBBgwYNGjRo0KBBgwYNGjRo0KBBgwYNGjRo0KBBgwYNGjRo0KBBgwYNGjRo0AINGrRAgxZo0KAF+rkWMi2fUa1ThYoAAAAASUVORK5CYII=", "base64");
+const OU_CHARTS = /^(BarChart|LineChart|AreaChart|HorizontalBarChart|RadarChart|PieChart|RadialChart|SingleStackedBarChart|ScatterChart)$/;
+const ouGroupFor = (component) => {
+  if (OU_CHARTS.test(component)) return "Charts";
+  if (["Tabs", "TabItem", "Accordion", "AccordionItem", "SectionBlock", "SectionItem", "Carousel", "Steps", "StepsItem", "Form", "FormControl", "Label", "Input", "TextArea", "Select", "SelectItem", "DatePicker", "Slider", "CheckBoxGroup", "CheckBoxItem", "RadioGroup", "RadioItem", "SwitchGroup", "SwitchItem", "Chips", "ChipItem", "OptionCards", "OptionCard", "EditableTable", "Buttons", "Button", "IconButton", "FollowUpBlock", "FollowUpItem"].includes(component)) return "Interactive";
+  if (["ListBlock", "ListItem", "EntityList", "OverviewCardBlock", "OverviewCardItem", "SnippetCardBlock", "SnippetCardItem", "ContextCardBlock", "ContextCardItem", "CompositeCardBlock", "CompositeCardItem", "VisualCardBlock", "VisualCardItem", "MetricIndicatorInline", "MetricIndicatorWithStrikethrough", "IconText", "ImageText", "ImageTextLarge", "Text", "BoldText"].includes(component)) return "Cards";
+  if (["Image", "ImageBlock", "ImageGallery", "Query"].includes(component)) return "Media";
+  if (["Table", "Col", "CodeBlock", "MarkDownRenderer", "TextContent", "Callout", "TextCallout", "TagBlock", "Tag", "Separator", "InlineHeader", "CardHeader"].includes(component)) return "Content";
+  return "Cards";
+};
+
 
 function api(req, res, url) {
   const send = (status, body) => {
@@ -246,6 +320,38 @@ function api(req, res, url) {
         { id: "c".repeat(32), email: "failing@example.test", displayName: "", role: "USER", approvalStatus: "APPROVED", tenantStatus: "FAILED", tenantCheckedAt: "2026-10-28T10:00:00Z", tenantAttempts: 3 },
       ],
     });
+  if (url.pathname === "/api/reply-image" && req.method === "GET") {
+    const raw = url.searchParams.get("url") || "";
+    state.ouImages.push(raw);
+    if (/fail\.example\.org|fail/i.test(raw) || !/^https:\/\//.test(raw)) {
+      res.writeHead(404, { "content-type": "application/json", "cache-control": "no-store" });
+      return void res.end(JSON.stringify({ error: { code: "IMAGE_UNAVAILABLE", message: "Could not read the picture" } }));
+    }
+    res.writeHead(200, { "content-type": "image/png", "cache-control": "no-store" });
+    return void res.end(OU_SMALL_PNG);
+  }
+  if (url.pathname === "/api/reply-query" && req.method === "POST") {
+    let rawBody = "";
+    req.on("data", (d) => (rawBody += d));
+    req.on("end", () => {
+      let parsed = {};
+      try { parsed = JSON.parse(rawBody || "{}"); } catch {}
+      const raw = parsed?.args?.url || "";
+      state.ouQueries.push(raw);
+      if (parsed?.tool !== "public_json" || typeof raw !== "string" || !/^https:\/\//.test(raw)) {
+        return send(400, { error: { code: "QUERY_FAILED", message: "Could not read public JSON" } });
+      }
+      if (/fail\.example\.org|fail/i.test(raw)) {
+        return send(502, { error: { code: "QUERY_FAILED", message: "Could not read public JSON" } });
+      }
+      if (/empty/i.test(raw)) return send(200, { data: [], fetchedAt: "2026-12-22T10:00:00Z" });
+      if (/untrusted-query/i.test(raw)) return send(200, { data: { summary: "Live data summary", title: "Live data title" }, fetchedAt: "2026-12-22T10:00:00Z" });
+      if (/status\.json/i.test(raw)) return send(200, { data: { summary: "All systems operational", status: "ok" }, fetchedAt: "2026-12-22T10:00:00Z" });
+      if (/data\.json/i.test(raw)) return send(200, { data: { title: "Live data title", total: 3, items: ["a", "b", "c"] }, fetchedAt: "2026-12-22T10:00:00Z" });
+      return send(200, { data: { title: "Live data title", summary: "Live data summary" }, fetchedAt: "2026-12-22T10:00:00Z" });
+    });
+    return;
+  }
   // Image upload, removal and send (the #138 gap): the same shapes the Go server documents, no model behind them.
   if (url.pathname === "/api/assets" && req.method === "POST") {
     const chunks = [];
@@ -274,7 +380,9 @@ function api(req, res, url) {
       const b = JSON.parse(body || "{}");
       const runId = hex32();
       state.sent.push({ chat: am[1], input: b.input, imageAssetIds: b.imageAssetIds ?? [], key: req.headers["idempotency-key"] });
-      state.runs.set(runId, { chat: am[1], input: b.input, ids: b.imageAssetIds ?? [] });
+      const sm = am[1] === OU_STREAM_ID ? /^Stream case (\d+)$/.exec(String(b.input || "").trim()) : null;
+      const streamProg = sm && OU_STREAM_PROGRAMS[Number(sm[1])] !== undefined ? OU_STREAM_PROGRAMS[Number(sm[1])] : null;
+      state.runs.set(runId, { chat: am[1], input: b.input, ids: b.imageAssetIds ?? [], streamProgram: streamProg });
       later(MOCK_DELAY, () => send(202, { runId }));
     });
     return;
@@ -284,18 +392,45 @@ function api(req, res, url) {
     const r = state.runs.get(am[1]);
     res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store" });
     const ev = (n, d) => res.write(`event: ${n}\ndata: ${JSON.stringify(d)}\n\n`);
+    const replyText = r.streamProgram !== null && r.streamProgram !== undefined ? r.streamProgram : `Received ${r.ids.length} image(s) and: ${r.input}`;
     if (!r.recorded) {
       // What the server would now hold for this chat, so the refetch after completion shows the same turns.
       r.recorded = true;
       const all = DATA[r.chat];
       all.push({ seq: all.length, role: "user", text: r.input, ...(r.ids.length ? { attachments: r.ids.map((assetId) => ({ assetId, mediaType: "image/png", available: true })) } : {}) });
-      all.push({ seq: all.length, role: "assistant", text: `Received ${r.ids.length} image(s) and: ${r.input}` });
+      all.push({ seq: all.length, role: "assistant", text: replyText });
     }
     ev("run.started", {});
+    if (r.streamProgram !== null && r.streamProgram !== undefined) {
+      const chunks = [];
+      const src = r.streamProgram;
+      let at = 0;
+      while (at < src.length) {
+        const n = Math.min(src.length - at, 4 + ((at * 7) % 15));
+        chunks.push(src.slice(at, at + n));
+        at += n;
+      }
+      let sent = "";
+      let i = 0;
+      let closed = false;
+      req.on("close", () => { closed = true; });
+      const step = () => {
+        if (closed || res.writableEnded) return;
+        if (i < chunks.length) {
+          sent += chunks[i++];
+          ev("assistant.delta", { text: chunks[i - 1] });
+          return void setTimeout(step, 12);
+        }
+        ev("run.completed", { status: "COMPLETED", output: src });
+        res.end();
+      };
+      setTimeout(step, 15);
+      return;
+    }
     // ONLY=phone-shots holds the reply open, so the composer shows Steer and Queue beside Send.
     if (state.hold) return void ev("assistant.delta", { text: "Working on it" });
-    ev("assistant.delta", { text: `Received ${r.ids.length} image(s) and: ${r.input}` });
-    ev("run.completed", { status: "COMPLETED", output: `Received ${r.ids.length} image(s) and: ${r.input}` });
+    ev("assistant.delta", { text: replyText });
+    ev("run.completed", { status: "COMPLETED", output: replyText });
     return void res.end();
   }
   am = /^\/api\/runs\/([0-9a-f]{32})$/.exec(url.pathname);
@@ -373,7 +508,8 @@ function check(name, ok, detail) {
 
 const INSTRUMENT = () => {
   window.__csp = [];
-  document.addEventListener("securitypolicyviolation", (e) => window.__csp.push(e.violatedDirective + " " + e.blockedURI));
+  window.__cspInfo = [];
+  document.addEventListener("securitypolicyviolation", (e) => { window.__csp.push(e.violatedDirective + " " + e.blockedURI); window.__cspInfo.push({ d: e.violatedDirective, b: e.blockedURI, s: e.sample, f: e.sourceFile, l: e.lineNumber, t: e.target && (e.target.tagName + "." + String(e.target.className).slice(0,40)) }); });
   // Every blob: thumbnail of an attached image, loaded or refused (#142). Sent images in the history share data-media="thumb" but
   // load from /api/assets, so only blob: sources are recorded.
   window.__thumbs = [];
@@ -2157,6 +2293,966 @@ async function runtimeUpdate(browser) {
   }
 }
 
+
+// ONLY=openui-gallery: every program of the OpenUI chat library gallery in a real chat page, at 320/390/768/1440 px,
+// light and dark, and 390 px with Larger text (20px root). Every gallery component is measured for drawing, visible
+// expected text, chart values, overflow, contrast, touch targets, text overlap, console errors, CSP and off-origin requests.
+// It also streams 25 varied programs through the fixture event stream and exercises every control by mouse and keyboard.
+
+const OU_SHOTS = "/tmp/opencode/openui-gallery";
+
+function ouDescribe(el) {
+  const tag = el.tagName.toLowerCase();
+  const cls = String(el.className && el.className.baseVal !== undefined ? el.className.baseVal : el.className || "").trim().split(/\s+/).slice(0, 2).join(".");
+  const txt = (el.getAttribute("aria-label") || el.textContent || "").trim().replace(/\s+/g, " ").slice(0, 34);
+  return tag + (cls ? "." + cls : "") + (txt ? " \"" + txt + "\"" : "");
+}
+
+async function measureOpenUICase(args) {
+  const { seq, expectText, expectValues, safe, touch, devW } = args;
+  const norm = (s) => String(s ?? "").replace(/\s+/g, " ").trim();
+  const ouDescribe = (el) => {
+    const tag = el.tagName.toLowerCase();
+    const cls = String(el.className && el.className.baseVal !== undefined ? el.className.baseVal : el.className || "").trim().split(/\s+/).slice(0, 2).join(".");
+    const txt = (el.getAttribute("aria-label") || el.textContent || "").trim().replace(/\s+/g, " ").slice(0, 34);
+    return tag + (cls ? "." + cls : "") + (txt ? ' "' + txt + '"' : "");
+  };
+  const item = document.querySelector('.vitem[data-vkey="' + seq + '"]') || document.querySelector('[data-vkey="' + seq + '"]');
+  const turn = item ? item.querySelector(".turn.assistant") || item : null;
+  const block = turn ? turn.querySelector(".ou-block") : null;
+  const fallback = turn ? turn.querySelector(".ou-fallback") : null;
+  const out = {
+    seq, drawn: Boolean(block && !fallback), fallback: Boolean(fallback), fallbackText: fallback ? norm(fallback.textContent).slice(0, 160) : "",
+    note: Boolean(turn && turn.querySelector(".ou-note")), partial: /Partial reply/.test(turn ? turn.innerText : ""),
+    missingTurn: !turn, expect: [], values: [], lowContrast: [], overlaps: [], overflow: [], small: [],
+    images: [], gates: [], queries: [], loadButtons: [], queryStates: [], textCount: 0,
+  };
+  if (!block) return out;
+  const hiddenAncestor = (el) => {
+    if (!el) return true;
+    if (el.closest(".sr")) return true;
+    for (let n = el; n && n !== document.body; n = n.parentElement) {
+      if (n.nodeType !== 1) continue;
+      if (n.hasAttribute && n.hasAttribute("hidden")) return true;
+      if (n.tagName === "DETAILS" && !n.open && el !== n.querySelector(":scope > summary")) return true;
+      const cs = getComputedStyle(n);
+      if (cs.display === "none" || cs.visibility === "hidden") return true;
+    }
+    return false;
+  };
+  const visible = (el) => {
+    if (!el || !el.isConnected || hiddenAncestor(el)) return false;
+    const cs = getComputedStyle(el);
+    if (Number(cs.opacity) === 0) return false;
+    const r = el.getBoundingClientRect();
+    return r.width > 0.5 && r.height > 0.5;
+  };
+  const depth = (el) => { let d = 0; for (let n = el; n; n = n.parentElement) d++; return d; };
+  let all = [...block.querySelectorAll("*")];
+
+  // ---- expected text: visible text, or a rendered image's alt / accessible label ----
+  const scrollAllowedX = (el) => el.closest(".openui-carousel, .openui-carousel-content, .openui-code-block-wrapper, .openui-code-block-syntax-highlighter");
+  const clipProblem = (el, rect) => {
+    const allowX = Boolean(scrollAllowedX(el));
+    for (let p = el.parentElement; p && p !== document.documentElement; p = p.parentElement) {
+      if (p === document.body || p.classList?.contains("log") || p.classList?.contains("vitem")) continue;
+      const cs = getComputedStyle(p);
+      const r = p.getBoundingClientRect();
+      if (!allowX && r.width > 0 && ["hidden", "clip"].includes(cs.overflowX)) {
+        if (rect.left < r.left - 1.5 || rect.right > r.right + 1.5) return "horizontal " + cs.overflowX + " by " + ouDescribe(p);
+      }
+      if (r.height > 0 && ["hidden", "clip"].includes(cs.overflowY)) {
+        if (rect.top < r.top - 1.5 || rect.bottom > r.bottom + 1.5) return "vertical " + cs.overflowY + " by " + ouDescribe(p);
+      }
+    }
+    const cs = getComputedStyle(el);
+    if (!allowX && ["hidden", "clip"].includes(cs.overflowX) && el.scrollWidth > el.clientWidth + 1) return "clipped in its own box";
+    if (["hidden", "clip"].includes(cs.overflowY) && el.scrollHeight > el.clientHeight + 1) return "clipped vertically in its own box";
+    return null;
+  };
+  const loose = (s) => s.replace(/\s+([.,;:!?])/g, "$1");
+  const citationStripped = (s) => s.replace(/\s*\[(\d+)\]\s*([.,;:!?])/g, "$2").replace(/\s*\[(\d+)\]\s*/g, " ");
+  const searchTarget = (rawTarget, rootEl = block) => {
+    const target = norm(rawTarget);
+    const variants = [target];
+    const stripped = norm(citationStripped(rawTarget));
+    if (stripped && stripped !== target) variants.push(stripped);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(target)) {
+      const d = new Date(target + "T00:00:00");
+      if (!Number.isNaN(d.getTime())) {
+        variants.push(d.toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" }));
+        variants.push(d.toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" }));
+      }
+    }
+    const rootAll = [...rootEl.querySelectorAll("*")];
+    let why = "missing";
+    for (const variant of variants) {
+      const lower = loose(variant).toLowerCase();
+      const cands = [];
+      for (const el of rootAll) {
+        if (["SCRIPT", "STYLE", "TITLE"].includes(el.tagName)) continue;
+        if (el.closest(".sr") || hiddenAncestor(el)) continue;
+        const isSvg = String(el.namespaceURI || "").includes("svg");
+        const text = loose(isSvg ? norm(el.textContent) : norm(el.innerText || el.textContent || ""));
+        if (text && text.toLowerCase().includes(lower)) cands.push({ el, len: norm(el.textContent).length, d: depth(el), attr: "" });
+        for (const attr of ["alt", "aria-label", "title", "placeholder"]) {
+          const v = el.getAttribute && el.getAttribute(attr);
+          if (v && loose(norm(v)).toLowerCase().includes(lower)) cands.push({ el, len: norm(v).length + 2000, d: depth(el), attr });
+        }
+      }
+      cands.sort((a, b) => a.len - b.len || b.d - a.d);
+      for (const c of cands) {
+        if (!visible(c.el)) continue;
+        const r = c.el.getBoundingClientRect();
+        const clip = clipProblem(c.el, r);
+        if (clip) { why = clip; continue; }
+        return { ok: true, why: "" };
+      }
+    }
+    return { ok: false, why };
+  };
+  for (const rawTarget of expectText) {
+    const r = searchTarget(rawTarget, block);
+    out.expect.push({ target: rawTarget, ok: r.ok, why: r.why });
+  }
+  const pending = () => out.expect.filter((e) => !e.ok);
+  const applyMissing = (rootEl) => {
+    for (const e of pending()) {
+      const r = searchTarget(e.target, rootEl);
+      if (r.ok) { e.ok = true; e.why = ""; } else if (r.why !== "missing") e.why = r.why;
+    }
+  };
+  if (pending().length) {
+    const wait = (ms) => new Promise((res) => setTimeout(res, ms));
+    const press = (el) => {
+      const o = { bubbles: true, cancelable: true, button: 0, pointerType: "mouse", isPrimary: true };
+      try { el.dispatchEvent(new PointerEvent("pointerdown", o)); } catch {}
+      el.dispatchEvent(new MouseEvent("mousedown", o));
+      try { el.dispatchEvent(new PointerEvent("pointerup", o)); } catch {}
+      el.dispatchEvent(new MouseEvent("mouseup", o));
+      el.dispatchEvent(new MouseEvent("click", o));
+    };
+    const expandState = new Map();
+    for (const el of block.querySelectorAll('.openui-accordion-trigger, .openui-foldable-section-trigger')) expandState.set(el, el.getAttribute("aria-expanded"));
+    const initialTab = block.querySelector('[role="tab"][aria-selected="true"]');
+    for (const tr of [...block.querySelectorAll('.openui-accordion-trigger[aria-expanded="false"], .openui-foldable-section-trigger[aria-expanded="false"]')]) {
+      press(tr); await wait(130); applyMissing(block); if (!pending().length) break;
+    }
+    for (const tab of [...block.querySelectorAll('[role="tab"][aria-selected="false"]')]) {
+      press(tab); await wait(130); applyMissing(block); if (!pending().length) break;
+    }
+    let pagesForward = 0;
+    if (pending().length) {
+      for (const btn of [...block.querySelectorAll('button[aria-label="Next page"]')]) {
+        if (!btn.disabled) { btn.click(); pagesForward++; await wait(120); applyMissing(block); }
+        if (!pending().length) break;
+      }
+    }
+    if (pending().length) {
+      for (const sel of [...block.querySelectorAll('.openui-select-trigger')]) {
+        press(sel); await wait(140);
+        const pop = document.querySelector('.openui-select-content') || document.querySelector('[data-radix-popper-content-wrapper]');
+        if (pop) applyMissing(pop);
+        document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true, cancelable: true }));
+        await wait(100);
+        if (document.querySelector('.openui-select-content')) {
+          const closeTarget = document.querySelector('.openui-select-content');
+          if (closeTarget) closeTarget.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true, pointerType: "mouse", button: 0 }));
+          await wait(80);
+          document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true, pointerType: "mouse", button: 0 }));
+          await wait(100);
+        }
+        if (!pending().length) break;
+      }
+    }
+    if (pending().length && block.querySelector(".openui-gallery")) {
+      const showAll = block.querySelector(".openui-gallery__show-all-button button, .openui-gallery__show-all-button");
+      const firstImg = block.querySelector(".openui-gallery__image");
+      if (showAll) showAll.click(); else if (firstImg) firstImg.click();
+      await wait(120);
+      const modal = document.querySelector(".openui-gallery__modal");
+      if (modal) applyMissing(modal);
+      const close = document.querySelector('.openui-gallery__modal button[aria-label="Close gallery"], .openui-gallery__modal button');
+      if (close) close.click(); else document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true }));
+      await wait(60);
+    }
+    for (const [el, was] of expandState) {
+      if (el.isConnected && el.getAttribute("aria-expanded") !== was) press(el);
+    }
+    if (initialTab && initialTab.isConnected && initialTab.getAttribute("aria-selected") !== "true") press(initialTab);
+    for (let i = 0; i < pagesForward; i++) {
+      const prev = block.querySelector('button[aria-label="Previous page"]');
+      if (prev && !prev.disabled) prev.click();
+    }
+    await wait(360);
+    all = [...block.querySelectorAll("*")];
+  }
+
+  // ---- chart values in visible DOM or accessible text ----
+  const pieces = [];
+  const tokenWalker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+  let tnode;
+  while ((tnode = tokenWalker.nextNode())) { const t = norm(tnode.textContent); if (t) pieces.push(t); }
+  for (const e of all) for (const a of ["alt", "aria-label", "title"]) { const v = e.getAttribute && e.getAttribute(a); if (v) pieces.push(norm(v)); }
+  const tokens = pieces.flatMap((piece) => piece.match(/-?\d+(?:\.\d+)?/g) || []).map((s) => Number(s));
+  for (const v of expectValues) {
+    const n = Number(v);
+    out.values.push({ v, ok: tokens.some((t) => Math.abs(t - n) < 1e-9) });
+  }
+
+  // ---- no page or card sideways overflow; a native carousel or code block may scroll inside itself ----
+  const pageOverflow = Math.max(
+    0,
+    document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    window.innerWidth - devW,
+  );
+  out.pageOverflow = pageOverflow;
+  const blockRect = block.getBoundingClientRect();
+  if (blockRect.right > devW + 1.5 || blockRect.left < -1.5) {
+    out.overflow.push("block extends outside viewport " + Math.round(blockRect.left) + ".." + Math.round(blockRect.right));
+  }
+  for (const el of all) {
+    if (el.closest(".sr") || !visible(el)) continue;
+    if (el.closest(".openui-carousel, .openui-carousel-content, .openui-code-block-wrapper, .openui-code-block-syntax-highlighter, .openui-medium-card-block__carousel, .openui-small-card-block__carousel, .openui-medium-card-block__carousel-track, .openui-small-card-block__carousel-track")) continue;
+    const cs = getComputedStyle(el);
+    if (["auto", "scroll"].includes(cs.overflowX) && el.scrollWidth > el.clientWidth + 1) {
+      out.overflow.push("sideways scroll in " + ouDescribe(el) + " (" + Math.round(el.scrollWidth) + ">" + Math.round(el.clientWidth) + ")");
+    }
+    const r = el.getBoundingClientRect();
+    if (r.width > 0 && r.height > 0 && (r.right > blockRect.right + 1.5 || r.left < blockRect.left - 1.5)) {
+      out.overflow.push("extends past card: " + ouDescribe(el) + " [" + Math.round(r.left) + ".." + Math.round(r.right) + " vs " + Math.round(blockRect.left) + ".." + Math.round(blockRect.right) + "]");
+    }
+  }
+  out.overflow = [...new Set(out.overflow)].slice(0, 12);
+
+  // ---- contrast ----
+  const parseColor = (str) => {
+    if (!str) return null;
+    let m = /rgba?\(([^)]+)\)/.exec(str);
+    if (m) {
+      const p = m[1].split(/[ ,/]+/).filter(Boolean).map(Number);
+      if (p.length >= 3 && p.slice(0, 3).every((x) => Number.isFinite(x))) return [p[0], p[1], p[2], p[3] === undefined ? 1 : p[3]];
+    }
+    m = /color\(srgb\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)(?:\s*\/\s*([\d.]+))?\)/.exec(str);
+    if (m) return [Number(m[1]) * 255, Number(m[2]) * 255, Number(m[3]) * 255, m[4] === undefined ? 1 : Number(m[4])];
+    return null;
+  };
+  const blend = (top, bottom) => {
+    const a = top[3] === undefined ? 1 : top[3];
+    return [top[0] * a + bottom[0] * (1 - a), top[1] * a + bottom[1] * (1 - a), top[2] * a + bottom[2] * (1 - a), 1];
+  };
+  const bgOf = (el) => {
+    const layers = [];
+    for (let n = el; n; n = n.parentElement) {
+      if (n.nodeType !== 1) continue;
+      const c = parseColor(getComputedStyle(n).backgroundColor);
+      if (c && c[3] > 0) layers.push(c);
+      if (c && c[3] >= 0.999) break;
+    }
+    let base = [255, 255, 255, 1];
+    for (let n = document.documentElement; n; n = n.parentElement) {
+      const c = parseColor(getComputedStyle(n).backgroundColor);
+      if (c && c[3] >= 0.999) { base = c; break; }
+    }
+    if (layers.length === 0) return base;
+    let out = base;
+    for (let i = layers.length - 1; i >= 0; i--) out = blend(layers[i], out);
+    return out;
+  };
+  const lum = (c) => {
+    const f = (v) => { const s = v / 255; return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4); };
+    return 0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2]);
+  };
+  const contrastOf = (fg, bg) => {
+    const a = fg[3] === undefined ? 1 : fg[3];
+    const c = [fg[0] * a + bg[0] * (1 - a), fg[1] * a + bg[1] * (1 - a), fg[2] * a + bg[2] * (1 - a), 1];
+    const l1 = lum(c), l2 = lum(bg);
+    return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+  };
+  const seenContrast = new Set();
+  const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+  let node;
+  while ((node = walker.nextNode())) {
+    const txt = norm(node.textContent);
+    if (!txt) continue;
+    const el = node.parentElement;
+    if (!el || !visible(el)) continue;
+    if (el.closest(".sr")) continue;
+    const cs = getComputedStyle(el);
+    let fg = parseColor(cs.color);
+    if (String(el.namespaceURI || "").includes("svg")) {
+      const fill = parseColor(cs.fill);
+      if (fill) fg = fill;
+    }
+    if (!fg) continue;
+    const bg = bgOf(el);
+    const ratio = contrastOf(fg, bg);
+    if (ratio < 4.5) {
+      const key = txt.slice(0, 24) + "|" + cs.color + "|" + bg.map((x) => Math.round(x)).join(",");
+      if (!seenContrast.has(key)) {
+        seenContrast.add(key);
+        const rr = el.getBoundingClientRect();
+        if (rr.width > 0.5 && rr.height > 0.5)
+          out.lowContrast.push({ text: txt.slice(0, 28), ratio: Number(ratio.toFixed(2)), color: cs.color, bg: bg.slice(0, 3).map((x) => Math.round(x)).join(","), el: ouDescribe(el) });
+      }
+    }
+  }
+  out.lowContrast = out.lowContrast.slice(0, 10);
+
+  // ---- touch targets ----
+  if (touch) {
+    const controls = [...block.querySelectorAll('button, a[href], input:not([type="hidden"]), select, textarea, summary, [role="button"], [role="tab"], [role="combobox"], [role="slider"], [role="switch"], [role="checkbox"], [role="radio"]')];
+    const seen = new Set();
+    for (const orig of controls) {
+      if (!visible(orig)) continue;
+      let el = orig;
+      if (orig.matches('input[type="checkbox"], input[type="radio"]')) el = orig.closest("label") || orig;
+      if (seen.has(el)) continue;
+      seen.add(el);
+      const r = el.getBoundingClientRect();
+      if (r.width < 43.5 || r.height < 43.5) out.small.push({ el: ouDescribe(el), w: Math.round(r.width), h: Math.round(r.height) });
+    }
+    out.small = out.small.slice(0, 12);
+  }
+
+  // ---- text / value rectangles must not overlap ----
+  const rects = [];
+  let nid = 0;
+  const tw = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+  while ((node = tw.nextNode())) {
+    const txt = norm(node.textContent);
+    if (!txt) continue;
+    const el = node.parentElement;
+    if (!el || !visible(el) || el.closest(".sr")) continue;
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    const list = [...range.getClientRects()].filter((r) => r.width > 0.5 && r.height > 0.5);
+    ++nid;
+    for (const r of list) {
+      let vis = { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+      let ignore = false;
+      for (let p = el.parentElement; p && p !== document.documentElement; p = p.parentElement) {
+        if (p === document.body || p.classList?.contains("log") || p.classList?.contains("vitem")) continue;
+        const cs = getComputedStyle(p);
+        if (!["hidden", "clip", "auto", "scroll"].includes(cs.overflowX) && !["hidden", "clip", "auto", "scroll"].includes(cs.overflowY)) continue;
+        const pr = p.getBoundingClientRect();
+        if (["hidden", "clip", "auto", "scroll"].includes(cs.overflowX)) {
+          vis.left = Math.max(vis.left, pr.left); vis.right = Math.min(vis.right, pr.right);
+        }
+        if (["hidden", "clip", "auto", "scroll"].includes(cs.overflowY)) {
+          vis.top = Math.max(vis.top, pr.top); vis.bottom = Math.min(vis.bottom, pr.bottom);
+        }
+        if (vis.right - vis.left <= 1 || vis.bottom - vis.top <= 1) { ignore = true; break; }
+      }
+      if (!ignore) rects.push({ id: nid, text: txt.slice(0, 24), r: vis, el: ouDescribe(el) });
+    }
+  }
+  for (let i = 0; i < rects.length && out.overlaps.length < 12; i++) {
+    for (let j = i + 1; j < rects.length && out.overlaps.length < 12; j++) {
+      if (rects[i].id === rects[j].id) continue;
+      const a = rects[i].r, b = rects[j].r;
+      const ox = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+      const oy = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+      if (ox > 1.5 && oy > 1.5) {
+        out.overlaps.push({ a: rects[i].text, b: rects[j].text, ox: Math.round(ox), oy: Math.round(oy) });
+      }
+    }
+  }
+  out.textCount = rects.length;
+
+  // ---- media/query state ----
+  out.images = [...turn.querySelectorAll("img")].map((img) => ({
+    src: img.getAttribute("src") || "",
+    alt: img.getAttribute("alt") || "",
+    complete: img.complete,
+    nw: img.naturalWidth,
+    visible: visible(img),
+  }));
+  out.gates = [...turn.querySelectorAll(".ou-media-gate button, .ou-query-gates button")].map((b) => ({
+    text: norm(b.textContent),
+    label: b.getAttribute("aria-label") || "",
+    visible: visible(b),
+  }));
+  out.loadButtons = [...turn.querySelectorAll("button")].filter((b) => /Load picture|Load data|Retry|Load \d+ pictures/.test(norm(b.textContent) || b.getAttribute("aria-label") || "")).map((b) => norm(b.textContent) + "|" + (b.getAttribute("aria-label") || ""));
+  out.queryStates = [...turn.querySelectorAll(".ou-query-state, .ou-query-fetched")].map((e) => norm(e.textContent));
+  out.queryState = out.queryStates.join(" | ");
+  out.imgsLoaded = out.images.filter((i) => i.complete && i.nw > 0 && i.visible).length;
+  return out;
+}
+
+async function ouWaitGroup(page, group) {
+  await until(page, () => {
+    const missing = document.querySelector(".ou-fallback") && !document.querySelector(".ou-block");
+    const loading = /Loading rich content/.test(document.body.innerText || "");
+    const turns = document.querySelectorAll(".turn.assistant").length;
+    const imgs = [...document.querySelectorAll(".ou-block img")];
+    const imgPending = imgs.some((i) => !i.complete);
+    const queryLoading = [...document.querySelectorAll(".ou-query-state")].some((e) => /Loading live data/.test(e.textContent || ""));
+    return !loading && turns >= (window.__ouWant || 1) && !imgPending && !queryLoading;
+  }, 20000);
+}
+
+async function openuiGallery(browser) {
+  fs.mkdirSync(OU_SHOTS, { recursive: true });
+  const ouReps = new Map();
+  for (const g of OU_GROUPS) for (const c of g.cases) {
+    if (!c.safe) continue;
+    const cur = ouReps.get(c.component);
+    if (!cur || (c.kind === "typical" && cur.kind !== "typical")) ouReps.set(c.component, { ...c, groupId: g.id });
+  }
+  const ouShotManifest = {};
+  const report = { configs: [], failures: [] };
+  const fail = (where, what) => {
+    report.failures.push(where + ": " + what);
+    check("openui-gallery " + where, false, what);
+  };
+  const configs = [
+    { name: "320-light", w: 320, h: 640, scheme: "light", touch: true },
+    { name: "320-dark", w: 320, h: 640, scheme: "dark", touch: true },
+    { name: "390-light", w: 390, h: 844, scheme: "light", touch: true },
+    { name: "390-dark", w: 390, h: 844, scheme: "dark", touch: true },
+    { name: "390-larger-light", w: 390, h: 844, scheme: "light", touch: true, large: true },
+    { name: "390-larger-dark", w: 390, h: 844, scheme: "dark", touch: true, large: true },
+    { name: "768-light", w: 768, h: 1024, scheme: "light", touch: false },
+    { name: "768-dark", w: 768, h: 1024, scheme: "dark", touch: false },
+    { name: "1440-light", w: 1440, h: 900, scheme: "light", touch: false },
+    { name: "1440-dark", w: 1440, h: 900, scheme: "dark", touch: false },
+  ];
+  let measuredCases = 0;
+  const wantedConfigs = (process.env.OU_CONFIGS || "").split(",").filter(Boolean);
+  for (const cfg of configs.filter((c) => wantedConfigs.length === 0 || wantedConfigs.includes(c.name))) {
+    const { ctx, page, consoleErrors, external } = await openPage(browser, {
+      viewport: { width: cfg.w, height: cfg.h }, colorScheme: cfg.scheme,
+      ...(cfg.touch ? { deviceScaleFactor: 2, isMobile: true, hasTouch: true } : {}),
+    });
+    const cfgProblems = [];
+    const groupsOut = [];
+    for (const g of OU_GROUPS) {
+      await page.goto(base + "/chat/" + g.id);
+      await page.waitForSelector(".turn.assistant .ou-block, .turn.assistant .ou-fallback", { timeout: 20000 }).catch(() => {});
+      await page.evaluate((n) => { window.__ouWant = n; }, g.cases.length);
+      await ouWaitGroup(page, g);
+      if (cfg.large) await page.evaluate(() => { document.documentElement.style.fontSize = "20px"; });
+      await page.waitForTimeout(cfg.large ? 250 : 120);
+      const results = [];
+      for (const c of g.cases) {
+        const m = await page.evaluate(measureOpenUICase, { seq: c.seq, expectText: c.expectText || [], expectValues: c.expectValues || [], safe: c.safe, touch: cfg.touch, devW: cfg.w });
+        m.mode = c.mode || "";
+        m.component = c.component;
+        m.kind = c.kind;
+        results.push(m);
+      }
+      for (let i = 0; i < g.cases.length; i++) {
+        const c = g.cases[i], m = results[i];
+        const tag = cfg.name + " " + c.component + " " + c.kind;
+        if (!c.safe) {
+          if (!m.fallback) fail(tag, "expected the source fallback for an unsafe program");
+          continue;
+        }
+        measuredCases++;
+        if (!m.drawn) {
+          if (m.fallback) fail(tag, "shown as source fallback: " + m.fallbackText);
+          else fail(tag, "no drawn OpenUI block" + (m.missingTurn ? " (turn missing)" : ""));
+          continue;
+        }
+        if (m.note || m.partial) fail(tag, "unexpected Partial reply/source note");
+        for (const e of m.expect) if (!e.ok) fail(tag, "expectText not visible/not clipped: " + JSON.stringify(e.target) + " (" + e.why + ")");
+        for (const v of m.values) if (!v.ok) fail(tag, "chart value missing from DOM/accessible text: " + v.v);
+        if (m.pageOverflow > 0.5) fail(tag, "page sideways overflow " + m.pageOverflow + "px");
+        if (m.overflow.length) fail(tag, "card sideways overflow: " + m.overflow.join("; "));
+        for (const ctr of m.lowContrast) fail(tag, "contrast " + ctr.ratio + " <4.5 for " + JSON.stringify(ctr.text) + " " + ctr.color + " on " + ctr.bg);
+        for (const s of m.small) fail(tag, "touch target <44px: " + s.el + " " + s.w + "x" + s.h);
+        for (const o of m.overlaps) fail(tag, "text overlaps " + JSON.stringify(o.a) + " / " + JSON.stringify(o.b) + " by " + o.ox + "x" + o.oy);
+        if (c.mode === "image" || c.mode === "markdown-image") {
+          if (!m.images.some((im) => im.src.includes("url=") && im.complete && im.nw > 0 && im.visible)) fail(tag, "trusted picture did not load: " + JSON.stringify(m.images));
+        }
+        if (c.mode === "gate") {
+          if (m.images.some((im) => im.src.includes(encodeURIComponent(c.url)))) fail(tag, "untrusted picture loaded without a tap");
+          if (!m.gates.some((b) => b.visible && /Load picture/.test(b.text) || /Load picture/.test(b.label))) fail(tag, "untrusted picture shows no Load picture button: " + JSON.stringify(m.gates));
+        }
+        if (c.mode === "query") {
+          if (!m.expect.every((e) => e.ok)) fail(tag, "trusted query data did not load");
+        }
+        if (c.mode === "query-gate") {
+          if (!m.gates.some((b) => b.visible && /Load data/.test(b.text + " " + b.label))) fail(tag, "untrusted query shows no Load data button: " + JSON.stringify(m.gates) + " " + m.queryState);
+        }
+      }
+      if (process.env.OU_NO_SHOTS !== "1") {
+        for (const c of g.cases) {
+          const rep = ouReps.get(c.component);
+          if (!c.safe || !rep || rep.seq !== c.seq || rep.groupId !== g.id) continue;
+          const rel = path.join("cases", cfg.name, (c.component + "-" + c.kind + ".png").replace(/[^A-Za-z0-9._-]/g, "_"));
+          const abs = path.join(OU_SHOTS, rel);
+          fs.mkdirSync(path.dirname(abs), { recursive: true });
+          try {
+            const loc = page.locator('.vitem[data-vkey="' + c.seq + '"] .ou-block');
+            await loc.scrollIntoViewIfNeeded({ timeout: 2500 });
+            await page.evaluate(() => { document.querySelectorAll(".vjump, .jump-slot").forEach((e) => e.setAttribute("hidden", "")); });
+            await loc.screenshot({ path: abs, timeout: 5000 });
+            ouShotManifest[cfg.name] = ouShotManifest[cfg.name] || {};
+            ouShotManifest[cfg.name][c.component] = rel;
+          } catch {}
+        }
+      }
+      groupsOut.push({ id: g.id, results });
+    }
+    const csp = await page.evaluate(() => window.__csp || []);
+    const cspInfo = await page.evaluate(() => window.__cspInfo || []);
+    const unexpected = unexpectedMessages(consoleErrors, csp);
+    if (unexpected.length || external.length) {
+      fail(cfg.name, "console/CSP/external: " + JSON.stringify({ console: unexpected.slice(0, 4), csp: csp.slice(0, 3), cspInfo: cspInfo.slice(0, 3), external: external.slice(0, 4), log: state.log.slice(-8) }));
+    } else {
+      check("openui-gallery " + cfg.name + ": no console error, CSP violation or off-origin request", true);
+    }
+    report.configs.push({ config: cfg, groups: groupsOut });
+    await ctx.close();
+  }
+  if (process.env.OU_NO_SHOTS !== "1") {
+    const groups = ["Content", "Charts", "Cards", "Interactive", "Media"];
+    const sctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+    const sp = await sctx.newPage();
+    for (const cfg of configs) {
+      for (const group of groups) {
+        const items = [...ouReps.values()].filter((r) => ouGroupFor(r.component) === group && ouShotManifest[cfg.name]?.[r.component]).sort((a, b) => a.component.localeCompare(b.component));
+        if (items.length === 0) continue;
+        const figures = items.map((r) => {
+          const data = fs.readFileSync(path.join(OU_SHOTS, ouShotManifest[cfg.name][r.component])).toString("base64");
+          return '<figure><figcaption>' + r.component + ' · ' + r.kind + '</figcaption><img src="data:image/png;base64,' + data + '"></figure>';
+        }).join("");
+        const html = '<!doctype html><meta charset="utf-8"><title>' + group + ' ' + cfg.name + '</title><style>body{margin:0;padding:20px;background:#f4f2ed;font:14px system-ui,sans-serif;color:#222}h1{font-size:18px;margin:0 0 14px}.sheet{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;align-items:start}figure{margin:0;padding:10px;background:#fff;border:1px solid #ddd;border-radius:8px;break-inside:avoid}figcaption{font:600 12px/1.4 system-ui;color:#555;margin-bottom:6px}img{display:block;width:100%;height:auto}</style><h1>OpenUI gallery · ' + group + ' · ' + cfg.name + '</h1><div class="sheet">' + figures + '</div>';
+        await sp.setContent(html, { waitUntil: "load" });
+        await sp.evaluate(async () => { await Promise.all([...document.images].map((i) => i.decode().catch(() => {}))); });
+        await sp.screenshot({ path: path.join(OU_SHOTS, 'contact-' + group + '-' + cfg.name + '.png'), fullPage: true });
+      }
+    }
+    await sctx.close();
+  }
+  fs.writeFileSync(path.join(outDir, "openui-gallery-report.json"), JSON.stringify(report, null, 1));
+  const expectedCases = (OU_GALLERY.filter((c) => c.safe).length + OU_EXTRA.filter((c) => c.safe).length) * configs.length;
+  check("openui-gallery measured every gallery case across " + configs.length + " configurations", measuredCases === expectedCases, measuredCases + "/" + expectedCases + " case-config measurements");
+}
+
+
+async function openuiInteract(browser) {
+  const { ctx, page, consoleErrors, external } = await openPage(browser, { viewport: { width: 1280, height: 900 }, colorScheme: "light" });
+  await ctx.route("https://example.org/**", (route) => route.fulfill({ status: 200, contentType: "text/html", body: "ok" }));
+  const dialogs = [];
+  page.on("dialog", async (d) => { dialogs.push({ type: d.type(), message: d.message() }); await d.accept(); });
+  const sc = (seq) => page.locator('.vitem[data-vkey="' + seq + '"] .ou-block');
+  const composer = () => page.inputValue("#composer-input");
+  const clear = () => page.fill("#composer-input", "");
+  const openChat = async () => {
+    await page.goto(base + "/chat/" + OU_INTERACT_ID);
+    await page.waitForSelector(".turn.assistant .ou-block", { timeout: 15000 });
+    await until(page, () => document.querySelectorAll(".vitem .turn.assistant .ou-block").length >= 11 && !/Loading rich content/.test(document.body.innerText || ""), 15000);
+  };
+  await openChat();
+  const t = async (name, fn) => {
+    try {
+      const r = await fn();
+      const ok = r === true || (r && r.ok);
+      check("openui-interact: " + name, Boolean(ok), typeof r === "string" ? r : JSON.stringify(r));
+    } catch (e) {
+      check("openui-interact: " + name, false, String(e).slice(0, 360));
+    }
+  };
+  await clear();
+
+  await t("tabs by mouse and keyboard", async () => {
+    const s = sc(1);
+    await s.getByRole("tab", { name: "Touch" }).click();
+    const mouseOk = (await s.getByRole("tab", { name: "Touch" }).getAttribute("aria-selected")) === "true" && await s.getByText("Tap OK to confirm.").isVisible();
+    await s.getByRole("tab", { name: "Keyboard" }).click();
+    await s.getByRole("tab", { name: "Keyboard" }).focus();
+    await page.keyboard.down("ArrowRight");
+    await page.waitForTimeout(90);
+    await page.keyboard.up("ArrowRight");
+    await page.waitForTimeout(160);
+    const keyOk = (await s.getByRole("tab", { name: "Touch" }).getAttribute("aria-selected")) === "true" && await s.getByText("Tap OK to confirm.").isVisible();
+    return { ok: mouseOk && keyOk, mouseOk, keyOk };
+  });
+
+  await t("accordion by mouse and keyboard", async () => {
+    const s = sc(2);
+    await s.getByRole("button", { name: "Why use one?" }).click();
+    const mouseOk = (await s.getByRole("button", { name: "Why use one?" }).getAttribute("aria-expanded")) === "true" && await s.getByText("It reduces repeated work.").isVisible();
+    await s.getByRole("button", { name: "How does it expire?" }).focus();
+    await page.keyboard.press("Enter");
+    const keyOk = (await s.getByRole("button", { name: "How does it expire?" }).getAttribute("aria-expanded")) === "true" && await s.getByText("Entries expire after a fixed time.").isVisible();
+    return { ok: mouseOk && keyOk, mouseOk, keyOk };
+  });
+
+  await t("foldable sections by mouse and keyboard", async () => {
+    const s = sc(3);
+    const triggers = s.locator(".openui-foldable-section-trigger");
+    await triggers.nth(1).click();
+    const mouseOk = (await triggers.nth(1).getAttribute("aria-expanded")) === "true" && await s.getByText("Contact us with questions.").isVisible();
+    const before = await triggers.nth(0).getAttribute("aria-expanded");
+    await triggers.nth(0).focus();
+    await page.keyboard.press("Enter");
+    const after = await triggers.nth(0).getAttribute("aria-expanded");
+    const keyOk = before !== after;
+    return { ok: mouseOk && keyOk, mouseOk, keyOk, before, after };
+  });
+
+  await t("carousel by mouse and keyboard", async () => {
+    const s = sc(4);
+    const content = s.locator(".openui-carousel-content");
+    const right = s.locator(".openui-carousel-button-right button");
+    await right.waitFor({ state: "visible", timeout: 3000 });
+    await right.click();
+    await page.waitForTimeout(550);
+    const mouseLeft = await content.evaluate((el) => el.scrollLeft);
+    const left = s.locator(".openui-carousel-button-left button");
+    await left.waitFor({ state: "visible", timeout: 3000 });
+    await left.focus();
+    await page.keyboard.press("Enter");
+    await page.waitForTimeout(550);
+    const keyLeft = await content.evaluate((el) => el.scrollLeft);
+    return { ok: mouseLeft > 0 && keyLeft < mouseLeft, mouseLeft, keyLeft };
+  });
+
+  await t("steps render static content", async () => {
+    const s = sc(5);
+    return { ok: await s.getByText("Copy the file").isVisible() && await s.getByText("Check the copy").isVisible() };
+  });
+
+  await t("follow-up and @ToAssistant buttons fill the composer, mouse and keyboard", async () => {
+    const s = sc(6);
+    await clear();
+    await s.getByRole("button", { name: "Show timeline" }).click();
+    const followMouse = (await composer()).trim() === "Show timeline";
+    const status = (await s.getByRole("status").textContent().catch(() => "")) || "";
+    await clear();
+    await s.getByRole("button", { name: "Tell me more" }).click();
+    const buttonMouse = (await composer()).trim() === "Tell me more about plan A";
+    await clear();
+    await s.getByRole("button", { name: "Show timeline" }).focus();
+    await page.keyboard.press("Enter");
+    const followKey = (await composer()).trim() === "Show timeline";
+    await clear();
+    await s.getByRole("button", { name: "Tell me more" }).focus();
+    await page.keyboard.press("Enter");
+    const buttonKey = (await composer()).trim() === "Tell me more about plan A";
+    await clear();
+    return { ok: followMouse && status.includes("Added to your message") && buttonMouse && followKey && buttonKey, followMouse, buttonMouse, followKey, buttonKey, status };
+  });
+
+  await t("links open confirmed new tabs, mouse and keyboard", async () => {
+    const s = sc(6);
+    const openPopup = async (fn) => {
+      const p = ctx.waitForEvent("page", { timeout: 4000 });
+      await fn();
+      const popup = await p;
+      await popup.waitForLoadState("domcontentloaded").catch(() => {});
+      const url = popup.url();
+      await popup.close();
+      return url;
+    };
+    const link = s.getByRole("link", { name: "the guide" });
+    const linkMouse = await openPopup(() => link.click());
+    await link.focus();
+    const linkKey = await openPopup(() => page.keyboard.press("Enter"));
+    dialogs.length = 0;
+    const btn = s.getByRole("button", { name: "Open docs" });
+    const btnMouse = await openPopup(() => btn.click());
+    const confirmedMouse = dialogs.some((d) => d.type === "confirm" && d.message.includes("https://example.org/docs"));
+    dialogs.length = 0;
+    await btn.focus();
+    const btnKey = await openPopup(() => page.keyboard.press("Enter"));
+    const confirmedKey = dialogs.some((d) => d.type === "confirm" && d.message.includes("https://example.org/docs"));
+    const ok = linkMouse.includes("https://example.org/guide") && linkKey.includes("https://example.org/guide") && btnMouse.includes("https://example.org/docs") && btnKey.includes("https://example.org/docs") && confirmedMouse && confirmedKey;
+    return { ok, linkMouse, linkKey, btnMouse, btnKey, confirmedMouse, confirmedKey };
+  });
+
+  await t("form fields and submit by mouse and keyboard", async () => {
+    const s = sc(7);
+    await clear();
+    const submit = s.getByRole("button", { name: "Save preferences" });
+    await submit.click();
+    await page.waitForTimeout(250);
+    const emptyRejected = (await composer()).trim() === "";
+    const errVisible = /required|Please|Enter|Select/i.test(await s.innerText());
+    const name = s.locator('input[name="fullName"]');
+    const email = s.locator('input[name="email"]');
+    const notes = s.locator('textarea[name="notes"]');
+    await name.click();
+    await page.keyboard.type("Alex Kim");
+    const inputMouse = (await name.inputValue()) === "Alex Kim";
+    await email.fill("alex@example.org");
+    const inputKey = (await email.inputValue()) === "alex@example.org";
+    await notes.fill("Quietly");
+    const textareaOk = (await notes.inputValue()) === "Quietly";
+
+    const country = s.locator(".openui-select-trigger").first();
+    await country.focus();
+    await page.keyboard.press("Enter");
+    await page.waitForTimeout(200);
+    await page.keyboard.press("ArrowDown");
+    await page.waitForTimeout(100);
+    await page.keyboard.press("Enter");
+    await page.waitForTimeout(200);
+    const selectKeyText = await country.innerText();
+    const selectKey = selectKeyText.includes("Indonesia") || selectKeyText.includes("Singapore");
+    await country.click();
+    await page.locator('.openui-select-content [role="option"]', { hasText: "Singapore" }).click();
+    const selectMouse = (await country.innerText()).includes("Singapore");
+
+    const dp = s.locator(".openui-date-picker-renderer-floating-input-container");
+    const cal = page.locator(".openui-date-picker-renderer-floating-content");
+    const closeCal = async () => {
+      if (await cal.count()) {
+        await page.mouse.click(5, 5);
+        await page.waitForTimeout(150);
+        if (await cal.count()) { await dp.click(); await page.waitForTimeout(150); }
+      }
+    };
+    await dp.focus();
+    await page.keyboard.press("Enter");
+    await page.waitForTimeout(220);
+    const keyboardOpened = await cal.isVisible().catch(() => false);
+    let dateKey = false;
+    if (keyboardOpened) {
+      const focusedInCal = await page.evaluate(() => Boolean(document.activeElement?.closest(".openui-date-picker-renderer-floating-content")));
+      if (focusedInCal) {
+        await page.keyboard.press("Enter");
+        await page.waitForTimeout(160);
+        dateKey = !(await dp.innerText()).includes("Select a date");
+      }
+    }
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(120);
+    await closeCal();
+    await dp.click();
+    await cal.waitFor({ state: "visible", timeout: 3000 });
+    const day = cal.locator("td button").filter({ hasText: /^\s*15\s*$/ }).first();
+    await day.click();
+    const dateMouse = (await dp.innerText()).includes("15");
+    await closeCal();
+
+    const slider = s.locator('[role="slider"]').first();
+    const beforeSlider = await slider.getAttribute("aria-valuenow");
+    await slider.focus();
+    await page.keyboard.press("ArrowRight");
+    const afterSlider = await slider.getAttribute("aria-valuenow");
+    const sliderKey = beforeSlider !== afterSlider;
+    const track = s.locator(".openui-slider-track").first();
+    const tb = await track.boundingBox();
+    if (tb) await page.mouse.click(tb.x + tb.width * 0.8, tb.y + tb.height / 2);
+    const afterSliderMouse = await slider.getAttribute("aria-valuenow");
+    const sliderMouse = afterSliderMouse !== afterSlider;
+
+    const checks = s.locator('[role="checkbox"]');
+    const cbBefore = await checks.nth(1).getAttribute("aria-checked");
+    await checks.nth(1).click();
+    const cbAfterMouse = await checks.nth(1).getAttribute("aria-checked");
+    await checks.nth(1).focus();
+    await page.keyboard.press("Space");
+    const cbAfterKey = await checks.nth(1).getAttribute("aria-checked");
+    const checkboxOk = cbBefore !== cbAfterMouse && cbAfterMouse !== cbAfterKey;
+
+    const radios = s.locator(".openui-radio-item-root");
+    const radioBefore = await radios.nth(0).getAttribute("aria-checked");
+    await radios.nth(1).click();
+    const radioMouse = (await radios.nth(1).getAttribute("aria-checked")) === "true";
+    await radios.nth(1).focus();
+    await page.keyboard.down("ArrowLeft");
+    await page.waitForTimeout(90);
+    await page.keyboard.up("ArrowLeft");
+    await page.waitForTimeout(160);
+    const radioKey = (await radios.nth(0).getAttribute("aria-checked")) === "true";
+    const radioStates = [await radios.nth(0).getAttribute("aria-checked"), await radios.nth(1).getAttribute("aria-checked"), await page.evaluate(() => document.activeElement?.className)];
+
+    const chips = s.locator(".openui-chip-item");
+    const chipBefore = await chips.nth(1).getAttribute("aria-selected");
+    await chips.nth(1).click();
+    const chipMouse = (await chips.nth(1).getAttribute("aria-selected")) !== chipBefore;
+    await chips.nth(2).focus();
+    const chip2Before = await chips.nth(2).getAttribute("aria-selected");
+    await page.keyboard.press("Space");
+    const chipKey = (await chips.nth(2).getAttribute("aria-selected")) !== chip2Before;
+
+    const cards = s.locator(".openui-option-card");
+    await cards.nth(1).click();
+    const cardMouse = (await cards.nth(1).getAttribute("aria-checked")) === "true";
+    await cards.nth(0).focus();
+    await page.keyboard.press("Enter");
+    const cardKey = (await cards.nth(0).getAttribute("aria-checked")) === "true";
+
+    await page.keyboard.press("Escape");
+    await page.mouse.click(5, 5);
+    await clear();
+    await submit.click();
+    await page.waitForTimeout(350);
+    const sent = await composer();
+    const submitOk = sent.includes("Save preferences") && sent.includes("Alex Kim") && sent.includes("alex@example.org");
+    const submitText = (await s.innerText()).replace(/\s+/g, " ").slice(-240);
+    await clear();
+    return { ok: emptyRejected && errVisible && inputMouse && inputKey && textareaOk && selectMouse && selectKey && dateMouse && dateKey && sliderKey && sliderMouse && checkboxOk && radioBefore !== undefined && radioMouse && radioKey && chipMouse && chipKey && cardMouse && cardKey && submitOk,
+      emptyRejected, errVisible, inputMouse, inputKey, textareaOk, selectMouse, selectKey, dateMouse, dateKey, keyboardOpened, sliderKey, sliderMouse, beforeSlider, afterSlider, afterSliderMouse, cbBefore, cbAfterMouse, cbAfterKey, radioMouse, radioKey, radioStates, chipMouse, chipKey, cardMouse, cardKey, submitOk, submitText, selectKeyText, formAll: (await s.innerText()).replace(/\s+/g, " "), sent: sent.slice(0, 160) };
+  });
+
+  await t("switch group by mouse and keyboard", async () => {
+    const s = sc(11);
+    const switches = s.locator('[role="switch"]');
+    const before = await switches.nth(1).getAttribute("aria-checked");
+    await switches.nth(1).click();
+    const mouse = (await switches.nth(1).getAttribute("aria-checked")) !== before;
+    await switches.nth(1).focus();
+    await page.keyboard.press("Space");
+    const key = (await switches.nth(1).getAttribute("aria-checked")) === before;
+    return { ok: mouse && key, before, mouse, key };
+  });
+
+  await t("editable table edits a cell and saves through the form action", async () => {
+    const s = sc(8);
+    const cell = s.getByText("Alex Kim", { exact: true });
+    await cell.click();
+    await page.waitForTimeout(100);
+    await page.keyboard.press("Enter");
+    await page.waitForTimeout(180);
+    const input = s.locator("input").first();
+    const editable = await input.count();
+    if (editable) {
+      await input.fill("Alex Rivera");
+      await input.press("Enter");
+      await page.waitForTimeout(250);
+    }
+    const changed = (await s.innerText()).includes("Alex Rivera");
+    const save = s.getByRole("button", { name: /Save Changes/i });
+    const saveVisible = await save.isVisible().catch(() => false);
+    await clear();
+    if (saveVisible) { await save.click(); await page.waitForTimeout(200); }
+    const sent = await composer();
+    await clear();
+    return { ok: editable > 0 && changed && saveVisible && sent.includes("Alex Rivera"), editable, changed, saveVisible, sent: sent.slice(0, 120) };
+  });
+
+  await t("untrusted picture gate loads a real image on click", async () => {
+    const s = sc(9);
+    const gate = s.getByRole("button", { name: /Load picture from untrusted\.example\.org/ });
+    const before = await s.locator("img").count();
+    await gate.click();
+    await until(page, () => { const i = document.querySelector('.vitem[data-vkey="9"] img'); return Boolean(i && i.complete && i.naturalWidth > 0); }, 5000);
+    const src = await s.locator("img").first().getAttribute("src");
+    return { ok: before === 0 && src && src.startsWith("/api/reply-image?url="), before, src };
+  });
+
+  await t("untrusted query gate loads invented JSON on click", async () => {
+    const s = sc(10);
+    const gate = s.getByRole("button", { name: "Load data" });
+    await gate.click();
+    await until(page, () => /Query result: Live data summary/.test(document.querySelector('.vitem[data-vkey="10"]')?.textContent || ""), 5000);
+    return { ok: true, text: (await s.innerText()).slice(0, 120) };
+  });
+
+  check("openui-interact: no console error, CSP violation or off-origin request", unexpectedMessages(consoleErrors, await page.evaluate(() => window.__csp || [])).length === 0 && external.length === 0, JSON.stringify({ console: consoleErrors.slice(0, 4), external: external.slice(0, 4) }));
+  await ctx.close();
+
+  // Failure cases: the picture and the live query fail without blanking the written reply.
+  const failCtx = await openPage(browser, { viewport: { width: 390, height: 844 }, colorScheme: "light", isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
+  await failCtx.page.goto(base + "/chat/" + OU_FAIL_ID);
+  await failCtx.page.waitForSelector(".turn.assistant .ou-block", { timeout: 15000 });
+  await until(failCtx.page, () => document.querySelectorAll(".ou-media-fallback").length > 0 && document.querySelectorAll(".ou-query-state").length > 0 && !/Loading live data/.test(document.body.innerText || ""), 8000).catch(() => {});
+  const failText = await failCtx.page.evaluate(() => document.body.innerText);
+  check("openui-interact: failure cases keep the reply visible and say unavailable", /Picture unavailable[\s\S]*Broken picture/.test(failText) && /Live data unavailable\./.test(failText) && /Query failure:/.test(failText), failText.slice(0, 220));
+  const failUnexpected = unexpectedMessages(failCtx.consoleErrors, await failCtx.page.evaluate(() => window.__csp || []));
+  const failAllowed = failUnexpected.every((m) => /Failed to load resource|Query "public_json" failed|\[openui\] Rendered with 1 error/.test(m));
+  check("openui-interact: failure cases have no unexpected console error beyond the intended failed picture/query, CSP or off-origin request", failAllowed && failCtx.external.length === 0, JSON.stringify({ console: failCtx.consoleErrors.slice(0, 4), external: failCtx.external.slice(0, 4) }));
+  await failCtx.ctx.close();
+}
+
+function ouFingerprint(block) {
+  const norm = (s) => String(s || "").replace(/\s+/g, " ").trim();
+  const counts = {};
+  for (const e of block.querySelectorAll("*")) {
+    const cls = typeof e.className === "string" ? e.className : e.getAttribute("class") || "";
+    for (const c of cls.split(/\s+/)) if (c.startsWith("openui-") || c.startsWith("ou-")) counts[c] = (counts[c] || 0) + 1;
+  }
+  const attrs = [...block.querySelectorAll("img")].map((i) => (i.getAttribute("alt") || "") + "|" + (i.getAttribute("src") || "")).join(";");
+  return { text: norm(block.textContent), counts, attrs, svgs: block.querySelectorAll("svg").length };
+}
+
+async function openuiStreaming(browser) {
+  // Reference: the same 25 programs already finished, not streamed.
+  const ref = await openPage(browser, { viewport: { width: 390, height: 844 }, colorScheme: "light", isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
+  await ref.page.goto(base + "/chat/" + OU_STREAM_REF_ID);
+  await ref.page.waitForSelector(".turn.assistant .ou-block", { timeout: 20000 });
+  const streamCount = OU_STREAM_PROGRAMS.length;
+  await ref.page.evaluate((n) => { window.__ouStreamWant = n; }, streamCount);
+  await until(ref.page, () => document.querySelectorAll(".vitem .turn.assistant .ou-block").length >= (window.__ouStreamWant || 0) && !/Loading rich content/.test(document.body.innerText || ""), 20000);
+  const refFps = [];
+  for (let i = 0; i < streamCount; i++) {
+    const fp = await ref.page.locator('.vitem[data-vkey="' + (2 * i + 1) + '"] .ou-block').evaluate(ouFingerprint).catch(() => null);
+    refFps.push(fp);
+  }
+  await ref.ctx.close();
+
+  const { ctx, page, consoleErrors, external } = await openPage(browser, { viewport: { width: 390, height: 844 }, colorScheme: "light", isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
+  await page.goto(base + "/chat/" + OU_STREAM_ID);
+  await page.waitForSelector("#composer-input", { timeout: 15000 });
+  await page.evaluate(() => {
+    window.__streamSnaps = [];
+    let scheduled = false;
+    const snap = () => {
+      scheduled = false;
+      const live = document.querySelector('.turn.assistant.run-streaming .ou-block, .turn.assistant.run-reconnecting .ou-block');
+      if (!live) return;
+      const source = [...live.querySelectorAll('pre, code')].some((e) => /root\s*=\s*Card/.test(e.textContent || '') && !live.querySelector('.openui-code-block-wrapper'));
+      const blockText = live.textContent || '';
+      window.__streamSnaps.push({
+        idx: window.__streamIdx,
+        fallback: Boolean(live.querySelector('.ou-fallback')) || /could not be displayed|Loading rich content/.test(blockText),
+        partial: /Partial reply/.test((live.closest('.turn') || document.body).textContent || ''),
+        source,
+        rawRoot: /(^|\n)\s*root\s*=\s*Card\s*\(/.test((live.innerText || '')),
+        tables: live.querySelectorAll('.openui-table-container').length,
+        lists: live.querySelectorAll('.openui-list-block, .openui-list-item').length,
+      });
+      if (window.__streamSnaps.length > 4000) window.__streamSnaps.splice(0, 2000);
+    };
+    const obs = new MutationObserver(() => { if (!scheduled) { scheduled = true; setTimeout(snap, 8); } });
+    obs.observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['class', 'hidden', 'aria-hidden'] });
+  });
+
+  const failures = [];
+  let streamed = 0;
+  for (let i = 0; i < OU_STREAM_PROGRAMS.length; i++) {
+    const want = i + 1;
+    await page.evaluate(({ idx, n }) => { window.__streamSnaps = []; window.__streamIdx = idx; window.__streamWant = n; }, { idx: i, n: want });
+    await page.fill("#composer-input", "Stream case " + i);
+    await page.press("#composer-input", "Enter");
+    await until(page, () => document.querySelectorAll(".vitem .turn.assistant .ou-block").length >= window.__streamWant && !document.querySelector(".turn.assistant.run-streaming, .turn.assistant.run-reconnecting"), 15000).catch((err) => failures.push("run " + i + ": " + String(err).slice(0, 120)));
+    const seq = 2 * i + 1;
+    const fp = await page.locator('.vitem[data-vkey="' + seq + '"] .ou-block').evaluate(ouFingerprint).catch(() => null);
+    const snaps = await page.evaluate(() => window.__streamSnaps || []);
+    const wantTable = Boolean(refFps[i] && refFps[i].counts["openui-table-container"]);
+    const bad = snaps.filter((s) => s.fallback || s.partial || s.source || s.rawRoot);
+    let jumped = false;
+    if (wantTable) {
+      let seenTable = false;
+      for (const sn of snaps) {
+        if (sn.tables > 0) seenTable = true;
+        if (sn.tables === 0 && sn.lists > 0) jumped = true;
+        if (seenTable && sn.tables === 0 && sn.lists > 0) jumped = true;
+      }
+    }
+    if (!fp) failures.push("run " + i + ": final reply not found");
+    else {
+      if (JSON.stringify(fp) !== JSON.stringify(refFps[i])) failures.push("run " + i + ": final result differs from non-streamed");
+      if (bad.length) failures.push("run " + i + ": partial state " + JSON.stringify(bad.slice(0, 4)));
+      if (jumped) failures.push("run " + i + ": table jumped to list");
+      streamed++;
+    }
+  }
+  await page.waitForTimeout(200);
+  const csp = await page.evaluate(() => window.__csp || []);
+  const errs = unexpectedMessages(consoleErrors, csp);
+  check("openui-stream: 25 varied programs stream cleanly and match their non-streamed result", failures.length === 0 && streamed === streamCount, failures.slice(0, 6).join(" | ") || streamed + "/" + streamCount);
+  check("openui-stream: no console error, CSP violation or off-origin request", errs.length === 0 && external.length === 0, JSON.stringify({ console: errs.slice(0, 4), external: external.slice(0, 4) }));
+  await ctx.close();
+}
+
 const browser = await chromium.launch({ executablePath: process.env.CHROME || undefined });
 console.log(`# ${await browser.version()} (Chromium), bundle ${fs.readdirSync(path.join(dist, "assets")).filter((f) => /^(index|Block)-.*\.js$/.test(f)).join(", ")}`);
 const only = process.env.ONLY;
@@ -2187,6 +3283,11 @@ try {
   if (!only || only === "entry") await entryScreens(browser);
   if (!only || only === "editor-toolbar") await editorToolbar(browser);
   if (!only || only === "ai-editor") await aiEditor(browser);
+  if (only === "openui-gallery") {
+    if (process.env.OU_SKIP_MEASURE !== "1") await openuiGallery(browser);
+    if (process.env.OU_SKIP_INTERACT !== "1") await openuiInteract(browser);
+    if (process.env.OU_SKIP_STREAM !== "1") await openuiStreaming(browser);
+  }
   if (!only || only === "blog-editor" || only === "share-preview") await shareSettings(browser);
 } finally {
   await browser.close();

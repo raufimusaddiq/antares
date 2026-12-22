@@ -1,13 +1,11 @@
 #!/usr/bin/env node
 // The model's Visualize instruction is OpenUI's own chat prompt, generated from the pinned @openuidev/react-ui chat
-// library (native OpenUI): its complete component signatures and rules, with the library's short variant available
-// as "short" (the component menu minus forms/inputs where the compact layout asks for it) and our own truthfulness,
-// live-data and short answer rules added. Written to internal/chat/openui_prompt.txt, embedded by the Go server;
+// library (native OpenUI): its complete component signatures and rules, with our own truthfulness, live-data and
+// short answer rules added. Written to internal/chat/openui_prompt.txt, embedded by the Go server;
 // web/src/openui/prompt.test.ts fails when the file is not what this generates.
 //
-//   node web/scripts/openui-prompt.mjs            write the full prompt
+//   node web/scripts/openui-prompt.mjs            write the prompt
 //   node web/scripts/openui-prompt.mjs --print    print it
-//   node web/scripts/openui-prompt.mjs --print short
 import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
@@ -17,15 +15,9 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(path.join(here, "..", "package.json"));
 const { openuiChatLibrary, openuiChatPromptOptions } = require("@openuidev/react-ui/genui-lib");
 
-// Images are allowed in both variants; the reply gate checks their address and the reader may load them.
+// Images are allowed; the reply gate checks their address and the reader may load them.
 export const REMOVED_COMPONENTS = [];
 export const library = openuiChatLibrary;
-
-// The short variant drops forms, inputs and card types that need their own rich layouts, like gen.mjs does.
-const SHORT_DROP =
-  /^(EditableTable.*|Slider.*|DatePicker|SwitchGroup|SwitchItem|RadioGroup|RadioItem|CheckBox.*|Select.*|OptionCard.*|Chip.*|IconButton.*|Carousel|RadarChart|RadialChart|Scatter.*|Point|SingleStacked.*|Form.*|Input|TextArea|Label|VisualCard.*|CompositeCard.*|ContextCard.*|SnippetCard.*)$/;
-export const droppedComponents = Object.keys(library.components).filter((n) => SHORT_DROP.test(n));
-export const shortLibrary = library.extend({ components: { remove: droppedComponents } });
 
 // Library rules we deliberately drop: fabricated data, mandatory suggestions/actions/a chart, and blocked images.
 // Checked by exact text below so an upstream wording change fails generation instead of silently leaking back in.
@@ -114,27 +106,30 @@ function omitUnsafeLibraryText(prompt) {
   return out;
 }
 
-// Our own short rules: only what the gate, truthfulness and house style require. No component menu; the signatures above are OpenUI's.
+// Our own short rules: only what the gate, truthfulness, live data and house style require. No component menu; the signatures above are OpenUI's.
 export const ANTARES_RULES = [
-  "Use only facts given in the conversation or returned by a tool; never invent values, sources, progress, dates or statuses, and say plainly when a value is missing or unavailable.",
-  "A short answer or quick status stays plain Markdown and stays short; use OpenUI when the content is clearer with structure: facts, comparison, categories, trend, headline figures, steps, options, alternatives or sources. Use variety only where it fits the content.",
-  "An OpenUI reply is only the program: start directly with root = Card(...), no code fence and no text before or after it, and include every statement.",
-  "Use FollowUpBlock only when the reader must choose between alternatives; never add routine suggestions, and never promise to send, schedule or run anything.",
-  "An image address may come only from the user or a tool result.",
-  'Delivering generated media: when a tool generated an image, voice reply or video, always put its file in the reply as MEDIA:<the exact path the tool returned> inside a TextContent string, for example TextContent("MEDIA:/path/from/the/tool.png"). That path is a real file, not a fabricated URL: never leave it out.',
+  "Use only facts from the conversation or a tool result; never invent values, sources, progress or dates, never add a period, year, status or cause not given, and say when a value is missing or unavailable.",
+  "Reply in the user's language.",
+  "A short answer or quick status stays short plain Markdown; use OpenUI when structure helps: facts, comparison, categories, trend, metrics, steps, options, alternatives or sources.",
+  "An OpenUI reply is only the program: start directly with root = Card(...), no code fence or extra text, and include every statement.",
+  "Use FollowUpBlock only when the reader must choose between alternatives; never add routine suggestions or promise to send, schedule or run anything.",
+  "When the answer needs personal details not given (weight, budget, allergies), ask for them first in one or two plain sentences instead of assuming numbers.",
+  "Addresses (images, links, APIs) must come from the user or a tool result; never build or guess one, even of a well-known public API or picture service; without one, say so in one plain sentence and ask for it (no form).",
   "Links in text must be absolute https:// addresses.",
-  "Every name you list in a children or items array must have its own line defining that exact name (if you list s5t, write s5t = ...); before you finish, check that each listed name is defined and each defined name is listed.",
-  "Write name = only at the start of a line, never inside brackets or arguments: list a part by its name alone ([intro, t1]) or write the component inline without a name ([TextContent(\"...\")]).",
-  'Write amounts in Table cells, EntityList rows and metrics as text the reader would write, with currency and digit grouping ("Rp 300.000", "US$12"); give MetricIndicatorInline a trend only for a real percentage change.',
+  'Delivering generated media: when a tool generated an image, voice reply or video, always put its file in the reply as MEDIA:<the exact path the tool returned> inside a TextContent string, for example TextContent("MEDIA:/path/from/the/tool.png"). That path is a real file, not a fabricated URL: never leave it out.',
+  "Every name in a children or items array needs a defining line (if you list s5t, write s5t = ...); before finishing, check every listed name is defined and every defined name is listed.",
+  'Write name = only at the start of a line, never inside brackets or arguments: list a part by name alone ([intro, t1]) or inline the component without a name ([TextContent("...")]).',
+  'Write amounts in Table cells, EntityList rows and metrics as the reader would write them, with currency and digit grouping ("Rp 300.000", "US$12"); give MetricIndicatorInline a trend only for a real percentage change.',
   "IconText's first argument is an Icon(...), not a string.",
   'BarChart variant is "grouped" or "stacked"; "linear" is for lines.',
   'Text needs variant and value: Text("text", "...").',
   "Table takes the Col items directly: Table([col1, col2]).",
   "Comparing the same facts for 2 or more things is a Table.",
   "Put code in CodeBlock when it is inside a card.",
-  "Use Query only when the user wants current data and gave, or a tool returned, a public JSON address whose shape is known; otherwise write the known values.",
-  "Never invent an address.",
-  'public_json is the only Query tool: Query("public_json", {url: "<literal https address>"}, defaults, refreshSeconds); defaults match the known shape, and optional refreshSeconds is 60 or more.',
+  "Use Query only for current data with a public JSON address the user gave or a tool returned and a known shape; read the shape as given (a list of rows is data.field); otherwise write known values.",
+  'public_json is the only Query tool: Query("public_json", {url: "<literal https address>"}, defaults, refreshSeconds); defaults are null or empty lists, never example values, and optional refreshSeconds is 60 or more.',
+  'Never write yes/no or status text from a value still missing (test for null first: inStock ? "In stock" : "Out of stock" is wrong while loading); no text about defaults, placeholders, loading or refreshing, the app shows that itself; no refresh button, the app has one.',
+  "A series with a missing value, or only two points, is a table and not a chart.",
   "Never write, update, delete or change state on the server; only public_json reads data.",
 ];
 
@@ -177,7 +172,7 @@ s2 = StepsItem("Check the copy", "Compare both files and confirm they match")
 s3 = StepsItem("Rename the copy", "Run mv draft-copy.txt final.txt")`,
 ];
 
-export function keptRules(all, short = false) {
+export function keptRules(all) {
   for (const rule of DROPPED_RULES) {
     if (!all.includes(rule)) throw new Error("openuiChatAdditionalRules changed: dropped rule not found verbatim: " + rule);
   }
@@ -187,26 +182,19 @@ export function keptRules(all, short = false) {
   if (all.length !== SOURCE_RULE_COUNT) {
     throw new Error(`openuiChatAdditionalRules changed: expected ${SOURCE_RULE_COUNT} rules, found ${all.length}; review the rules and update DROPPED_RULES`);
   }
-  let kept = all.filter((r) => !DROPPED_RULES.includes(r));
-  if (short) {
-    const names = new RegExp("\\b(" + droppedComponents.join("|") + "|forms?|inputs)\\b", "i");
-    // Keep the three image safety rules even when they name a dropped card type like ContextCardItem.
-    kept = kept.filter((r) => IMAGE_RULES.includes(r) || !names.test(r));
-  }
-  return kept;
+  return all.filter((r) => !DROPPED_RULES.includes(r));
 }
 
-export function generate(variant = "full") {
-  if (variant !== "full" && variant !== "short") throw new Error("unknown prompt variant: " + variant);
+export function generate() {
   for (const rule of ANTARES_RULES) {
     if (openuiChatPromptOptions.additionalRules.includes(rule)) {
       throw new Error("our rule duplicates a library rule: " + rule);
     }
   }
-  const text = (variant === "short" ? shortLibrary : library).prompt({
+  const text = library.prompt({
     preamble,
     examples,
-    additionalRules: [...keptRules(openuiChatPromptOptions.additionalRules, variant === "short"), ...ANTARES_RULES],
+    additionalRules: [...keptRules(openuiChatPromptOptions.additionalRules), ...ANTARES_RULES],
     tools: queryTools,
     toolCalls: true,
     bindings: false,
@@ -218,11 +206,7 @@ export const target = path.join(here, "..", "..", "internal", "chat", "openui_pr
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const args = process.argv.slice(2);
-  const variant = args.includes("short") || args.includes("--short") ? "short" : args.includes("--variant") ? args[args.indexOf("--variant") + 1] : "full";
-  const text = generate(variant);
+  const text = generate();
   if (args.includes("--print")) process.stdout.write(text);
-  else if (variant === "short") {
-    console.error("use --print short: openui_prompt.txt is the full variant");
-    process.exitCode = 1;
-  } else fs.writeFileSync(target, text);
+  else fs.writeFileSync(target, text);
 }
