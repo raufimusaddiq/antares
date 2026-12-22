@@ -63,7 +63,7 @@ const (
 	maxIdempotencyLen  = 128
 	callTimeout        = 30 * time.Second
 	headerTimeout      = 30 * time.Second
-	defaultStreamIdle  = 90 * time.Second
+	defaultStreamIdle  = 5 * time.Minute
 	defaultStreamMax   = 30 * time.Minute
 	approvalPollEvery  = 15 * time.Second
 )

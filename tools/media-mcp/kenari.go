@@ -6,7 +6,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"math"
 	"net/http"
@@ -19,12 +18,215 @@ import (
 const (
 	defaultPollInterval = 5 * time.Second
 	defaultPollDeadline = 15 * time.Minute
-	defaultCallTimeout  = 90 * time.Second
+	defaultCallTimeout  = 280 * time.Second
+	defaultHTTPTimeout  = 5 * time.Minute
+	defaultRetryBackoff = 20 * time.Millisecond
+	maxRetryBackoff     = 100 * time.Millisecond
+	maxConsecutiveRetry = 5
 	maxUpstreamJSON     = 48 << 20 // base64 image response can be ~34 MiB
 	maxConcurrentJobs   = 4
 )
 
+// Fixed result codes and plain user-facing reasons. Raw upstream text, URLs,
+// keys and prompts never reach tool errors or logs.
+const (
+	reasonOK               = "ok"
+	reasonContentPolicy    = "content_policy"
+	reasonNoCredit         = "no_credit"
+	reasonRateLimited      = "rate_limited"
+	reasonBadRequest       = "bad_request"
+	reasonModelUnavailable = "model_unavailable"
+	reasonTimedOut         = "timed_out"
+	reasonProviderError    = "provider_error"
+	reasonUnknown          = "unknown"
+	reasonCanceled         = "canceled"
+	reasonSlotBusy         = "slot_busy"
+	reasonDailyLimit       = "daily_limit"
+	reasonStorageError     = "storage_error"
+)
+
 var jobIDRE = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,128}$`)
+
+type mediaError struct {
+	code string
+	msg  string
+}
+
+func (e *mediaError) Error() string { return e.msg }
+
+func errorForReason(code string) *mediaError {
+	msg := "The media provider reported a provider error."
+	switch code {
+	case reasonContentPolicy:
+		msg = "The media provider refused this request due to content policy."
+	case reasonNoCredit:
+		msg = "The media provider has no credit remaining."
+	case reasonRateLimited:
+		msg = "The media provider is rate limited or busy. Try again shortly."
+	case reasonBadRequest:
+		msg = "The media provider rejected this as a bad request."
+	case reasonModelUnavailable:
+		msg = "The media model is unavailable."
+	case reasonTimedOut:
+		msg = "The media provider timed out."
+	case reasonUnknown:
+		msg = "The media provider failed for an unknown reason."
+	case reasonCanceled:
+		msg = "The media request was cancelled."
+	}
+	return &mediaError{code: code, msg: msg}
+}
+
+func mediaResultCode(err error) string {
+	if err == nil {
+		return reasonOK
+	}
+	var me *mediaError
+	if errors.As(err, &me) {
+		return me.code
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return reasonTimedOut
+	}
+	if errors.Is(err, context.Canceled) {
+		return reasonCanceled
+	}
+	return reasonProviderError
+}
+
+func userMessage(err error) string {
+	var me *mediaError
+	if errors.As(err, &me) {
+		return me.msg
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return errorForReason(reasonTimedOut).msg
+	}
+	if errors.Is(err, context.Canceled) {
+		return errorForReason(reasonCanceled).msg
+	}
+	return errorForReason(reasonProviderError).msg
+}
+
+func asMediaError(err error) *mediaError {
+	var me *mediaError
+	if errors.As(err, &me) {
+		return me
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return errorForReason(reasonTimedOut)
+	}
+	if errors.Is(err, context.Canceled) {
+		return errorForReason(reasonCanceled)
+	}
+	return errorForReason(reasonProviderError)
+}
+
+func upstreamTokens(raw []byte) string {
+	var v map[string]any
+	if json.Unmarshal(raw, &v) != nil {
+		return ""
+	}
+	var b strings.Builder
+	add := func(x any) {
+		if t, ok := x.(string); ok {
+			b.WriteString(strings.ToLower(t))
+			b.WriteByte(' ')
+		}
+	}
+	add(v["code"])
+	add(v["type"])
+	add(v["message"])
+	switch e := v["error"].(type) {
+	case map[string]any:
+		add(e["code"])
+		add(e["type"])
+		add(e["message"])
+	case string:
+		add(e)
+	}
+	return b.String()
+}
+
+func reasonFromText(text string) string {
+	t := strings.ToLower(text)
+	has := func(subs ...string) bool {
+		for _, s := range subs {
+			if strings.Contains(t, s) {
+				return true
+			}
+		}
+		return false
+	}
+	switch {
+	case has("content_policy", "content policy", "content-filter", "content_filter", "safety", "moderation", "nsfw", "prohibited", "policy violation", "violates"):
+		return reasonContentPolicy
+	case has("insufficient_quota", "insufficient quota", "no_credit", "no credit", "credit", "billing", "payment", "quota"):
+		return reasonNoCredit
+	case has("rate_limit", "rate limit", "too_many_requests", "too many requests", "overloaded", "overload", "busy", "capacity", "throttl"):
+		return reasonRateLimited
+	case has("model_not_found", "model not found", "model_unavailable", "model unavailable", "model does not exist", "unknown model", "unsupported model", "invalid model"):
+		return reasonModelUnavailable
+	case has("timeout", "timed out", "timed_out", "deadline"):
+		return reasonTimedOut
+	case has("invalid_request", "invalid request", "bad_request", "bad request", "validation", "invalid argument", "invalid_argument"):
+		return reasonBadRequest
+	case has("server_error", "internal_error", "api_error", "provider_error"):
+		return reasonProviderError
+	}
+	return ""
+}
+
+func classifyUpstream(status int, raw []byte) *mediaError {
+	code := reasonFromText(upstreamTokens(raw))
+	switch status {
+	case http.StatusPaymentRequired:
+		return errorForReason(reasonNoCredit)
+	case http.StatusTooManyRequests, http.StatusServiceUnavailable:
+		if code == reasonContentPolicy {
+			return errorForReason(code)
+		}
+		return errorForReason(reasonRateLimited)
+	case http.StatusUnauthorized, http.StatusForbidden:
+		if code == reasonContentPolicy {
+			return errorForReason(code)
+		}
+		if code != "" {
+			return errorForReason(code)
+		}
+		return errorForReason(reasonProviderError)
+	}
+	if code != "" {
+		return errorForReason(code)
+	}
+	switch {
+	case status == http.StatusRequestTimeout || status == http.StatusGatewayTimeout:
+		return errorForReason(reasonTimedOut)
+	case status == http.StatusNotFound:
+		return errorForReason(reasonModelUnavailable)
+	case status == http.StatusBadRequest || status == http.StatusRequestEntityTooLarge || status == http.StatusUnsupportedMediaType || status == http.StatusUnprocessableEntity:
+		return errorForReason(reasonBadRequest)
+	case status >= 500:
+		return errorForReason(reasonProviderError)
+	default:
+		return errorForReason(reasonUnknown)
+	}
+}
+
+func classifyJobFailure(status, reason string) *mediaError {
+	if r := reasonFromText(reason); r != "" {
+		return errorForReason(r)
+	}
+	if strings.EqualFold(strings.TrimSpace(status), "expired") {
+		return errorForReason(reasonTimedOut)
+	}
+	return errorForReason(reasonUnknown)
+}
+
+func retryableStatus(status int) bool {
+	return status == http.StatusTooManyRequests || status == http.StatusBadGateway ||
+		status == http.StatusServiceUnavailable || status == http.StatusGatewayTimeout
+}
 
 // KenariClient calls the upstream OpenAI-compatible Kenari image and video endpoints.
 type KenariClient struct {
@@ -34,6 +236,8 @@ type KenariClient struct {
 	sem          chan struct{}
 	pollInterval time.Duration
 	pollDeadline time.Duration
+	callTimeout  time.Duration
+	retryBackoff time.Duration
 }
 
 // KenariOptions configures timeouts and transport overrides (for tests).
@@ -41,6 +245,8 @@ type KenariOptions struct {
 	HTTPClient   *http.Client
 	PollInterval time.Duration
 	PollDeadline time.Duration
+	CallTimeout  time.Duration
+	RetryBackoff time.Duration
 }
 
 // NewKenariClient constructs a KenariClient after validating baseURL and apiKey.
@@ -55,7 +261,7 @@ func NewKenariClient(baseURL, apiKey string, opts KenariOptions) (*KenariClient,
 	}
 	client := opts.HTTPClient
 	if client == nil {
-		client = &http.Client{Timeout: 3 * time.Minute}
+		client = &http.Client{Timeout: defaultHTTPTimeout}
 	}
 	copied := *client
 	copied.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
@@ -67,6 +273,14 @@ func NewKenariClient(baseURL, apiKey string, opts KenariOptions) (*KenariClient,
 	if pd <= 0 {
 		pd = defaultPollDeadline
 	}
+	ct := opts.CallTimeout
+	if ct <= 0 {
+		ct = defaultCallTimeout
+	}
+	rb := opts.RetryBackoff
+	if rb <= 0 {
+		rb = defaultRetryBackoff
+	}
 	return &KenariClient{
 		base:         strings.TrimRight(u.String(), "/"),
 		apiKey:       key,
@@ -74,19 +288,42 @@ func NewKenariClient(baseURL, apiKey string, opts KenariOptions) (*KenariClient,
 		sem:          make(chan struct{}, maxConcurrentJobs),
 		pollInterval: pi,
 		pollDeadline: pd,
+		callTimeout:  ct,
+		retryBackoff: rb,
 	}, nil
 }
+
+// CallTimeout is the whole-call deadline used by handlers.
+func (k *KenariClient) CallTimeout() time.Duration { return k.callTimeout }
 
 func (k *KenariClient) acquire(ctx context.Context) error {
 	select {
 	case k.sem <- struct{}{}:
 		return nil
 	case <-ctx.Done():
-		return errors.New("request cancelled while waiting for media capacity")
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return errorForReason(reasonTimedOut)
+		}
+		return errorForReason(reasonCanceled)
 	}
 }
 
 func (k *KenariClient) release() { <-k.sem }
+
+func (k *KenariClient) sleep(ctx context.Context, attempt int) error {
+	d := k.retryBackoff * time.Duration(attempt)
+	if d > maxRetryBackoff {
+		d = maxRetryBackoff
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return errorForReason(reasonTimedOut)
+	case <-t.C:
+		return nil
+	}
+}
 
 func (k *KenariClient) doJSON(ctx context.Context, method, path string, body any, limit int64) (int, []byte, string, error) {
 	var rd io.Reader
@@ -109,34 +346,63 @@ func (k *KenariClient) doJSON(ctx context.Context, method, path string, body any
 	if err != nil {
 		// Never format url.Error directly because it embeds the upstream URL.
 		if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			return 0, nil, "", errors.New("upstream media request timed out")
+			return 0, nil, "", errorForReason(reasonTimedOut)
 		}
-		return 0, nil, "", errors.New("upstream media provider unreachable")
+		var ne interface{ Timeout() bool }
+		if errors.As(err, &ne) && ne.Timeout() {
+			return 0, nil, "", errorForReason(reasonTimedOut)
+		}
+		if errors.Is(ctx.Err(), context.Canceled) {
+			return 0, nil, "", errorForReason(reasonCanceled)
+		}
+		return 0, nil, "", errorForReason(reasonProviderError)
 	}
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {
-		return resp.StatusCode, nil, resp.Header.Get("Content-Type"), errors.New("upstream media response truncated")
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return resp.StatusCode, nil, resp.Header.Get("Content-Type"), errorForReason(reasonTimedOut)
+		}
+		if errors.Is(ctx.Err(), context.Canceled) {
+			return resp.StatusCode, nil, resp.Header.Get("Content-Type"), errorForReason(reasonCanceled)
+		}
+		return resp.StatusCode, nil, resp.Header.Get("Content-Type"), errorForReason(reasonProviderError)
 	}
 	if int64(len(raw)) > limit {
-		return resp.StatusCode, nil, resp.Header.Get("Content-Type"), errors.New("upstream media response exceeded size limit")
+		return resp.StatusCode, nil, resp.Header.Get("Content-Type"), errorForReason(reasonProviderError)
 	}
 	return resp.StatusCode, raw, resp.Header.Get("Content-Type"), nil
 }
 
+func recordAccepted(onAccepted func() error) error {
+	if onAccepted == nil {
+		return nil
+	}
+	if err := onAccepted(); err != nil {
+		return &mediaError{code: reasonProviderError, msg: "Media usage could not be recorded."}
+	}
+	return nil
+}
+
 // GenerateImage calls Kenari POST /images/generations and returns raw image bytes.
 func (k *KenariClient) GenerateImage(ctx context.Context, model, prompt, aspectRatio string) ([]byte, error) {
+	data, _, err := k.GenerateImageJob(ctx, model, prompt, aspectRatio, nil)
+	return data, err
+}
+
+// GenerateImageJob generates an image and reports the creation attempt through onAccepted.
+// Creation is never retried after it reaches the provider.
+func (k *KenariClient) GenerateImageJob(ctx context.Context, model, prompt, aspectRatio string, onAccepted func() error) ([]byte, string, error) {
 	prompt = strings.TrimSpace(prompt)
 	if prompt == "" {
-		return nil, errors.New("prompt is required")
+		return nil, "", &mediaError{code: reasonBadRequest, msg: "Prompt is required."}
 	}
-	if err := k.acquire(ctx); err != nil {
-		return nil, err
+	callCtx, cancel := context.WithTimeout(ctx, k.callTimeout)
+	defer cancel()
+	if err := k.acquire(callCtx); err != nil {
+		return nil, "", err
 	}
 	defer k.release()
-
-	callCtx, cancel := context.WithTimeout(ctx, defaultCallTimeout)
-	defer cancel()
 
 	reqBody := map[string]any{
 		"model":           model,
@@ -147,10 +413,18 @@ func (k *KenariClient) GenerateImage(ctx context.Context, model, prompt, aspectR
 	}
 	status, raw, _, err := k.doJSON(callCtx, http.MethodPost, "/images/generations", reqBody, maxUpstreamJSON)
 	if err != nil {
-		return nil, err
+		if status >= 200 && status < 300 {
+			if rerr := recordAccepted(onAccepted); rerr != nil {
+				return nil, "", rerr
+			}
+		}
+		return nil, "", err
 	}
 	if status < 200 || status >= 300 {
-		return nil, fmt.Errorf("image provider returned HTTP %d", status)
+		return nil, "", classifyUpstream(status, raw)
+	}
+	if err := recordAccepted(onAccepted); err != nil {
+		return nil, "", err
 	}
 	var out struct {
 		Data []struct {
@@ -159,7 +433,7 @@ func (k *KenariClient) GenerateImage(ctx context.Context, model, prompt, aspectR
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(raw, &out); err != nil || len(out.Data) == 0 {
-		return nil, errors.New("image provider returned no image data")
+		return nil, "", &mediaError{code: reasonProviderError, msg: "The media provider returned no image data."}
 	}
 	b64 := strings.TrimSpace(out.Data[0].B64)
 	if b64 == "" && strings.HasPrefix(out.Data[0].URL, "data:image/") {
@@ -168,36 +442,45 @@ func (k *KenariClient) GenerateImage(ctx context.Context, model, prompt, aspectR
 		}
 	}
 	if b64 == "" {
-		return nil, errors.New("image provider returned empty image payload")
+		return nil, "", &mediaError{code: reasonProviderError, msg: "The media provider returned an empty image."}
 	}
 	imgBytes, err := base64.StdEncoding.DecodeString(b64)
 	if err != nil {
 		imgBytes, err = base64.RawStdEncoding.DecodeString(b64)
 		if err != nil {
-			return nil, errors.New("image provider returned invalid base64 payload")
+			return nil, "", &mediaError{code: reasonProviderError, msg: "The media provider returned an invalid image."}
 		}
 	}
 	if len(imgBytes) == 0 || len(imgBytes) > MaxImageBytes {
-		return nil, errors.New("generated image size out of bounds")
+		return nil, "", &mediaError{code: reasonProviderError, msg: "The generated image size was out of bounds."}
 	}
-	return imgBytes, nil
+	return imgBytes, "", nil
 }
 
 // GenerateVideo runs Kenari's async video generation workflow and returns clip bytes + content type.
 func (k *KenariClient) GenerateVideo(ctx context.Context, model, prompt, aspectRatio, resolution string, duration *int) ([]byte, string, error) {
+	data, ct, _, err := k.GenerateVideoJob(ctx, model, prompt, aspectRatio, resolution, duration, nil)
+	return data, ct, err
+}
+
+// GenerateVideoJob runs Kenari's async video workflow, returning the provider job id.
+// Creation is never retried; polling and download retry transient failures up to five times.
+func (k *KenariClient) GenerateVideoJob(ctx context.Context, model, prompt, aspectRatio, resolution string, duration *int, onAccepted func() error) ([]byte, string, string, error) {
 	prompt = strings.TrimSpace(prompt)
 	if prompt == "" {
-		return nil, "", errors.New("prompt is required")
+		return nil, "", "", &mediaError{code: reasonBadRequest, msg: "Prompt is required."}
 	}
-	if err := k.acquire(ctx); err != nil {
-		return nil, "", err
+	callCtx, cancel := context.WithTimeout(ctx, k.callTimeout)
+	defer cancel()
+	if err := k.acquire(callCtx); err != nil {
+		return nil, "", "", err
 	}
 	defer k.release()
 
 	aspect := normalizeVideoAspect(aspectRatio)
 	res := normalizeResolution(resolution)
 
-	durations, resolutions := k.videoLimits(ctx, model)
+	durations, resolutions := k.videoLimits(callCtx, model)
 	body := map[string]any{
 		"model":        model,
 		"prompt":       prompt,
@@ -216,71 +499,148 @@ func (k *KenariClient) GenerateVideo(ctx context.Context, model, prompt, aspectR
 		body["resolution"] = res
 	}
 
-	createCtx, cancelCreate := context.WithTimeout(ctx, 60*time.Second)
+	createCtx, cancelCreate := context.WithTimeout(callCtx, 60*time.Second)
 	status, raw, _, err := k.doJSON(createCtx, http.MethodPost, "/videos/generations", body, 1<<20)
 	cancelCreate()
 	if err != nil {
-		return nil, "", err
+		if status >= 200 && status < 300 {
+			if rerr := recordAccepted(onAccepted); rerr != nil {
+				return nil, "", "", rerr
+			}
+		}
+		return nil, "", "", err
 	}
 	if status < 200 || status >= 300 {
-		return nil, "", fmt.Errorf("video provider refused request (HTTP %d)", status)
+		return nil, "", "", classifyUpstream(status, raw)
+	}
+	if err := recordAccepted(onAccepted); err != nil {
+		return nil, "", "", err
 	}
 	var created struct {
 		ID string `json:"id"`
 	}
 	if err := json.Unmarshal(raw, &created); err != nil || !jobIDRE.MatchString(created.ID) {
-		return nil, "", errors.New("video provider returned invalid job id")
+		return nil, "", "", &mediaError{code: reasonProviderError, msg: "The video provider returned an invalid job id."}
 	}
+	jobID := created.ID
 
 	deadline := time.Now().Add(k.pollDeadline)
+	if dl, ok := callCtx.Deadline(); ok && dl.Before(deadline) {
+		deadline = dl
+	}
+	var pollFailures int
+	var lastPollErr *mediaError
+	var done bool
+pollLoop:
 	for {
-		if time.Now().After(deadline) {
-			return nil, "", errors.New("video generation did not finish in time")
+		if !time.Now().Before(deadline) {
+			return nil, "", jobID, &mediaError{code: reasonTimedOut, msg: "The video generation timed out."}
 		}
+		wait := k.pollInterval
+		if rem := time.Until(deadline); rem < wait {
+			wait = rem
+		}
+		if wait < 0 {
+			wait = 0
+		}
+		timer := time.NewTimer(wait)
 		select {
-		case <-ctx.Done():
-			return nil, "", errors.New("video generation cancelled")
-		case <-time.After(k.pollInterval):
+		case <-callCtx.Done():
+			timer.Stop()
+			return nil, "", jobID, &mediaError{code: reasonTimedOut, msg: "The video generation timed out."}
+		case <-timer.C:
 		}
 
-		pollCtx, cancelPoll := context.WithTimeout(ctx, 30*time.Second)
-		pStatus, pRaw, _, pErr := k.doJSON(pollCtx, http.MethodGet, "/videos/"+url.PathEscape(created.ID), nil, 1<<20)
+		pollCtx, cancelPoll := context.WithTimeout(callCtx, 30*time.Second)
+		pStatus, pRaw, _, pErr := k.doJSON(pollCtx, http.MethodGet, "/videos/"+url.PathEscape(jobID), nil, 1<<20)
 		cancelPoll()
 		if pErr != nil {
-			return nil, "", pErr
+			if callCtx.Err() != nil {
+				return nil, "", jobID, &mediaError{code: reasonTimedOut, msg: "The video generation timed out."}
+			}
+			pollFailures++
+			lastPollErr = asMediaError(pErr)
+			if pollFailures >= maxConsecutiveRetry {
+				return nil, "", jobID, lastPollErr
+			}
+			if err := k.sleep(callCtx, pollFailures); err != nil {
+				return nil, "", jobID, err
+			}
+			continue
 		}
-		if pStatus == http.StatusTooManyRequests || pStatus == http.StatusServiceUnavailable {
+		if retryableStatus(pStatus) {
+			pollFailures++
+			lastPollErr = classifyUpstream(pStatus, pRaw)
+			if pollFailures >= maxConsecutiveRetry {
+				return nil, "", jobID, lastPollErr
+			}
+			if err := k.sleep(callCtx, pollFailures); err != nil {
+				return nil, "", jobID, err
+			}
 			continue
 		}
 		if pStatus < 200 || pStatus >= 300 {
-			return nil, "", fmt.Errorf("video provider poll failed (HTTP %d)", pStatus)
+			return nil, "", jobID, classifyUpstream(pStatus, pRaw)
 		}
+		pollFailures = 0
 		var job struct {
-			Status string `json:"status"`
-			Reason string `json:"failure_reason"`
+			Status        string `json:"status"`
+			FailureReason string `json:"failure_reason"`
 		}
 		if err := json.Unmarshal(pRaw, &job); err != nil {
-			return nil, "", errors.New("video provider returned unreadable job status")
+			return nil, "", jobID, &mediaError{code: reasonProviderError, msg: "The video provider returned unreadable job status."}
 		}
-		switch job.Status {
-		case "done":
-			goto download
-		case "failed", "expired":
-			return nil, "", fmt.Errorf("video generation %s", job.Status)
+		switch strings.ToLower(strings.TrimSpace(job.Status)) {
+		case "done", "completed", "succeeded":
+			done = true
+			break pollLoop
+		case "failed", "expired", "cancelled", "canceled":
+			return nil, "", jobID, classifyJobFailure(job.Status, job.FailureReason)
 		}
+	}
+	if !done {
+		return nil, "", jobID, &mediaError{code: reasonTimedOut, msg: "The video generation timed out."}
 	}
 
-download:
-	dlCtx, cancelDL := context.WithTimeout(ctx, 3*time.Minute)
-	defer cancelDL()
-	cStatus, clip, ct, err := k.doJSON(dlCtx, http.MethodGet, "/videos/"+url.PathEscape(created.ID)+"/content", nil, MaxVideoBytes)
-	if err != nil {
-		return nil, "", err
+	var dlFailures int
+	var lastDLErr *mediaError
+	for {
+		dlCtx, cancelDL := context.WithTimeout(callCtx, 3*time.Minute)
+		cStatus, clip, ct, err := k.doJSON(dlCtx, http.MethodGet, "/videos/"+url.PathEscape(jobID)+"/content", nil, MaxVideoBytes)
+		cancelDL()
+		if err != nil {
+			if callCtx.Err() != nil {
+				return nil, "", jobID, &mediaError{code: reasonTimedOut, msg: "The video download timed out."}
+			}
+			dlFailures++
+			lastDLErr = asMediaError(err)
+			if dlFailures >= maxConsecutiveRetry {
+				return nil, "", jobID, lastDLErr
+			}
+			if err := k.sleep(callCtx, dlFailures); err != nil {
+				return nil, "", jobID, err
+			}
+			continue
+		}
+		if retryableStatus(cStatus) {
+			dlFailures++
+			lastDLErr = classifyUpstream(cStatus, clip)
+			if dlFailures >= maxConsecutiveRetry {
+				return nil, "", jobID, lastDLErr
+			}
+			if err := k.sleep(callCtx, dlFailures); err != nil {
+				return nil, "", jobID, err
+			}
+			continue
+		}
+		if cStatus < 200 || cStatus >= 300 {
+			return nil, "", jobID, classifyUpstream(cStatus, clip)
+		}
+		if len(clip) == 0 {
+			return nil, "", jobID, &mediaError{code: reasonProviderError, msg: "The video provider returned empty video data."}
+		}
+		return clip, ct, jobID, nil
 	}
-	if cStatus < 200 || cStatus >= 300 || len(clip) == 0 {
-		return nil, "", fmt.Errorf("failed to download generated video (HTTP %d)", cStatus)
-	}
-	return clip, ct, nil
 }
 
 func (k *KenariClient) videoLimits(ctx context.Context, model string) (durations []int, resolutions []string) {

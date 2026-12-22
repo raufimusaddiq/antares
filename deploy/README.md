@@ -17,3 +17,18 @@ install -m 0755 -o root -g root /tmp/nouride-provisioner /opt/antares/bin/nourid
 systemctl start nouride-provisioner
 deploy/verify-helper-revision.sh <sha>
 ```
+
+## Media MCP
+
+`tools/media-mcp` reads its configuration from `MEDIA_MCP_ENV_FILE`. Required: `MEDIA_MCP_TOKEN_SECRET`,
+`MEDIA_MCP_INTERNAL_TOKEN`, `MEDIA_MCP_UPSTREAM_BASE_URL`, `MEDIA_MCP_UPSTREAM_API_KEY`. Optional:
+`MEDIA_MCP_ADDR` (`:8760`), `MEDIA_MCP_DATA_DIR` (`/data`), `MEDIA_MCP_IMAGE_MODEL`,
+`MEDIA_MCP_VIDEO_MODEL`. Per-tenant generation limits:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `MEDIA_MCP_DAILY_IMAGES` | `50` | Accepted images per tenant per UTC day; `0` disables the cap |
+| `MEDIA_MCP_DAILY_VIDEOS` | `10` | Accepted videos per tenant per UTC day; `0` disables the cap |
+
+Limits and per-tenant usage live in `<MEDIA_MCP_DATA_DIR>/<slug>/.usage.json` and are removed with the tenant bucket.
+Each tenant may run one image and one video at a time.

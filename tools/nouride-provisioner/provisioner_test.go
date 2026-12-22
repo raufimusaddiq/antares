@@ -482,6 +482,7 @@ func TestDaemonConfigTiersAndFallbacks(t *testing.T) {
 		`small_model = "hy4-flash"`,
 		`high_model = "kn/muse-ember-1-0:max"`,
 		`fallbacks = [{ provider = "kenari", model = "hy4-flash" }, { provider = "kenari", model = "glm-5-3-flash" }]`,
+		`tool_timeout_ms = 300000`,
 	} {
 		if !strings.Contains(toml, want) {
 			t.Fatalf("renderDaemonConfig missing %s:\n%s", want, toml)

@@ -5,13 +5,16 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
+	"time"
 )
 
 const (
@@ -21,7 +24,11 @@ const (
 	DefaultImageModel = "agnes-image-2-5-flash:free"
 	DefaultVideoModel = "veo-3.1-lite"
 
+	DefaultDailyImages = 50
+	DefaultDailyVideos = 10
+
 	modelsFileName = ".models.json"
+	usageFileName  = ".usage.json"
 )
 
 var (
@@ -56,6 +63,10 @@ type Store struct {
 
 	mu     sync.RWMutex
 	models ModelsConfig
+
+	dailyImages int
+	dailyVideos int
+	limitMu     sync.Mutex
 }
 
 // NewStore initializes a Store at dataDir and loads persisted model settings if present.
@@ -69,10 +80,20 @@ func NewStore(dataDir, envImageModel, envVideoModel string) (*Store, error) {
 	if err := os.MkdirAll(dataDir, 0o750); err != nil {
 		return nil, err
 	}
+	dailyImages, err := envLimit("MEDIA_MCP_DAILY_IMAGES", DefaultDailyImages)
+	if err != nil {
+		return nil, err
+	}
+	dailyVideos, err := envLimit("MEDIA_MCP_DAILY_VIDEOS", DefaultDailyVideos)
+	if err != nil {
+		return nil, err
+	}
 	s := &Store{
-		dataDir: dataDir,
-		envImg:  envImageModel,
-		envVid:  envVideoModel,
+		dataDir:     dataDir,
+		envImg:      envImageModel,
+		envVid:      envVideoModel,
+		dailyImages: dailyImages,
+		dailyVideos: dailyVideos,
 	}
 	if err := s.loadModels(); err != nil {
 		return nil, err
@@ -176,6 +197,143 @@ func (s *Store) SaveVideo(slug string, data []byte, contentType string) (filenam
 	return name, mt, nil
 }
 
+func envLimit(name string, fallback int) (int, error) {
+	raw, ok := os.LookupEnv(name)
+	raw = strings.TrimSpace(raw)
+	if !ok || raw == "" {
+		return fallback, nil
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < 0 {
+		return 0, fmt.Errorf("%s must be a non-negative integer", name)
+	}
+	return n, nil
+}
+
+type tenantUsage struct {
+	Day    string `json:"day"`
+	Images int    `json:"images"`
+	Videos int    `json:"videos"`
+}
+
+// DailyLimitError reports that a tenant reached its UTC-day cap.
+type DailyLimitError struct {
+	Kind  string
+	Limit int
+}
+
+func (e *DailyLimitError) Error() string {
+	noun := "image"
+	if e.Kind == "video" {
+		noun = "video"
+	}
+	return fmt.Sprintf("Daily %s generation limit reached (%d per UTC day).", noun, e.Limit)
+}
+
+func (s *Store) readUsage(slug string) (tenantUsage, error) {
+	today := time.Now().UTC().Format("2006-01-02")
+	u := tenantUsage{Day: today}
+	root, err := os.OpenRoot(s.dataDir)
+	if err != nil {
+		return u, err
+	}
+	defer root.Close()
+	tenantRoot, err := root.OpenRoot(slug)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return u, nil
+		}
+		return u, err
+	}
+	defer tenantRoot.Close()
+	raw, err := tenantRoot.ReadFile(usageFileName)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return u, nil
+		}
+		return u, err
+	}
+	var stored tenantUsage
+	if err := json.Unmarshal(raw, &stored); err != nil {
+		return u, err
+	}
+	if stored.Day != today {
+		return u, nil
+	}
+	if stored.Images < 0 || stored.Videos < 0 {
+		return u, errors.New("invalid usage counters")
+	}
+	return stored, nil
+}
+
+func (s *Store) writeUsage(slug string, u tenantUsage) error {
+	raw, err := json.Marshal(u)
+	if err != nil {
+		return err
+	}
+	raw = append(raw, '\n')
+	root, err := os.OpenRoot(s.dataDir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	if err := root.Mkdir(slug, 0o750); err != nil && !errors.Is(err, fs.ErrExist) {
+		return err
+	}
+	tenantRoot, err := root.OpenRoot(slug)
+	if err != nil {
+		return err
+	}
+	defer tenantRoot.Close()
+	return writeAtomicIn(tenantRoot, usageFileName, raw)
+}
+
+// CheckDailyLimit refuses a job that would exceed the tenant's UTC-day cap.
+func (s *Store) CheckDailyLimit(slug, kind string) error {
+	if !ValidSlug(slug) {
+		return errors.New("invalid slug")
+	}
+	s.limitMu.Lock()
+	defer s.limitMu.Unlock()
+	u, err := s.readUsage(slug)
+	if err != nil {
+		return err
+	}
+	limit, count := s.dailyImages, u.Images
+	if kind == "video" {
+		limit, count = s.dailyVideos, u.Videos
+	} else if kind != "image" {
+		return errors.New("invalid media kind")
+	}
+	if limit > 0 && count >= limit {
+		return &DailyLimitError{Kind: kind, Limit: limit}
+	}
+	return nil
+}
+
+// RecordAccepted increments a tenant's UTC-day counter after the provider accepts a job.
+func (s *Store) RecordAccepted(slug, kind string) error {
+	if !ValidSlug(slug) {
+		return errors.New("invalid slug")
+	}
+	s.limitMu.Lock()
+	defer s.limitMu.Unlock()
+	u, err := s.readUsage(slug)
+	if err != nil {
+		return err
+	}
+	u.Day = time.Now().UTC().Format("2006-01-02")
+	switch kind {
+	case "image":
+		u.Images++
+	case "video":
+		u.Videos++
+	default:
+		return errors.New("invalid media kind")
+	}
+	return s.writeUsage(slug, u)
+}
+
 func (s *Store) writeTenantFile(slug, filename string, data []byte) error {
 	if !ValidSlug(slug) || !ValidFilename(filename) {
 		return errors.New("invalid tenant file target")
@@ -274,6 +432,10 @@ func writeAtomic(dir, name string, data []byte) error {
 		return err
 	}
 	defer root.Close()
+	return writeAtomicIn(root, name, data)
+}
+
+func writeAtomicIn(root *os.Root, name string, data []byte) error {
 	tmp := ".tmp-" + name
 	f, err := root.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 	if err != nil {
