@@ -330,7 +330,7 @@ func (m *MCPHandler) runImage(ctx context.Context, w http.ResponseWriter, id jso
 			result = reasonDailyLimit
 			writeToolError(w, id, de.Error())
 		} else {
-			result = reasonProviderError
+			result = reasonStorageError
 			writeToolError(w, id, "Media usage could not be read.")
 		}
 		return
@@ -392,7 +392,7 @@ func (m *MCPHandler) runVideo(ctx context.Context, w http.ResponseWriter, id jso
 			result = reasonDailyLimit
 			writeToolError(w, id, de.Error())
 		} else {
-			result = reasonProviderError
+			result = reasonStorageError
 			writeToolError(w, id, "Media usage could not be read.")
 		}
 		return

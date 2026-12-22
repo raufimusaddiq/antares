@@ -189,7 +189,7 @@ describe("RuntimeUpdateCard", () => {
     expect(screen.queryByText("Up to date")).toBeNull();
 
     rerender(<RuntimeUpdateCard status={okStatus({ updateAvailable: null })} onRefresh={() => {}} />);
-    expect(screen.getByText("Current version running, latest not checked")).toBeTruthy();
+    expect(screen.getByText("Latest not checked")).toBeTruthy();
     expect(screen.queryByText("Up to date")).toBeNull();
 
     rerender(
@@ -209,7 +209,7 @@ describe("RuntimeUpdateCard", () => {
         onRefresh={() => {}}
       />
     );
-    expect(screen.getByText("Current version running, latest not checked")).toBeTruthy();
+    expect(screen.getByText("Latest not checked")).toBeTruthy();
   });
 
   it("explains a missing provisioner configuration", () => {

@@ -323,6 +323,19 @@ func (k *KenariClient) acquire(ctx context.Context) error {
 	}
 }
 
+const videoLateMsg = "The video was not ready in time. The provider may still finish and charge for it."
+
+// endedEarly says why a finished context stopped the job: cancelled by the caller, or out of time.
+func endedEarly(ctx context.Context, lateMsg string) *mediaError {
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return errorForReason(reasonCanceled)
+	}
+	if lateMsg == "" {
+		return errorForReason(reasonTimedOut)
+	}
+	return &mediaError{code: reasonTimedOut, msg: lateMsg}
+}
+
 func (k *KenariClient) release() { <-k.sem }
 
 func (k *KenariClient) sleep(ctx context.Context, attempt int) error {
@@ -334,7 +347,7 @@ func (k *KenariClient) sleep(ctx context.Context, attempt int) error {
 	defer t.Stop()
 	select {
 	case <-ctx.Done():
-		return errorForReason(reasonTimedOut)
+		return endedEarly(ctx, "")
 	case <-t.C:
 		return nil
 	}
@@ -566,7 +579,7 @@ func (k *KenariClient) GenerateVideoJob(ctx context.Context, model, prompt, aspe
 pollLoop:
 	for {
 		if !time.Now().Before(deadline) {
-			return nil, "", jobID, &mediaError{code: reasonTimedOut, msg: "The video was not ready in time. The provider may still finish and charge for it."}
+			return nil, "", jobID, &mediaError{code: reasonTimedOut, msg: videoLateMsg}
 		}
 		wait := k.pollInterval
 		if rem := time.Until(deadline); rem < wait {
@@ -579,7 +592,7 @@ pollLoop:
 		select {
 		case <-callCtx.Done():
 			timer.Stop()
-			return nil, "", jobID, &mediaError{code: reasonTimedOut, msg: "The video was not ready in time. The provider may still finish and charge for it."}
+			return nil, "", jobID, endedEarly(callCtx, videoLateMsg)
 		case <-timer.C:
 		}
 
@@ -588,7 +601,7 @@ pollLoop:
 		cancelPoll()
 		if pErr != nil {
 			if callCtx.Err() != nil {
-				return nil, "", jobID, &mediaError{code: reasonTimedOut, msg: "The video was not ready in time. The provider may still finish and charge for it."}
+				return nil, "", jobID, endedEarly(callCtx, videoLateMsg)
 			}
 			pollFailures++
 			lastPollErr = asMediaError(pErr)
@@ -633,7 +646,7 @@ pollLoop:
 		}
 	}
 	if !done {
-		return nil, "", jobID, &mediaError{code: reasonTimedOut, msg: "The video was not ready in time. The provider may still finish and charge for it."}
+		return nil, "", jobID, &mediaError{code: reasonTimedOut, msg: videoLateMsg}
 	}
 
 	var dlFailures int
@@ -644,7 +657,7 @@ pollLoop:
 		cancelDL()
 		if err != nil {
 			if callCtx.Err() != nil {
-				return nil, "", jobID, &mediaError{code: reasonTimedOut, msg: "The video download timed out."}
+				return nil, "", jobID, endedEarly(callCtx, "The video download timed out.")
 			}
 			dlFailures++
 			lastDLErr = asMediaError(err)

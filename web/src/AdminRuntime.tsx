@@ -138,7 +138,7 @@ export function RuntimeUpdateCard({
             : c && c.outdated > 0
               ? `${c.outdated} outdated`
               : status.updateAvailable === null
-                ? "Current version running, latest not checked"
+                ? "Latest not checked"
                 : "Up to date"
       : status.state === "NOT_CONFIGURED"
         ? "Not configured"

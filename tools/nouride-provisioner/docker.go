@@ -38,6 +38,7 @@ const (
 	imageStateFile        = ".nouride-image"
 	latestCheckBudget     = 10 * time.Second
 	latestCheckTTL        = 15 * time.Minute
+	latestRetryTTL        = time.Minute
 )
 
 // pullCommandBudget leaves four minutes of pullBudget for the inspect, preflight, persist and
@@ -213,6 +214,7 @@ type Manager struct {
 }
 
 type registryLatest struct {
+	target    string
 	digest    string
 	checkedAt string
 	expires   time.Time
@@ -501,10 +503,10 @@ func (m *Manager) ImageStatus(ctx context.Context) (ImageStatus, error) {
 }
 
 // registryLatestDigest returns the registry's current top-level digest for pullTarget, cached for
-// latestCheckTTL. A failure leaves the digest unknown (empty) without failing ImageStatus.
+// latestCheckTTL (a failure for latestRetryTTL). A failure leaves the digest unknown (empty) without failing ImageStatus.
 func (m *Manager) registryLatestDigest(ctx context.Context, target string) (digest, checkedAt string) {
 	m.latestMu.Lock()
-	if time.Now().Before(m.latest.expires) {
+	if m.latest.target == target && time.Now().Before(m.latest.expires) {
 		digest, checkedAt = m.latest.digest, m.latest.checkedAt
 		m.latestMu.Unlock()
 		return digest, checkedAt
@@ -522,7 +524,11 @@ func (m *Manager) registryLatestDigest(ctx context.Context, target string) (dige
 		checkedAt = nowRFC3339()
 	}
 	m.latestMu.Lock()
-	m.latest = registryLatest{digest: digest, checkedAt: checkedAt, expires: time.Now().Add(latestCheckTTL)}
+	ttl := latestCheckTTL
+	if digest == "" {
+		ttl = latestRetryTTL
+	}
+	m.latest = registryLatest{target: target, digest: digest, checkedAt: checkedAt, expires: time.Now().Add(ttl)}
 	m.latestMu.Unlock()
 	return digest, checkedAt
 }
@@ -593,7 +599,7 @@ func registryToken(ctx context.Context, hc *http.Client, header string) (string,
 	params := authParams(challenge[7:])
 	realm := params["realm"]
 	u, err := url.Parse(realm)
-	if err != nil || realm == "" || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+	if err != nil || u.Scheme != "https" || u.Host == "" {
 		return "", errors.New("registry challenge has no usable realm")
 	}
 	q := u.Query()
