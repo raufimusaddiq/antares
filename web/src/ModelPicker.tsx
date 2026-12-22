@@ -213,6 +213,12 @@ export function ModelPicker({
     const q = query.trim().toLowerCase();
     return (catalog?.providers ?? []).map((p) => ({ ...p, models: p.models.filter((m) => (showHidden || !m.hidden || m.id === choice?.model) && (!q || `${p.name} ${m.id}`.toLowerCase().includes(q))) }));
   }, [catalog, query, showHidden, choice?.model]);
+  const catalogueModels = catalog?.providers.flatMap((p) => p.models) ?? [];
+  const catalogueEmpty = catalog !== null && catalogueModels.length === 0;
+  const queryText = query.trim();
+  const visibleGroups = shown.filter((p) => p.models.length > 0 || (!p.available && (catalog?.providers.find((o) => o.slug === p.slug)?.models.length ?? 0) === 0));
+  const hiddenMatches = !showHidden && queryText !== "" && (catalog?.providers ?? []).some((p) => p.models.some((m) => m.hidden && `${p.name} ${m.id}`.toLowerCase().includes(queryText.toLowerCase())));
+  const allHidden = !showHidden && catalogueModels.length > 0 && catalogueModels.every((m) => m.hidden);
 
   // The chip beside the composer (#164): the saved model and effort, or the assistant's default named as such.
   // "Model:" stays in the text (and so the accessible name) as a prefix the phone layout can hide: on a narrow chip
@@ -233,7 +239,14 @@ export function ModelPicker({
         {name ? (
           <>
             <span className="model-prefix">Model: </span>
-            {name}
+            {choice === null && catalog?.default ? (
+              <>
+                <span className="model-default-short">Default</span>
+                <span className="model-default-full">{name}</span>
+              </>
+            ) : (
+              name
+            )}
           </>
         ) : (
           "Model"
@@ -274,8 +287,20 @@ export function ModelPicker({
               </small>
             </p>
           )}
-          {catalog.providers.every((p) => p.models.length === 0) && <p>The catalogue lists no models for this assistant.</p>}
-          {shown.map((p) => (
+          {choice !== undefined && name && <p className="model-current">Current model: {name}</p>}
+          {catalogueEmpty && <p>The catalogue lists no models for this assistant.</p>}
+          {!catalogueEmpty && visibleGroups.every((p) => p.models.length === 0) && (
+            <p className="label">
+              {queryText !== ""
+                ? hiddenMatches
+                  ? "No visible models match your search. Check Show hidden models to include hidden models."
+                  : "No models match your search."
+                : allHidden
+                  ? "All models are hidden. Check Show hidden models to see them."
+                  : "No models are available to show."}
+            </p>
+          )}
+          {visibleGroups.map((p) => (
             <fieldset key={p.slug}>
               <legend>
                 {p.name}

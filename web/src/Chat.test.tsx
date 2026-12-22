@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { Composer, Transcript } from "./Chat";
 import { Markdown, safeHref } from "./Markdown";
 import { indentInFence, wrapSelection } from "./composerEdit";
-import { describeCode, describeGlance, describeSpending, describeTurns, describeUsage, parseSpending, reconcileSpending, spendingFields, parseRupiah, getMessages, listChats, parseLimitInput, parseUsage, sendMessage } from "./chatApi";
+import { describeCode, describeGlance, describeHardLimits, describeLimitNotice, describeSpending, describeTurns, describeUsage, parseSpending, reconcileSpending, spendingFields, parseRupiah, getMessages, listChats, parseLimitInput, parseUsage, sendMessage } from "./chatApi";
 import { isTerminal, newRun, parseEvent, reduce, runNotice, type LiveRun, type RunEvent } from "./runState";
 
 const md = (text: string) => renderToStaticMarkup(<Markdown text={text} />);
@@ -401,10 +401,23 @@ describe("usage text", () => {
     expect(t).not.toContain("0 of");
   });
 
-  it("refuses a limit that is not a whole number in range instead of sending it", () => {
+  it("refuses a limit that is not a whole number in range instead of sending it, and accepts one consistent grouping", () => {
     expect(parseLimitInput("")).toBeNull();
-    expect(parseLimitInput("50,000")).toBe(50000);
-    for (const bad of ["abc", "5.5", "-20000", "9999", "1000000001", "1e5", "NaN", "0x10000"]) expect(parseLimitInput(bad)).toBeUndefined();
+    for (const [typed, want] of [["50000", 50000], ["50,000", 50000], ["50.000", 50000], ["1 500 000", 1500000], ["10.000", 10000], ["1.000.000.000", 1000000000]] as const) expect(parseLimitInput(typed), typed).toBe(want);
+    for (const bad of ["abc", "5.5", "1,50", "10,000.000", "10.000,000", "10 000,000", "100.00", "1.000.00", "-20000", "9999", "1000000001", "1e5", "NaN", "0x10000"]) expect(parseLimitInput(bad), bad).toBeUndefined();
+  });
+
+  it("names simultaneous hard blocks and soft warnings accurately", () => {
+    const sp = parseSpending({ currency: "IDR", costsAvailable: true, day: { spent: 5500, unpricedRuns: 0 }, month: { spent: 5500, unpricedRuns: 0 }, dailySoft: 1000, monthlySoft: null, dailyHard: 5500, warnings: ["daily"], hardReached: true })!;
+    const both = { ...base, budget: { ...base.budget, reached: true }, spending: sp };
+    expect(describeHardLimits(both)).toBe("Token limit and daily spending limit reached");
+    expect(describeHardLimits({ ...base, spending: sp })).toBe("Daily spending limit reached");
+    expect(describeGlance(both)).toBe("Token limit and daily spending limit reached");
+    expect(describeLimitNotice(both)).toBe("Token limit and daily spending limit reached: new messages are refused. Spending warning: daily limit reached.");
+    expect(describeLimitNotice({ ...base, spending: sp })).toBe("Daily spending limit reached: new messages are refused. Spending warning: daily limit reached.");
+    const soft = { ...sp, hardReached: false };
+    expect(describeLimitNotice({ ...base, spending: soft })).toBe("Spending warning: daily limit reached. Messages still go through.");
+    expect(describeLimitNotice(base)).toBe("");
   });
 
   it("lists each reply without a cost line", () => {

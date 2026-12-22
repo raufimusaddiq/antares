@@ -547,10 +547,28 @@ export function describeUsage(u: ChatUsage): string[] {
   return lines;
 }
 
+/** The hard blocks in effect, both when both apply; empty when neither does. */
+export function describeHardLimits(u: ChatUsage): string {
+  const token = u.budget.reached;
+  const daily = u.spending?.hardReached === true;
+  if (token && daily) return "Token limit and daily spending limit reached";
+  if (token) return "Token limit reached";
+  if (daily) return "Daily spending limit reached";
+  return "";
+}
+
+/** The one visible reason beside the composer for a hard block or a soft warning; empty when neither applies. */
+export function describeLimitNotice(u: ChatUsage): string {
+  const hard = describeHardLimits(u);
+  const warnings = u.spending?.warnings ?? [];
+  if (hard) return `${hard}: new messages are refused.${warnings.length ? ` Spending warning: ${warnings.join(" and ")} limit reached.` : ""}`;
+  return warnings.length ? `Spending warning: ${warnings.join(" and ")} limit reached. Messages still go through.` : "";
+}
+
 /** The usage chip beside the composer (#164): lifetime use and context occupancy at a glance. Unknown stays unknown. */
 export function describeGlance(u: ChatUsage): string {
-  if (u.budget.reached) return "Token limit reached";
-  if (u.spending?.hardReached) return "Daily spending limit reached";
+  const hard = describeHardLimits(u);
+  if (hard) return hard;
   // A reached warning is shown where the reader looks, not only inside the closed usage panel (review #190).
   if (u.spending?.warnings.length) return `Spending warning: ${u.spending.warnings.join(" and ")} limit reached`;
   const used = u.tokens ? `${fmt(u.tokens.total)} tokens used, all time` : "Usage unknown";
@@ -679,13 +697,11 @@ export const putBudget = (limitTokens: number | null) => call("PUT", "/api/me/bu
 export const MIN_BUDGET = 10_000;
 export const MAX_BUDGET = 1_000_000_000;
 
-/** Reads the limit field: "" is no limit (null); a whole number in range is that number; anything else is undefined and is never sent. */
+/** Reads the limit field: "" is no limit (null); raw digits or one consistent grouping in threes in range is that number; anything else is undefined and is never sent. */
 export function parseLimitInput(text: string): number | null | undefined {
-  const t = text.replace(/[,\s]/g, "");
-  if (t === "") return null;
-  if (!/^\d+$/.test(t)) return undefined;
-  const n = Number(t);
-  return Number.isSafeInteger(n) && n >= MIN_BUDGET && n <= MAX_BUDGET ? n : undefined;
+  const n = parseRupiah(text);
+  if (n === undefined || n === null) return n;
+  return n >= MIN_BUDGET && n <= MAX_BUDGET ? n : undefined;
 }
 
 /** One line per reply: its own tokens, or a dash when it reported none. */

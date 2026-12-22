@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
-import { QuotaBar, SharedQuotaMeter, grouped, resetsIn } from "./QuotaBar";
+import { Meter, QuotaBar, SharedQuotaMeter, grouped, resetsIn } from "./QuotaBar";
 import { parseSharedQuota } from "./chatApi";
 
 afterEach(cleanup);
@@ -30,6 +30,16 @@ describe("shared quota bars", () => {
   it("says a nearly spent window is nearly used up, in words and not only by colour", () => {
     render(<QuotaBar label="Month" frac={0.92} resetsAt="2099-01-01T00:00:00Z" />);
     expect(document.body.textContent).toContain("92% used, nearly used up");
+    expect(document.querySelector(".quota-row")!.classList.contains("nearly")).toBe(true);
+  });
+
+  it("fills to 100% at most and keeps overage, estimate and minimum in the visible and spoken text", () => {
+    render(<Meter label="Today estimated spend vs daily spending limit" ratio={1.25} note="Rp 5.000 of Rp 4.000 estimated, minimum" nearly />);
+    const m = screen.getByRole("meter", { name: "Today estimated spend vs daily spending limit" });
+    expect(m.getAttribute("aria-valuenow")).toBe("100");
+    expect(m.getAttribute("aria-valuetext")).toBe("125% · Rp 5.000 of Rp 4.000 estimated, minimum");
+    expect(document.body.textContent).toContain("125% · Rp 5.000 of Rp 4.000 estimated, minimum");
+    expect((document.querySelector(".quota-fill") as HTMLElement).style.width).toBe("100%");
     expect(document.querySelector(".quota-row")!.classList.contains("nearly")).toBe(true);
   });
 

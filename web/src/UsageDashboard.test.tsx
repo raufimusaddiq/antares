@@ -71,7 +71,7 @@ describe("usage dashboard", () => {
     const { container } = render(<UsageDashboard />);
     expect(asked).toEqual([]);
     open(container);
-    await screen.findByText(/3.060 tokens/);
+    await waitFor(() => expect(container.textContent).toContain("3.060 tokens"));
     expect(asked).toEqual(["/api/me/usage?days=7"]);
     const text = container.textContent ?? "";
     expect(text).toContain("4 calls");
@@ -83,10 +83,20 @@ describe("usage dashboard", () => {
     expect(text).toContain("Deleted chats");
     expect(text).not.toMatch(/Rp 0\b/);
     expect(container.querySelectorAll(".usage-bar")).toHaveLength(7);
+    expect(text).toContain("21 Oct 2026 to 27 Oct 2026 · Peak 3.060 tokens per day");
+    const selected = screen.getByRole("button", { name: "7 days" });
+    expect(selected.getAttribute("aria-pressed")).toBe("true");
+    expect(selected.classList.contains("on")).toBe(true);
+    expect(screen.getByRole("button", { name: "30 days" }).classList.contains("on")).toBe(false);
     // By chat carries tokens but no cost.
     const tables = container.querySelectorAll("table.usage-table");
     expect(tables[2].textContent ?? "").not.toContain("Rp");
     expect(tables[2].textContent ?? "").toContain("1.500");
+    // Reflow labels accompany every value while the accessible headers stay in place.
+    expect([...tables[1].querySelectorAll("tbody .cell-label")].map((el) => el.textContent)).toContain("Input");
+    expect([...tables[1].querySelectorAll("tbody .cell-label")].map((el) => el.textContent)).toContain("Output");
+    expect([...tables[1].querySelectorAll("thead th")].map((el) => el.textContent)).toEqual(["Model", "Est. cost", "Calls", "Input", "Output", "Cached"]);
+    expect([...tables[2].querySelectorAll("thead th")].map((el) => el.textContent)).toEqual(["Chat", "Replies", "Tokens"]);
     // The per-day table is its own <details>: opening and closing it leaves the dashboard open.
     const inner = container.querySelectorAll("details")[1] as HTMLDetailsElement;
     for (const state of [true, false]) {
@@ -143,7 +153,7 @@ describe("usage dashboard", () => {
       ),
     );
     const { container } = render(<UsageDashboard page />);
-    await screen.findByText(/1.200 tokens/);
+    await waitFor(() => expect(container.textContent).toContain("1.200 tokens"));
     const text = container.textContent ?? "";
     expect(text).toContain("Costs are unavailable right now");
     expect(text).toContain("costs unavailable");

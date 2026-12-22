@@ -8,6 +8,8 @@ import {
   describeTurns,
   describeUsage,
   describeSpending,
+  describeHardLimits,
+  describeLimitNotice,
   reconcileSpending,
   parseRupiah,
   spendingFields,
@@ -16,6 +18,8 @@ import {
   describeGlance,
   GLANCE_TITLE,
   parseLimitInput,
+  MIN_BUDGET,
+  MAX_BUDGET,
   getChat,
   getMessages,
   getRun,
@@ -74,7 +78,8 @@ import { forgetChatDrafts, loadDraft, matchTemplates, mergeTemplates, saveDraft,
 import { DraftNotice, sharedTextApplied, takeSharedText, useDraftSync, NO_HOLD, type SendHold } from "./DraftSync";
 import { listOwnTemplates, type OwnTemplate } from "./draftApi";
 import { Templates } from "./Templates";
-import { SharedQuotaMeter, useSharedQuota } from "./QuotaBar";
+import { grouped, rupiah } from "./format";
+import { Meter, NEARLY_SPENT, SharedQuotaMeter, useSharedQuota } from "./QuotaBar";
 import { chatIdFromPath, chatPath } from "./push";
 
 const MAX_INPUT = 32_000;
@@ -1394,22 +1399,63 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
   // A disconnected run still occupies the chat: reconnect or cancel it first.
   const busy = pending !== null || (run !== null && !isTerminal(run.phase));
 
-  // Usage is read from the server whenever the chat changes or a reply ends. A failed read shows nothing, never a number.
-  const [usage, setUsage] = useState<ChatUsage | null>(null);
-  // A reached token limit opens the options once (the notice is in them); after that the toggle owns the state, so they can be closed.
-  const budgetReached = usage?.budget.reached === true || usage?.spending?.hardReached === true;
+  // Usage is read whenever the chat changes or a reply ends. Keep the last figures and state a failed read in place
+  // with Retry instead of dropping the section; a write that saved followed by a failed read is named as such.
+  const [usageData, setUsageData] = useState<{ chat: string; value: ChatUsage } | null>(null);
+  const [usageError, setUsageError] = useState<{ chat: string; message: string; afterWrite: boolean } | null>(null);
+  const [usageLoading, setUsageLoading] = useState<string | null>(null);
+  const usage = usageData?.chat === current ? usageData.value : null;
+  const usageErr = usageError?.chat === current ? usageError : null;
+  const usageBusy = usageLoading === current;
+  const usageSeq = useRef(0);
+  const usageDetailsRef = useRef<HTMLDetailsElement>(null);
+  const loadUsage = useCallback(async (afterWrite = false): Promise<boolean> => {
+    const chat = currentRef.current;
+    if (!chat) return false;
+    const mine = ++usageSeq.current;
+    setUsageLoading(chat);
+    const r = await getUsage(chat);
+    if (mine !== usageSeq.current || currentRef.current !== chat) return false;
+    setUsageLoading((cur) => (cur === chat ? null : cur));
+    if (r.ok) {
+      setUsageData({ chat, value: r.value });
+      setUsageError(null);
+      return true;
+    }
+    setUsageError({ chat, message: describeCode(r.code), afterWrite });
+    return false;
+  }, []);
   useEffect(() => {
-    if (budgetReached) setMoreOpen(true);
-  }, [budgetReached]);
+    usageSeq.current += 1;
+    setUsageData(null);
+    setUsageError(null);
+    setUsageLoading(null);
+  }, [current]);
   useEffect(() => {
-    setUsage(null);
-    if (!current || busy) return;
-    let live = true;
-    void getUsage(current).then((r) => live && setUsage(r.ok ? r.value : null));
+    if (!current || busy) {
+      usageSeq.current += 1;
+      setUsageLoading(null);
+      return;
+    }
+    void loadUsage();
     return () => {
-      live = false;
+      usageSeq.current += 1;
     };
-  }, [current, busy]);
+  }, [current, busy, loadUsage]);
+  const tokenReached = usage?.budget.reached === true;
+  const dailyHard = usage?.spending?.hardReached === true;
+  const hardPrev = useRef({ chat: current, token: false, daily: false });
+  useEffect(() => {
+    const prev = hardPrev.current;
+    const fresh = (tokenReached && (!prev.token || prev.chat !== current)) || (dailyHard && (!prev.daily || prev.chat !== current));
+    hardPrev.current = { chat: current, token: tokenReached, daily: dailyHard };
+    if (!fresh) return;
+    setMoreOpen(true);
+    if (usageDetailsRef.current) usageDetailsRef.current.open = true;
+  }, [current, tokenReached, dailyHard]);
+  useEffect(() => {
+    if (usageErr && usageDetailsRef.current) usageDetailsRef.current.open = true;
+  }, [usageErr]);
 
   // The model picker is offered only when discovery confirms models (capability "models"); a failed
   // or unreadable discovery offers nothing.
@@ -1705,6 +1751,9 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
       });
   };
   const toggleQuickVisualize = () => toggleVisualize(current ? !activeChatSummary?.visualize : !draftVisualize);
+  const hardText = usage ? describeHardLimits(usage) : "";
+  const usageSummary = hardText || (usage?.spending?.warnings.length ? `Spending warning: ${usage.spending.warnings.join(" and ")} limit reached` : "Usage details and limits");
+  const limitNotice = usage ? describeLimitNotice(usage) : "";
   return (
     <div
       ref={appRef}
@@ -1975,30 +2024,38 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
           {current !== null && <ExportChat chatId={current} title={chats.find((c) => c.id === current)?.title ?? openTitle.current} />}
           {current !== null && <ShareChat chatId={current} />}
           {current !== null && <ChatNotesPanel chatId={current} />}
-          {usage && (
-            <details className="usage" open={usage.budget.reached}>
-              <summary>{usage.budget.reached ? "Token limit reached" : usage.spending?.hardReached ? "Daily spending limit reached" : usage.spending?.warnings.length ? "Usage: spending warning reached" : "Usage details and limits"}</summary>
-              <ul>
-                {[...describeUsage(usage), ...(usage.spending ? describeSpending(usage.spending) : [])].map((l) => (
-                  <li key={l}>{l}</li>
-                ))}
-              </ul>
-              {usage.turns.length > 0 && (
-                <details>
-                  <summary>Per reply{usage.turnsTruncated ? " (newest 100)" : ""}</summary>
+          {(usage || usageErr) && (
+            <details ref={usageDetailsRef} className="usage">
+              <summary>{usageSummary}</summary>
+              {usageErr && (
+                <p role="alert">
+                  {usageErr.afterWrite ? "Saved, but usage could not be read back" : "Could not read usage"}: {usageErr.message}{" "}
+                  <button type="button" className="quiet" disabled={usageBusy} onClick={() => void loadUsage(usageErr.afterWrite)}>
+                    {usageBusy ? "Reading…" : "Try again"}
+                  </button>
+                </p>
+              )}
+              {usage && (
+                <>
                   <ul>
-                    {describeTurns(usage).map((l) => (
+                    {[...describeUsage(usage), ...(usage.spending ? describeSpending(usage.spending) : [])].map((l) => (
                       <li key={l}>{l}</li>
                     ))}
                   </ul>
-                </details>
-              )}
-              <BudgetForm
-                limit={usage.budget.limit}
-                onSaved={() => current && void getUsage(current).then((r) => setUsage(r.ok ? r.value : null))}
-              />
-              {usage.spending && (
-                <SpendingForm spending={usage.spending} onSaved={() => current && void getUsage(current).then((r) => setUsage(r.ok ? r.value : null))} />
+                  <UsageMeters usage={usage} />
+                  {usage.turns.length > 0 && (
+                    <details>
+                      <summary>Per reply{usage.turnsTruncated ? " (newest 100)" : ""}</summary>
+                      <ul>
+                        {describeTurns(usage).map((l) => (
+                          <li key={l}>{l}</li>
+                        ))}
+                      </ul>
+                    </details>
+                  )}
+                  <BudgetForm limit={usage.budget.limit} onSaved={() => loadUsage(true)} />
+                  {usage.spending && <SpendingForm spending={usage.spending} onSaved={() => loadUsage(true)} />}
+                </>
               )}
             </details>
           )}
@@ -2044,7 +2101,7 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
           }
           toolsLeft={
             <button ref={extrasToggleRef} type="button" className="quiet extras-toggle" data-icon="chevron" aria-expanded={moreOpen} aria-controls="chat-extras" onClick={toggleExtras}>
-              {budgetReached && !moreOpen ? "Options · token limit reached" : "Options"}
+              Options
             </button>
           }
           toolsRight={
@@ -2070,6 +2127,11 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
             onRetry: att.retry,
           }}
         />
+        {limitNotice && (
+          <p className="limit-notice" role="status">
+            {limitNotice}
+          </p>
+        )}
         {(usage || (current && inventoryFailed)) && (
           <div className="composer-meta">
             {current && inventoryFailed && (
@@ -2083,11 +2145,6 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
                 {describeGlance(usage)}
               </button>
             )}
-            {usage?.spending && (usage.spending.warnings.length > 0 || usage.spending.hardReached) && (
-              <span className="sr" role="status">
-                {usage.spending.hardReached ? "The daily spending limit is reached: new messages are refused." : `Spending warning: the ${usage.spending.warnings.join(" and ")} warning is reached. Messages still go through.`}
-              </span>
-            )}
           </div>
         )}
       </main>
@@ -2095,8 +2152,34 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
   );
 }
 
+/** Known ratios as 6px labelled meters; unknown or unset denominators have no bar. */
+function UsageMeters({ usage }: { usage: ChatUsage }) {
+  const { budget, carriedTokens, windowTokens, spending } = usage;
+  const rows: ReactNode[] = [];
+  if (budget.limit !== null && budget.used !== null && budget.limit > 0) {
+    const ratio = budget.used / budget.limit;
+    rows.push(<Meter key="budget" label="Token limit across all chats" ratio={ratio} note={`${grouped(budget.used)} of ${grouped(budget.limit)} tokens`} nearly={budget.reached || ratio >= NEARLY_SPENT} />);
+  }
+  if (carriedTokens !== null && windowTokens !== null && windowTokens > 0) {
+    const ratio = carriedTokens / windowTokens;
+    rows.push(<Meter key="context" label="Context in use now" ratio={ratio} note={`${grouped(carriedTokens)} of ${grouped(windowTokens)} tokens`} nearly={ratio >= NEARLY_SPENT} />);
+  }
+  if (spending?.costsAvailable) {
+    const money = (n: number) => rupiah(Math.round(n));
+    const add = (key: string, label: string, spent: number | null, limit: number | null, minimum: boolean) => {
+      if (spent === null || limit === null || limit <= 0) return;
+      const ratio = spent / limit;
+      rows.push(<Meter key={key} label={label} ratio={ratio} note={`${money(spent)} of ${money(limit)} estimated${minimum ? ", minimum" : ""}`} nearly={ratio >= 1} />);
+    };
+    add("day-warning", "Today estimated spend vs daily warning", spending.day.spent, spending.dailySoft, spending.day.minimum);
+    add("month-warning", "Month estimated spend vs monthly warning", spending.month.spent, spending.monthlySoft, spending.month.minimum);
+    add("day-limit", "Today estimated spend vs daily spending limit", spending.day.spent, spending.dailyHard, spending.day.minimum);
+  }
+  return rows.length ? <div className="usage-meters">{rows}</div> : null;
+}
+
 /** Optional money limits (#152): two warnings and one hard limit, in whole rupiah. Empty means none. */
-function SpendingForm({ spending, onSaved }: { spending: Spending; onSaved: () => void }) {
+function SpendingForm({ spending, onSaved }: { spending: Spending; onSaved: () => Promise<boolean> }) {
   const server = spendingFields(spending);
   const [v, setV] = useState(server);
   const base = useRef(server);
@@ -2106,70 +2189,109 @@ function SpendingForm({ spending, onSaved }: { spending: Spending; onSaved: () =
     base.current = server;
     setV((typed) => reconcileSpending(before, server, typed));
   }, [key]);
+  const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
+  const [status, setStatus] = useState("");
   const read = parseRupiah;
   return (
     <form
       onSubmit={(e) => {
         e.preventDefault();
+        if (busy) return;
         const l = { dailySoft: read(v.dailySoft), monthlySoft: read(v.monthlySoft), dailyHard: read(v.dailyHard) };
         if (l.dailySoft === undefined || l.monthlySoft === undefined || l.dailyHard === undefined) {
           setErr("Use whole rupiah amounts, or leave a field empty for no limit. Nothing was changed.");
+          setStatus("");
           return;
         }
-        void putSpending(l as { dailySoft: number | null; monthlySoft: number | null; dailyHard: number | null }).then((r) => {
-          setErr(r.ok ? "" : "Could not save the limits. Nothing was changed.");
-          if (r.ok) onSaved();
+        setBusy(true);
+        setErr("");
+        setStatus("Saving…");
+        void putSpending(l as { dailySoft: number | null; monthlySoft: number | null; dailyHard: number | null }).then(async (r) => {
+          if (!r.ok) {
+            setBusy(false);
+            setStatus("");
+            setErr("Could not save the limits. Nothing was changed.");
+            return;
+          }
+          const readBack = await onSaved();
+          setBusy(false);
+          setStatus(readBack ? "Saved." : "Saved, but usage could not be read back.");
         });
       }}
     >
       <label>
-        Daily warning (Rp, a warning only) <input inputMode="numeric" value={v.dailySoft} onChange={(e) => setV({ ...v, dailySoft: e.target.value })} />
+        Daily warning (Rp, a warning only){" "}
+        <input inputMode="numeric" disabled={busy} value={v.dailySoft} onChange={(e) => setV({ ...v, dailySoft: e.target.value })} />
       </label>{" "}
       <label>
-        Monthly warning (Rp, a warning only) <input inputMode="numeric" value={v.monthlySoft} onChange={(e) => setV({ ...v, monthlySoft: e.target.value })} />
+        Monthly warning (Rp, a warning only){" "}
+        <input inputMode="numeric" disabled={busy} value={v.monthlySoft} onChange={(e) => setV({ ...v, monthlySoft: e.target.value })} />
       </label>{" "}
       <label>
-        Daily spending limit (Rp, refuses new messages) <input inputMode="numeric" value={v.dailyHard} onChange={(e) => setV({ ...v, dailyHard: e.target.value })} />
+        Daily spending limit (Rp, refuses new messages){" "}
+        <input inputMode="numeric" disabled={busy} value={v.dailyHard} onChange={(e) => setV({ ...v, dailyHard: e.target.value })} />
       </label>{" "}
-      <button type="submit">Save spending limits</button>
+      <button type="submit" disabled={busy}>
+        {busy ? "Saving…" : "Save spending limits"}
+      </button>
+      {status && <p role="status">{status}</p>}
       {err && <p role="alert">{err}</p>}
     </form>
   );
 }
 
 /** Opt-in per-chat token limit. Empty means no limit; saving re-reads the usage so the stated state is the server's. */
-function BudgetForm({ limit, onSaved }: { limit: number | null; onSaved: () => void }) {
-  const [text, setText] = useState(limit === null ? "" : String(limit));
+function BudgetForm({ limit, onSaved }: { limit: number | null; onSaved: () => Promise<boolean> }) {
+  const [text, setText] = useState(limit === null ? "" : grouped(limit));
+  const [pending, setPending] = useState<"" | "save" | "remove">("");
   const [err, setErr] = useState("");
-  useEffect(() => setText(limit === null ? "" : String(limit)), [limit]);
-  const save = async (value: number | null) => {
+  const [status, setStatus] = useState("");
+  useEffect(() => setText(limit === null ? "" : grouped(limit)), [limit]);
+  const save = async (value: number | null, action: "save" | "remove") => {
+    if (pending) return;
+    setPending(action);
+    setErr("");
+    setStatus(action === "remove" ? "Removing…" : "Saving…");
     const r = await putBudget(value);
-    setErr(r.ok ? "" : "Could not save the limit. Use a whole number from 10,000 to 1,000,000,000.");
-    if (r.ok) onSaved();
+    if (!r.ok) {
+      setPending("");
+      setStatus("");
+      setErr(`Could not save the limit. Use a whole number from ${grouped(MIN_BUDGET)} to ${grouped(MAX_BUDGET)}.`);
+      return;
+    }
+    setText(r.value.limit === null ? "" : grouped(r.value.limit));
+    const readBack = await onSaved();
+    setPending("");
+    setStatus(readBack ? "Saved." : "Saved, but usage could not be read back.");
   };
   return (
     <form
       onSubmit={(e) => {
         e.preventDefault();
+        if (pending) return;
         const v = parseLimitInput(text);
         if (v === undefined) {
-          setErr("Enter a whole number from 10,000 to 1,000,000,000, or leave it empty for no limit. Nothing was changed.");
+          setErr(`Enter a whole number from ${grouped(MIN_BUDGET)} to ${grouped(MAX_BUDGET)}, or leave it empty for no limit. Nothing was changed.`);
+          setStatus("");
           return;
         }
-        void save(v);
+        void save(v, "save");
       }}
     >
       <label>
         Token limit across all your chats (empty = none){" "}
-        <input inputMode="numeric" value={text} onChange={(e) => setText(e.target.value)} />
+        <input inputMode="numeric" disabled={pending !== ""} value={text} onChange={(e) => setText(e.target.value)} />
       </label>{" "}
-      <button type="submit">Save limit</button>
+      <button type="submit" disabled={pending !== ""}>
+        {pending === "save" ? "Saving…" : "Save limit"}
+      </button>
       {limit !== null && (
-        <button type="button" onClick={() => void save(null)}>
-          Remove limit
+        <button type="button" disabled={pending !== ""} onClick={() => void save(null, "remove")}>
+          {pending === "remove" ? "Removing…" : "Remove limit"}
         </button>
       )}
+      {status && <p role="status">{status}</p>}
       {err && <p role="alert">{err}</p>}
     </form>
   );

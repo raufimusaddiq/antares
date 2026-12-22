@@ -205,7 +205,8 @@ describe("phone layout toggles", () => {
     fireEvent.click(toggle);
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
     expect(drawer()?.classList.contains("open")).toBe(false); // the log can grow back
-    expect(toggle.textContent).toContain("token limit reached"); // the closed toggle still says why
+    expect(toggle.textContent).toBe("Options"); // the fixed toggle label does not carry the reason
+    expect(document.querySelector(".limit-notice")?.textContent).toContain("Token limit reached"); // the visible line still says why
     fireEvent.click(toggle);
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
     expect(drawer()?.classList.contains("open")).toBe(true);

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { getQuota, type SharedQuota } from "./chatApi";
 
 // The shared provider plan's quota as bars (#139 follow-up): one plan serves every account, so its limit is
@@ -26,22 +26,40 @@ export function resetsIn(iso: string, now = Date.now()): string {
   return `in ${d} day${d === 1 ? "" : "s"}`;
 }
 
+/** One 6px labelled meter for a known ratio; overage fills the track and stays in the text. */
+export function Meter({ label, ratio, display, note, valueText, ariaLabel = label, nearly = false, children }: { label: string; ratio: number; display?: string; note?: string; valueText?: string; ariaLabel?: string; nearly?: boolean; children?: ReactNode }) {
+  const actual = Math.max(0, Number.isFinite(ratio) ? ratio : 0);
+  const fill = Math.min(1, actual);
+  const pct = percent.format(actual);
+  const shown = display ?? (note ? `${pct} · ${note}` : pct);
+  return (
+    <div className={nearly ? "quota-row nearly" : "quota-row"}>
+      <span className="quota-label">{label}</span>
+      <span className="quota-pct">{shown}</span>
+      <div className="quota-track" role="meter" aria-label={ariaLabel} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(fill * 1000) / 10} aria-valuetext={valueText ?? shown}>
+        <div className="quota-fill" style={{ width: `${fill * 100}%` }} />
+      </div>
+      {children}
+    </div>
+  );
+}
+
 /** One window's bar. detail is extra text after the share (the admin's Rupiah figures). */
 export function QuotaBar({ label, frac, resetsAt, detail }: { label: string; frac: number; resetsAt: string; detail?: string }) {
   const f = Math.min(1, Math.max(0, frac));
   const pct = percent.format(f);
   const when = resetsIn(resetsAt);
   return (
-    <div className={f >= NEARLY_SPENT ? "quota-row nearly" : "quota-row"}>
-      <span className="quota-label">{label}</span>
-      <span className="quota-pct">
-        {pct} used{f >= NEARLY_SPENT ? ", nearly used up" : ""}{detail ? ` · ${detail}` : ""}
-      </span>
-      <div className="quota-track" role="meter" aria-label={`${label} quota`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(f * 1000) / 10} aria-valuetext={`${pct} used${when ? `, resets ${when}` : ""}`}>
-        <div className="quota-fill" style={{ width: `${f * 100}%` }} />
-      </div>
+    <Meter
+      label={label}
+      ratio={f}
+      display={`${pct} used${f >= NEARLY_SPENT ? ", nearly used up" : ""}${detail ? ` · ${detail}` : ""}`}
+      valueText={`${pct} used${when ? `, resets ${when}` : ""}`}
+      ariaLabel={`${label} quota`}
+      nearly={f >= NEARLY_SPENT}
+    >
       {when && <span className="quota-reset">Resets {when}</span>}
-    </div>
+    </Meter>
   );
 }
 

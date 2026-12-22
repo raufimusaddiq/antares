@@ -449,6 +449,50 @@ describe("ModelPicker on demand (#145)", () => {
     expect(document.body.textContent).toMatch(/could not be refreshed/i);
     expect(document.body.textContent).toContain("2026-10-25T10:00:00Z");
   });
+
+  it("omits empty provider groups and says when the search matches no model", async () => {
+    const d = deferred();
+    render(<ModelPicker chatId="A" disabled={false} />);
+    await answerGet(d, "/api/chats/A", 0, chatOf("A", null));
+    await toggle(true);
+    await answerModels(d, 0, 200, catalog);
+    fireEvent.change(screen.getByLabelText(/Search models/), { target: { value: "zzz" } });
+    expect(document.querySelectorAll("fieldset")).toHaveLength(0);
+    expect(document.body.textContent).toContain("No models match your search.");
+    expect(document.body.textContent).not.toContain("lists no models");
+  });
+
+  it("distinguishes hidden matches and shows them only when asked", async () => {
+    const hiddenCatalog = { ...catalog, providers: catalog.providers.map((p) => ({ ...p, models: p.models.map((m) => ({ ...m, hidden: m.id === "m-reason" })) })) };
+    const d = deferred();
+    render(<ModelPicker chatId="A" disabled={false} />);
+    await answerGet(d, "/api/chats/A", 0, chatOf("A", null));
+    await toggle(true);
+    await answerModels(d, 0, 200, hiddenCatalog);
+    fireEvent.change(screen.getByLabelText(/Search models/), { target: { value: "m-reason" } });
+    expect(document.querySelectorAll("fieldset")).toHaveLength(0);
+    expect(document.body.textContent).toContain("No visible models match your search. Check Show hidden models to include hidden models.");
+    fireEvent.click(screen.getByLabelText("Show hidden models"));
+    expect(screen.getByLabelText("m-reason")).toBeTruthy();
+    expect(document.querySelectorAll("fieldset")).toHaveLength(1);
+  });
+
+  it("says all models are hidden and keeps only empty groups that explain unavailability", async () => {
+    const d = deferred();
+    render(<ModelPicker chatId="A" disabled={false} />);
+    await answerGet(d, "/api/chats/A", 0, chatOf("A", null));
+    await toggle(true);
+    await answerModels(d, 0, 200, {
+      ...catalog,
+      providers: [
+        { ...catalog.providers[0], models: catalog.providers[0].models.map((m) => ({ ...m, hidden: true })) },
+        { slug: "empty", name: "Empty", available: true, reason: "", models: [] },
+        { slug: "off", name: "Off", available: false, reason: "Paste a key", models: [] },
+      ],
+    });
+    expect(document.body.textContent).toContain("All models are hidden. Check Show hidden models to see them.");
+    expect([...document.querySelectorAll("fieldset legend")].map((el) => el.textContent)).toEqual(["Off (unavailable)"]);
+  });
 });
 
 describe("the model chip beside the composer (#164)", () => {
@@ -462,12 +506,14 @@ describe("the model chip beside the composer (#164)", () => {
     expect(document.querySelector("summary .model-prefix")?.textContent).toBe("Model: ");
   });
 
-  it("calls no saved choice the default, and names it once the catalogue is read", async () => {
+  it("calls no saved choice the default, shows the short label on the chip and names it inside once the catalogue is read", async () => {
     const d = deferred();
     render(<ModelPicker chatId="A" disabled={false} />);
     await answerGet(d, "/api/chats/A", 0, chatOf("A", null));
     await waitFor(() => expect(summary()).toBe("Model: Default"));
     await open(d);
-    expect(summary()).toBe("Model: Default (m-plain)");
+    expect(document.querySelector(".model-default-short")?.textContent).toBe("Default");
+    expect(document.querySelector(".model-default-full")?.textContent).toBe("Default (m-plain)");
+    expect(document.querySelector(".model-current")?.textContent).toContain("Default (m-plain)");
   });
 });
