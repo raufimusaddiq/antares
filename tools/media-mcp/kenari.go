@@ -238,8 +238,8 @@ func classifyJobFailure(status, failureCode, reason string) *mediaError {
 }
 
 func retryableStatus(status int) bool {
-	return status == http.StatusTooManyRequests || status == http.StatusBadGateway ||
-		status == http.StatusServiceUnavailable || status == http.StatusGatewayTimeout
+	return status == http.StatusTooManyRequests || status == http.StatusInternalServerError ||
+		status == http.StatusBadGateway || status == http.StatusServiceUnavailable || status == http.StatusGatewayTimeout
 }
 
 // KenariClient calls the upstream OpenAI-compatible Kenari image and video endpoints.
