@@ -43,7 +43,7 @@ export function KnowledgePanel({ page = false }: { page?: boolean } = {}) {
       setCollections(r.value.collections);
     } else {
       setCollections(null);
-      setCollectionsError(describeCode(r.code));
+      setCollectionsError(r.code === "NOT_FOUND" ? "Couldn’t load collections." : describeCode(r.code));
     }
   };
 

@@ -133,7 +133,7 @@ function transcript(rich) {
 const DATA = { [PLAIN]: transcript(false), [RICH]: transcript(true) };
 const b64 = (s) => Buffer.from(s).toString("base64url");
 
-const state = { manyPosts: false, visitor: false, meState: "ACTIVE", noWriting: false, log: [], delayMs: 15, models: false, admin: false, email: "reader@example.test", budgetReached: false, emptyList: false, hold: false, assets: new Map(), deleted: [], sent: [], failNextUpload: false, runs: new Map(), blogCheck: false, takedown: false, notices: [], posts: null, models: null, ai: null, progress: null, progressAnchor: null, entryPost: false };
+const state = { manyPosts: false, visitor: false, meState: "ACTIVE", noWriting: false, log: [], delayMs: 15, models: false, admin: false, email: "reader@example.test", budgetReached: false, emptyList: false, hold: false, assets: new Map(), deleted: [], sent: [], failNextUpload: false, runs: new Map(), blogCheck: false, takedown: false, notices: [], posts: null, models: null, ai: null, progress: null, progressAnchor: null, entryPost: false, entryLong: false, entryDelayMs: 0, jobsTab: false };
 // A slow runner answers later than a fast one. MOCK_DELAY_MS adds that latency to the image endpoints of the mock (upload, delete, send) so
 // the ordering a slow CI runner produces can be reproduced on demand. Unset (the default) the mock answers at once.
 const MOCK_DELAY = Number(process.env.MOCK_DELAY_MS || 0);
@@ -215,7 +215,10 @@ function api(req, res, url) {
   if (url.pathname === `/api/blog/posts/${BLOG_CHECKING_ID}/check` && req.method === "GET") return send(200, runningCheck());
   if (url.pathname === `/api/blog/posts/${BLOG_ID}` && req.method === "PUT") return send(200, { ...blogPost(), latestVersion: 4 });
   // Spec 003: the discovery checks ask for a page, a limit or a search; the older checks keep their one post.
-  if (url.pathname === "/api/public/blog/posts" && state.entryPost) return send(200, [{ slug: "entry-post", title: "Mapping the quiet streets of a city", summary: "A summary with " + "words ".repeat(30), coverUrl: "", authorName: "A Writer With A Rather Long Display Name", publishedAt: "2026-12-18T01:00:00Z" }]);
+  if (url.pathname === "/api/public/blog/posts" && state.entryPost) {
+    const title = state.entryLong ? "Self-hosting an assistant for a small team: what it really costs once you count the hours, the tokens and the patching nobody planned for" : "Mapping the quiet streets of a city";
+    return later(state.entryDelayMs, () => send(200, [{ slug: "entry-post", title, summary: "A summary with " + "words ".repeat(30), coverUrl: "", authorName: "A Writer With A Rather Long Display Name", publishedAt: "2026-12-18T01:00:00Z" }]));
+  }
   if (url.pathname === "/api/public/blog/posts" && (state.manyPosts || ["page", "limit", "q"].some((k) => url.searchParams.has(k)))) {
     const q = (url.searchParams.get("q") || "").toLowerCase();
     const limit = Math.min(20, Number(url.searchParams.get("limit")) || 20);
@@ -316,7 +319,7 @@ function api(req, res, url) {
     return void setTimeout(reply, state.delayMs);
   }
   // The rest of what the chat screen reads on load, with the real response shapes, so no failure notice distorts the layout.
-  if (url.pathname === "/api/capabilities") return send(200, { capabilities: [...(state.models ? [{ id: "models", label: "Models", status: "available" }] : []), ...(state.hold ? [{ id: "steer", label: "Steer", status: "available" }] : [])], toolsets: [], providers: [], skills: [] });
+  if (url.pathname === "/api/capabilities") return send(200, { capabilities: [...(state.models ? [{ id: "models", label: "Models", status: "available" }] : []), ...(state.hold ? [{ id: "steer", label: "Steer", status: "available" }] : []), ...(state.jobsTab ? [{ id: "jobs", label: "Scheduled tasks", status: "available" }] : [])], toolsets: [], providers: [], skills: [] });
   // ONLY=shots shows the model picker with a long catalogue, as in production.
   if (state.models && url.pathname === "/api/models") {
     const model = (i) => ({ id: `model-${String(i).padStart(2, "0")}-${["flash", "pro", "mini", "vision"][i % 4]}`, available: true, hidden: false, reasoning: i % 3 === 0, reasoningEfforts: i % 3 === 0 ? ["low", "high"] : [], modalities: { input: i % 4 === 3 ? ["text", "image"] : ["text"], output: ["text"] }, contextWindow: 128000, price: null });
@@ -2339,6 +2342,173 @@ async function visualFixes(browser) {
   }
 }
 
+
+// ONLY=visual-nice: nice visual check items 3-10 and the signed-in blog index header.
+async function visualNice(browser) {
+  const entryBox = (page) => page.evaluate(() => {
+    const box = (sel) => { const e = document.querySelector(sel); if (!e) return null; const r = e.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, width: r.width, height: r.height }; };
+    const ed = document.querySelector(".edition");
+    const card = document.querySelector(".edition a.article");
+    return {
+      cta: box(".entry .signin-action"), h1: box(".entry .welcome h1"),
+      edition: ed ? { ...box(".edition"), pending: ed.hasAttribute("data-pending") } : null,
+      card: card ? box(".edition a.article") : null, cardText: card?.textContent ?? "",
+      cardOverflow: card ? { sw: card.scrollWidth - card.clientWidth, sh: card.scrollHeight - card.clientHeight } : null,
+      overflowX: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      pageHeight: document.documentElement.scrollHeight,
+    };
+  });
+  let normalCardHeight = 0;
+  state.entryPost = true;
+  state.entryDelayMs = 900;
+  try {
+    for (const v of [{ name: "normal", long: false, big: false }, { name: "long", long: true, big: false }, { name: "long-125", long: true, big: true }]) {
+      state.entryLong = v.long;
+      state.visitor = true;
+      const { ctx, page } = await openPage(browser, { viewport: { width: 390, height: 844 }, colorScheme: "dark", deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+      try {
+        await page.goto(base + "/");
+        await page.waitForSelector(".entry .signin-action", { timeout: 8000 });
+        if (v.big) await page.evaluate(() => document.documentElement.setAttribute("data-text", "larger"));
+        await page.waitForTimeout(80);
+        const pending = await entryBox(page);
+        await page.waitForSelector(".edition a.article", { timeout: 8000 });
+        await page.waitForTimeout(120);
+        const ready = await entryBox(page);
+        const sky = await page.evaluate(() => {
+          const css = (sel, prop) => { const e = document.querySelector(sel); return e ? getComputedStyle(e)[prop] : ""; };
+          return { rim: css(".sky-rim", "stroke"), hatch: css(".sky-hatch", "stroke"), inner: css(".sky-inner", "stroke"), stipple: css(".sky-stipple", "fill"), stars: css(".sky-stars", "stroke") };
+        });
+        if (v.name === "normal") normalCardHeight = ready.card?.height ?? 0;
+        const anchored = pending.cta && ready.cta && pending.h1 && ready.h1 && Math.abs(ready.cta.bottom - pending.cta.bottom) <= 4 && Math.abs(ready.h1.top - pending.h1.top) <= 4;
+        const readable = ready.card && ready.card.left >= 0 && ready.card.right <= 390 + 0.5 && ready.card.bottom <= Math.max(844, ready.pageHeight) + 1 && ready.cardOverflow.sw <= 1 && ready.cardOverflow.sh <= 1 && ready.cardText.length > 20 && ready.overflowX <= 0 && pending.edition?.pending === true && pending.edition.height > 0;
+        const longGrew = !v.long || (ready.card && ready.card.height > normalCardHeight + 8);
+        check("visual-nice item 9, entry " + v.name + ": pending and ready leave Google in the same place; card stays readable and grows down", anchored && Boolean(readable) && Boolean(longGrew),
+          JSON.stringify({ pendingCta: pending.cta?.bottom, readyCta: ready.cta?.bottom, pendingH1: pending.h1?.top, readyH1: ready.h1?.top, card: ready.card, normalCardHeight, overflow: ready.cardOverflow }));
+        check("visual-nice item 10, dark Scorpius detail uses etched ink only inside: " + v.name, sky.rim === "rgb(20, 19, 17)" && sky.hatch === "rgb(20, 19, 17)" && sky.inner === "rgb(20, 19, 17)" && sky.stipple === "rgb(20, 19, 17)" && sky.stars === "rgb(244, 241, 234)", JSON.stringify(sky));
+      } finally { await ctx.close(); state.visitor = false; }
+    }
+  } finally { state.entryPost = false; state.entryLong = false; state.entryDelayMs = 0; state.visitor = false; }
+
+  // Drawer search gap with and without author access.
+  for (const noWriting of [false, true]) {
+    state.noWriting = noWriting;
+    const { ctx, page } = await openPage(browser, { viewport: { width: 390, height: 844 }, colorScheme: "dark", deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+    try {
+      await page.goto(base + "/");
+      await page.waitForSelector(".composer", { timeout: 8000 });
+      await page.getByRole("button", { name: /open sidebar/i }).first().click();
+      await page.waitForTimeout(150);
+      const m = await page.evaluate(() => {
+        const e = document.querySelector(".side .search");
+        const prev = e?.previousElementSibling;
+        const r = e?.getBoundingClientRect(), p = prev?.getBoundingClientRect();
+        return { mt: e ? getComputedStyle(e).marginTop : "", gap: r && p ? r.top - p.bottom : null, overflowX: document.documentElement.scrollWidth - document.documentElement.clientWidth };
+      });
+      check("visual-nice item 8, drawer search gap (" + (noWriting ? "reader" : "author") + "): 8px below the row above, nothing sideways", m.mt === "8px" && m.gap != null && Math.abs(m.gap - 8) <= 1 && m.overflowX <= 0, JSON.stringify(m));
+    } finally { await ctx.close(); state.noWriting = false; }
+  }
+
+  // Settings: errors, helpers, five/six tab nav and usage labels at 390 dark (and light for errors).
+  for (const jobs of [false, true]) {
+    state.jobsTab = jobs;
+    const { ctx, page } = await openPage(browser, { viewport: { width: 390, height: 844 }, colorScheme: jobs ? "dark" : "light", deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+    try {
+      await page.goto(base + "/");
+      await page.waitForSelector(".composer", { timeout: 8000 });
+      await page.getByRole("button", { name: /open sidebar/i }).first().click();
+      await page.getByRole("button", { name: "Menu" }).first().click();
+      await page.getByRole("button", { name: "Settings" }).click();
+      await page.waitForSelector(".settings-dialog[open]", { timeout: 5000 });
+      const tabs = await page.locator(".settings-body > nav button").allTextContents();
+      await page.getByRole("button", { name: "Diagnostics", exact: true }).click();
+      await page.waitForTimeout(100);
+      const nav = await page.evaluate(() => {
+        const navEl = document.querySelector(".settings-body > nav");
+        const bs = [...navEl.querySelectorAll("button")].map((b) => { const r = b.getBoundingClientRect(); return { text: b.textContent, width: r.width, top: r.top, height: r.height }; });
+        const active = navEl.querySelector('button[aria-current="page"]');
+        const ar = active.getBoundingClientRect(), nr = navEl.getBoundingClientRect();
+        const rows = new Set(bs.map((b) => Math.round(b.top))).size;
+        return { count: bs.length, rows, activeW: ar.width, navW: nr.width, activeH: ar.height, buttons: bs };
+      });
+      if (!jobs) {
+        check("visual-nice item 5, Settings five tabs: the last odd tab spans the row, readable full width", nav.count === 5 && nav.rows === 3 && nav.activeW > nav.navW * 0.75 && nav.activeH >= 44, JSON.stringify({ nav }));
+      } else {
+        check("visual-nice item 5, Settings six tabs: three equal pairs remain", nav.count === 6 && nav.rows === 3 && nav.activeW < nav.navW * 0.6 && nav.buttons.every((b) => b.height >= 44), JSON.stringify({ nav }));
+      }
+      if (!jobs) {
+        await page.getByRole("button", { name: "General", exact: true }).click();
+        await page.waitForSelector(".notify-error", { timeout: 5000 });
+        const nerr = await page.evaluate(() => {
+          const e = document.querySelector(".notify-error"); const cs = getComputedStyle(e);
+          const span = e.querySelector("span"), btn = e.querySelector("button");
+          const r = e.getBoundingClientRect(), br = btn.getBoundingClientRect(), sr = span.getBoundingClientRect();
+          const pageEl = document.querySelector(".settings-page");
+          return { role: e.getAttribute("role"), display: cs.display, wrap: cs.flexWrap, gap: cs.gap, bg: cs.backgroundColor, color: cs.color, shadow: cs.boxShadow, pad: cs.padding, mi: cs.marginInline, text: span?.textContent ?? "", btn: btn?.textContent ?? "", sameLine: Math.abs(br.top - sr.top) <= 4, inside: br.left >= r.left - 1 && br.right <= r.right + 1 && r.right <= pageEl.getBoundingClientRect().right + 1, sw: pageEl.scrollWidth - pageEl.clientWidth };
+        });
+        const bg = jobs ? "rgb(19, 18, 16)" : "rgb(246, 243, 236)";
+        const fg = jobs ? "rgb(244, 241, 234)" : "rgb(20, 19, 17)";
+        check("visual-nice item 6, notification error is a quiet readable card with a separate retry", nerr.role === "alert" && nerr.display === "flex" && nerr.wrap === "wrap" && nerr.gap === "8px" && nerr.bg === bg && nerr.color === fg && nerr.shadow === "none" && nerr.pad === "12px" && nerr.mi === "0px" && nerr.text.length > 10 && nerr.btn === "Try again" && nerr.inside && nerr.sw <= 1, JSON.stringify({ ...nerr, expected: { bg, fg } }));
+
+        const helper = await page.evaluate(() => {
+          const p = [...document.querySelectorAll(".settings-page p.label")].find((e) => /sessions on every device/.test(e.textContent));
+          const cs = p ? getComputedStyle(p) : null;
+          return cs ? { family: cs.fontFamily, size: cs.fontSize, line: cs.lineHeight, color: cs.color } : null;
+        });
+        check("visual-nice item 3, explanatory p.label uses readable UI type, not code", Boolean(helper) && /Space Grotesk|sans-serif/.test(helper.family) && !/mono/i.test(helper.family) && helper.size === "14px" && helper.line === "20px", JSON.stringify(helper));
+
+        await page.getByRole("button", { name: "Knowledge", exact: true }).click();
+        await page.waitForSelector(".settings-page [role=alert]", { timeout: 5000 });
+        const kerr = await page.evaluate(() => {
+          const alerts = [...document.querySelectorAll(".settings-page [role=alert]")];
+          const a = alerts[0]; const pageEl = document.querySelector(".settings-page");
+          return { count: alerts.length, text: a.textContent, retries: [...a.querySelectorAll("button")].map((b) => b.textContent), overflow: pageEl.scrollWidth - pageEl.clientWidth };
+        });
+        check("visual-nice item 6, missing Knowledge collections says so with one retry", kerr.count === 1 && kerr.text.includes("Couldn’t load collections.") && !kerr.text.includes("conversation") && kerr.retries.length === 1 && kerr.retries[0] === "Try again" && kerr.overflow <= 1, JSON.stringify(kerr));
+
+        await page.getByRole("button", { name: "Usage", exact: true }).click();
+        await page.waitForSelector(".settings-page .usage-table", { state: "attached", timeout: 5000 });
+        await page.waitForTimeout(250);
+        await page.locator(".settings-page details summary", { hasText: "Per day as a table" }).click();
+        await page.waitForTimeout(120);
+        const usageCheck = await page.evaluate(() => {
+          const cell = [...document.querySelectorAll(".usage-panel .usage-table .cell-label")].find((e) => e.getBoundingClientRect().width > 0);
+          const cs = cell ? getComputedStyle(cell) : null;
+          const cells = [...document.querySelectorAll(".usage-panel .usage-table tbody td")];
+          const wide = cells.filter((c) => c.scrollWidth > c.clientWidth + 1).length;
+          return { cs: cs ? { display: cs.display, family: cs.fontFamily, size: cs.fontSize, line: cs.lineHeight } : null, wide };
+        });
+        check("visual-nice item 3, stacked usage cell label uses UI type", usageCheck.cs && usageCheck.cs.family.indexOf("Space Grotesk") >= 0 && usageCheck.cs.size === "14px" && usageCheck.cs.line === "20px" && usageCheck.wide === 0, JSON.stringify(usageCheck));
+      }
+    } finally { await ctx.close(); state.jobsTab = false; }
+  }
+
+  // Signed-in blog index header: two actions, one row at 390, wrap allowed with larger text.
+  for (const v of [{ name: "390", big: false }, { name: "390-125", big: true }]) {
+    const { ctx, page } = await openPage(browser, { viewport: { width: 390, height: 844 }, colorScheme: "dark", deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+    try {
+      await page.goto(base + "/b");
+      await page.waitForSelector(".blog-public-head", { timeout: 8000 });
+      await page.waitForFunction(() => document.querySelectorAll(".blog-public-actions a.btn").length === 2, null, { timeout: 5000 });
+      if (v.big) await page.evaluate(() => document.documentElement.setAttribute("data-text", "larger"));
+      await page.waitForTimeout(150);
+      const h = await page.evaluate(() => {
+        const box = (e) => { const r = e.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, width: r.width, height: r.height }; };
+        const head = document.querySelector(".blog-public-head");
+        const brand = head.querySelector(".blog-brand"), brandText = brand.querySelector("span:not(.label)");
+        const actions = head.querySelector(".blog-public-actions");
+        const btns = [...actions.querySelectorAll("a.btn")];
+        return { head: box(head), brand: box(brand), brandSize: getComputedStyle(brandText).fontSize, actions: box(actions), btns: btns.map((b) => ({ text: b.textContent.trim(), ...box(b), sw: b.scrollWidth - b.clientWidth, ws: getComputedStyle(b).whiteSpace })), vw: innerWidth, overflowX: document.documentElement.scrollWidth - document.documentElement.clientWidth };
+      });
+      const sameRow = h.btns.every((b) => Math.abs(b.top - h.btns[0].top) <= 1) && h.actions.top < h.brand.bottom && h.brand.top < h.actions.bottom;
+      const oneHeadRow = Math.abs(h.brand.top + h.brand.height / 2 - h.btns[0].top - h.btns[0].height / 2) <= 6 && h.head.height <= 80;
+      const baseOk = h.brandSize === (v.big ? "25px" : "20px") && h.brandSize !== "22px" && h.btns.every((b) => b.height >= 44 && b.left >= 0 && b.right <= h.vw + 0.5 && b.sw <= 1 && b.ws === "normal") && h.overflowX <= 0;
+      const ok = baseOk && (v.big || (sameRow && oneHeadRow));
+      check("visual-nice signed-in blog index header, " + v.name + ": trimmed controls fit one row at 44px, wrapping at larger text", ok, JSON.stringify(h));
+    } finally { await ctx.close(); }
+  }
+}
+
 const browser = await chromium.launch({ executablePath: process.env.CHROME || undefined });
 console.log(`# ${await browser.version()} (Chromium), bundle ${fs.readdirSync(path.join(dist, "assets")).filter((f) => /^(index|Block)-.*\.js$/.test(f)).join(", ")}`);
 const only = process.env.ONLY;
@@ -2368,6 +2538,7 @@ try {
   if (!only || only === "runtime-update") await runtimeUpdate(browser);
   if (!only || only === "entry") await entryScreens(browser);
   if (only === "visual-fixes") await visualFixes(browser);
+  if (only === "visual-nice") await visualNice(browser);
   if (!only || only === "editor-toolbar") await editorToolbar(browser);
   if (!only || only === "ai-editor") await aiEditor(browser);
   if (!only || only === "blog-editor" || only === "share-preview") await shareSettings(browser);

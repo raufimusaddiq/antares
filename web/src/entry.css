@@ -52,6 +52,7 @@
    Remove .chat-home (and the art/headline) once a message exists. */
 
 .entry {
+  --sky-detail: currentColor;
   --entry-drop: #141311;
   --entry-edge: var(--ink);
   display: flex;
@@ -66,6 +67,7 @@
 }
 
 .chat-home {
+  --sky-detail: currentColor;
   --chat-drop: #141311;
   --chat-edge: var(--ink);
   position: relative;
@@ -114,6 +116,14 @@
 .entry .sky-disc,
 .chat-home .sky-disc {
   fill: var(--canvas);
+}
+.entry :is(.sky-hatch, .sky-inner, .sky-rim),
+.chat-home :is(.sky-hatch, .sky-inner, .sky-rim) {
+  stroke: var(--sky-detail);
+}
+.entry .sky-stipple,
+.chat-home .sky-stipple {
+  fill: var(--sky-detail);
 }
 
 /* ---- account frame ----------------------------------------------------------- */
@@ -679,8 +689,10 @@
     padding-inline: 1.125rem;
     font-size: 1rem;
   }
-  .entry .edition {
+  .entry .edition, .entry .edition[data-pending] {
     margin-top: 3.625rem;
+    min-height: 6.5625rem;
+    height: 6.5625rem;
   }
   .entry .article {
     gap: 0.625rem;
@@ -872,19 +884,23 @@
 /* ---- dark: explicit choice wins over the OS, like styles.css ----------------- */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) .entry {
+    --sky-detail: #141311;
     --entry-drop: #060605;
     --entry-edge: #100f0e;
   }
   :root:not([data-theme="light"]) .chat-home {
+    --sky-detail: #141311;
     --chat-drop: #060605;
     --chat-edge: #857e73;
   }
 }
 :root[data-theme="dark"] .entry {
+  --sky-detail: #141311;
   --entry-drop: #060605;
   --entry-edge: #100f0e;
 }
 :root[data-theme="dark"] .chat-home {
+  --sky-detail: #141311;
   --chat-drop: #060605;
   --chat-edge: #857e73;
 }

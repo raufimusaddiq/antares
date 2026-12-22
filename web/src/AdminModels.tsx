@@ -17,7 +17,7 @@ const WARNING: Record<string, string> = {
 export function offersFor(view: ModelsView, p: Purpose): { id: string; label: string }[] {
   const out = view.models.filter((m) => m.on && m.purposes.includes(p)).map((m) => ({ id: m.id, label: m.name }));
   const cur = view.purposes[p].current;
-  if (cur && !out.some((o) => o.id === cur)) out.push({ id: cur, label: `${cur} (not offered now)` });
+  if (cur && !out.some((o) => o.id === cur)) out.push({ id: cur, label: cur });
   return out;
 }
 
@@ -48,6 +48,7 @@ function Defaults({ view, onSaved }: { view: ModelsView; onSaved: () => void }) 
         {PURPOSES.map((p) => {
           const st = view.purposes[p];
           const warn = WARNING[st.warning] ?? "";
+          const noteId = `default-${p}-note`;
           return (
             <div key={p} className="purpose-row">
               <div className="purpose-label">
@@ -57,13 +58,13 @@ function Defaults({ view, onSaved }: { view: ModelsView; onSaved: () => void }) 
               <select id={`default-${p}`} className={warn ? "invalid" : undefined} value={draft[p]} disabled={busy} onChange={(e) => setDraft((d) => ({ ...d, [p]: e.target.value }))}>
                 <option value="">Service default</option>
                 {offersFor(view, p).map((o) => (
-                  <option key={o.id} value={o.id}>
+                  <option key={o.id} value={o.id} aria-describedby={warn && o.id === st.current ? noteId : undefined}>
                     {o.label}
                   </option>
                 ))}
               </select>
-              <span className={warn ? "purpose-note warn" : "purpose-note"} role={warn ? "status" : undefined}>
-                {warn ? `⚠ ${warn}` : st.effective ? "In use" : "Service default in use"}
+              <span id={noteId} className={warn ? "purpose-note warn" : "purpose-note"} role={warn ? "status" : undefined}>
+                {warn || (st.effective ? "In use" : "Service default in use")}
               </span>
             </div>
           );

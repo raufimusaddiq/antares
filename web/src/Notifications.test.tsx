@@ -70,7 +70,9 @@ describe("the notification opt-in", () => {
     push.loadNotifications.mockResolvedValueOnce({ ok: false, code: "NETWORK" }).mockResolvedValue(ok(state()));
     await openPanel();
     const alert = await screen.findByRole("alert");
-    expect(alert.textContent).toContain("Could not load notification settings.");
+    expect(alert.className).toContain("notify-error");
+    expect(alert.querySelector("span")?.textContent).toBe("Could not load notification settings.");
+    expect(alert.querySelector("button")?.textContent).toBe("Try again");
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     await screen.findByRole("button", { name: "Turn on for this device" });
     expect(push.loadNotifications).toHaveBeenCalledTimes(2);

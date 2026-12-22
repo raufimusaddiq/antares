@@ -466,3 +466,51 @@ describe("final visual check must-fix contracts", () => {
     expect(entry).toMatch(/@media \(max-height: 560px\) \{[\s\S]*?:root\[data-text\] \.entry \.welcome \.sky \{ display: none; \}/);
   });
 });
+
+describe("nice visual check contracts", () => {
+  it("uses readable UI type for explanatory labels and stacked usage cell labels, keeping metadata mono", () => {
+    expect(block(".side .label {")).toMatch(/font:\s*400 0\.875rem\/1\.25rem var\(--font-ui\)/);
+    expect(block(".side .label {")).toMatch(/color:\s*var\(--ink-2\)/);
+    const p = block("p.label {");
+    expect(p).toMatch(/font:\s*400 0\.875rem\/1\.25rem var\(--font-ui\)/);
+    expect(p).toMatch(/color:\s*var\(--ink-2\)/);
+    expect(p).toMatch(/font-variant-numeric:\s*tabular-nums/);
+    expect(block(".usage-panel .usage-table .cell-label {")).toMatch(/font:\s*400 0\.875rem\/1\.25rem var\(--font-ui\)/);
+    expect(block(".provider-usage .usage-table .cell-label {")).toMatch(/font:\s*400 0\.875rem\/1\.25rem var\(--font-ui\)/);
+    expect(css).toMatch(/^\.label \{ color: var\(--ink-2\); font-family: var\(--font-mono\);/m);
+  });
+  it("drops the pink focus halo while keeping the 2px focus outline", () => {
+    const globalFocus = block(":focus-visible {");
+    expect(globalFocus).toMatch(/outline:\s*2px solid var\(--focus\); outline-offset:\s*2px/);
+    expect(globalFocus).not.toMatch(/box-shadow|--focus-halo/);
+    expect(block(".blog-prose:focus-visible {")).toMatch(/outline:\s*2px solid var\(--focus\); outline-offset:\s*2px/);
+    expect(block(".blog-takeover h1:focus {")).not.toMatch(/box-shadow/);
+    expect(block("@media (forced-colors: active)")).toMatch(/outline:\s*2px solid Highlight/);
+  });
+  it("stretches a fifth Settings tab across the phone nav", () => {
+    expect(css).toMatch(/\.settings-body > nav > button:last-child:nth-child\(odd\) \{[^}]*grid-column:\s*1 \/ -1;[^}]*justify-content:\s*flex-start/);
+  });
+  it("gives the notification read error a quiet card with its own retry", () => {
+    const rule = block(".notice.notify-error {");
+    for (const decl of ["display: flex", "flex-wrap: wrap", "gap: 8px", "background: var(--canvas)", "color: var(--ink)", "border: 1px solid var(--hair)", "box-shadow: none", "padding: 12px", "margin-inline: 0"]) expect(rule).toContain(decl);
+  });
+  it("leaves an 8px gap above the drawer search", () => {
+    const search = block(".side .search {");
+    expect(search).toMatch(/width:\s*100%/);
+    expect(css).toMatch(/\.side \.search \{ margin-block-start:\s*0\.5rem; \}/);
+  });
+  it("reserves the post card height on phones so entry actions stay anchored", () => {
+    expect(entry).toMatch(/@media \(max-width: 640px\) \{[\s\S]*?\.entry \.edition[^{]*\{[^}]*min-height:\s*6\.5625rem[^}]*height:\s*6\.5625rem/);
+  });
+  it("uses the dark etched ink only for Scorpius's internal detail", () => {
+    expect(entry).toMatch(/\.entry \{\s*--sky-detail: currentColor/);
+    expect(entry).toMatch(/:root\[data-theme="dark"\] \.entry \{[^}]*--sky-detail:\s*#141311/);
+    expect(entry).toMatch(/@media \(prefers-color-scheme: dark\) \{[\s\S]*?:root:not\(\[data-theme="light"\]\) \.entry \{[^}]*--sky-detail:\s*#141311/);
+    for (const cls of ["sky-hatch", "sky-inner", "sky-stipple", "sky-rim"]) expect(entry).toMatch(new RegExp("\\.sky-" + cls.slice(4) + "[^}]*var\\(--sky-detail\\)"));
+  });
+  it("keeps the signed-in blog index header on one row at phone widths", () => {
+    expect(css).toMatch(/:has\(> \.blog-public-actions > :nth-child\(2\):last-child\) \.blog-public-actions \{[^}]*gap:\s*0\.25rem/);
+    expect(css).toMatch(/:has\(> \.blog-public-actions > :nth-child\(2\):last-child\) \.blog-public-actions :is\(a, button\)\.btn \{[^}]*padding-inline:\s*0\.5rem;[^}]*white-space:\s*normal/);
+    expect(css).toMatch(/:has\(> \.blog-public-actions > :nth-child\(2\):last-child\) \.blog-brand \{[^}]*font-size:\s*var\(--fs-title-md\)/);
+  });
+});

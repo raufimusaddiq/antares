@@ -118,7 +118,21 @@ describe("Admin → Models", () => {
     expect(await screen.findByText(/Not offered any more. The service default is in use./)).toBeTruthy();
     const sel = screen.getByLabelText("Blog assistant") as HTMLSelectElement;
     expect(sel.value).toBe("kimi-k2");
-    expect(within(sel).getByText("kimi-k2 (not offered now)")).toBeTruthy();
+    const missing = within(sel).getByText("kimi-k2") as HTMLOptionElement;
+    expect(missing.textContent).toBe("kimi-k2");
+    expect(missing.getAttribute("aria-describedby")).toBeTruthy();
+    expect(document.getElementById(missing.getAttribute("aria-describedby")!)?.textContent).toBe("Not offered any more. The service default is in use.");
+    expect(sel.textContent).not.toContain("⚠");
+  });
+
+  it("shows the missing model ID without a replacement glyph and links its warning", async () => {
+    server({ read: () => view({ purposes: purposes({ blog_assistant: { current: "kimi-k2", effective: "", warning: "not_listed" } }) }) });
+    render(<AdminScreens route={{ kind: "models" }} onNavigate={vi.fn()} />);
+    const warn = await screen.findByText(/Not offered any more/);
+    expect(warn.textContent).not.toContain("⚠");
+    const sel = screen.getByLabelText("Blog assistant") as HTMLSelectElement;
+    const missing = within(sel).getByText("kimi-k2") as HTMLOptionElement;
+    expect(missing.getAttribute("aria-describedby")).toBe(warn.id);
   });
 
   it("says plainly when the model list cannot be read, keeps what is saved, and offers a retry", async () => {

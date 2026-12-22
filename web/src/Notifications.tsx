@@ -84,8 +84,8 @@ export function Notifications({ page = false }: { page?: boolean } = {}) {
           {unsupported ? (
             <p className="label">{unsupported}</p>
           ) : loadError ? (
-            <p className="notice" role="alert">
-              {loadError}{" "}
+            <p className="notice notify-error" role="alert">
+              <span>{loadError}</span>
               <button type="button" className="quiet" disabled={loading || busy} onClick={() => void refresh()}>
                 Try again
               </button>

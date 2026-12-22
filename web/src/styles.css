@@ -37,7 +37,6 @@
   --code: #171614;
   --code-ink: #f6f3ec;
   --focus: #141311;
-  --focus-halo: #f472b6;
   /* Chart series (#240), distinct under red-green colour blindness. */
   --chart-1: #2546f0;
   --chart-2: #e23e86;
@@ -65,6 +64,7 @@
   --fs-body: 1rem;
   --fs-body-lg: 1.0625rem;
   --fs-title-sm: 1.125rem;
+  --fs-title-md: 1.25rem;
   --fs-title: 1.375rem;
   --fs-title-lg: var(--fs-title);
   --fs-heading-sm: 1.5rem;
@@ -186,7 +186,7 @@ a { color: inherit; text-decoration-thickness: 1px; text-underline-offset: 0.2em
 .btn-label { white-space: nowrap; }
 
 /* Focus: a two-tone ring so it reads on every surface. */
-:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; box-shadow: 0 0 0 5px color-mix(in srgb, var(--focus-halo) 45%, transparent); }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 @media (forced-colors: active) { :focus-visible { outline: 2px solid Highlight; } }
 
 /* ---- icons: a CSS mask painted in currentColor. Decorative: the accessible name is the button's text. ---- */
@@ -354,7 +354,7 @@ dd:where(:not(.openui-root *)):last-child { margin-bottom: 0; }
 .side .item-tags { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 0.25rem; min-width: 0; }
 .side .item:hover:not(:disabled) { background: color-mix(in srgb, var(--ink) 6%, transparent); color: var(--ink); }
 .side .item.current { background: var(--card); color: var(--ink); font-weight: 600; border-color: var(--hair); border-radius: var(--r-sm); box-shadow: var(--hard-sm); }
-.side .label { font-family: var(--font-mono); font-size: var(--fs-caption); color: var(--ink-2); margin: 0.375rem 0.5rem; }
+.side .label { font: 400 0.875rem/1.25rem var(--font-ui); color: var(--ink-2); font-variant-numeric: tabular-nums; margin: 0.375rem 0.5rem; }
 
 /* Managing a conversation: a row is the open button and its actions button. */
 .side li { position: relative; display: flex; align-items: center; gap: 0.125rem; }
@@ -457,6 +457,7 @@ button.danger:where(:not(.openui-root *)):hover:not(:disabled) { background: col
 .turn blockquote { margin: 0.5rem 0; padding-left: 0.875rem; border-left: 2px solid var(--cobalt); color: var(--ink-2); }
 pre.plain { white-space: pre-wrap; overflow-wrap: anywhere; }
 .label { color: var(--ink-2); font-family: var(--font-mono); font-size: var(--fs-caption); margin: 0.25rem 0; }
+p.label { font: 400 0.875rem/1.25rem var(--font-ui); color: var(--ink-2); font-variant-numeric: tabular-nums; }
 
 /* A status word inside a turn ("Working…", "Partial response"): calm editorial pill. */
 .turn p.label:not(.who) { display: inline-block; padding: 0.125rem 0.75rem; background: var(--card); color: var(--ink-2); border: 1px solid var(--hair); border-radius: var(--r-pill); font-weight: 600; box-shadow: var(--hard-sm); }
@@ -470,6 +471,7 @@ pre.plain { white-space: pre-wrap; overflow-wrap: anywhere; }
 /* Notices are softly tinted by meaning: status is periwinkle, alert is blush. */
 .notice { margin: 0.5rem 0.25rem; padding: 0.75rem 1rem; background: var(--peri); color: var(--ink); border: 1px solid var(--hair); border-radius: var(--r-md); box-shadow: var(--hard-sm); }
 .notice[role="alert"] { background: var(--blush); color: var(--ink); }
+.notice.notify-error { display: flex; flex-wrap: wrap; gap: 8px; background: var(--canvas); color: var(--ink); border: 1px solid var(--hair); box-shadow: none; padding: 12px; margin-inline: 0; }
 .admin-note { margin: 0.75rem 0; padding: 0.625rem 0.875rem; background: var(--rail); color: var(--ink); border: 1px solid var(--hair); border-radius: var(--r-md); font-size: var(--fs-body-sm); }
 .notice button { background: var(--card); color: var(--ink); }
 .turn .notice { margin: 0.5rem 0; }
@@ -623,7 +625,7 @@ button.quiet.on:where(:not(.openui-root *)) { background: var(--peri); color: va
   .provider-usage .usage-table tr:last-child { border-bottom: 0; }
   .provider-usage .usage-table th, .provider-usage .usage-table td { display: flex; justify-content: space-between; align-items: baseline; gap: 0.75rem; padding: 0; border-bottom: 0; text-align: right; white-space: normal; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
   .provider-usage .usage-table tbody th { text-align: left; font-size: var(--fs-body); font-weight: 600; }
-  .provider-usage .usage-table .cell-label { display: block; font-family: var(--font-mono); font-size: var(--fs-caption); color: var(--ink-2); }
+  .provider-usage .usage-table .cell-label { display: block; font: 400 0.875rem/1.25rem var(--font-ui); color: var(--ink-2); }
   .provider-usage .usage-table > caption { display: block; box-sizing: border-box; width: 100%; margin: 0; padding: 12px 14px 4px; text-align: left; white-space: normal; font: 400 .875rem/1.25rem var(--font-ui); }
 }
 .stat-tile.lead { background: var(--peri); border-color: var(--hair); box-shadow: var(--hard-sm); }
@@ -697,6 +699,7 @@ textarea:where(:not(.openui-root *)) { font-family: var(--font-ui); font-size: v
 
 /* ---- search (UXP-003) ---------------------------------------------------------- */
 .side .search { display: block; width: 100%; max-width: 100%; min-width: 0; }
+.side .search { margin-block-start: 0.5rem; }
 .side .search input::placeholder, .blog-search input::placeholder { color: var(--ink-2); opacity: 1; }
 .search input[type="search"] { flex: 1 1 14rem; max-width: 24rem; width: 100%; box-sizing: border-box; min-height: var(--ctl-md); padding: 0.25rem 0.75rem 0.25rem 2.25rem; font: inherit; font-size: var(--fs-body); line-height: 1.5rem; color: var(--ink); background: transparent var(--search-glyph) 0.75rem center / 1rem no-repeat; border: 1px solid var(--field-edge); border-radius: var(--r-sm); background-color: var(--card); }
 .search-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.75rem; margin: 0.375rem 0; font-family: var(--font-mono); font-size: var(--fs-caption); color: var(--ink-2); }
@@ -1067,7 +1070,7 @@ textarea:where(:not(.openui-root *)) { font-family: var(--font-ui); font-size: v
   .usage-panel .usage-table tr:last-child { border-bottom: 0; }
   .usage-panel .usage-table th, .usage-panel .usage-table td { display: flex; justify-content: space-between; align-items: baseline; gap: 0.75rem; padding: 0.125rem 0; border-bottom: 0; text-align: right; white-space: normal; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
   .usage-panel .usage-table tbody td:first-child { display: block; min-width: 0; text-align: left; font-weight: 600; }
-  .usage-panel .usage-table .cell-label { display: block; font-family: var(--font-mono); font-size: var(--fs-caption); color: var(--ink-2); }
+  .usage-panel .usage-table .cell-label { display: block; font: 400 0.875rem/1.25rem var(--font-ui); color: var(--ink-2); }
 }
 .usage-chart-meta { margin: 0.375rem 0 0; }
 
@@ -1147,6 +1150,7 @@ details[open] > summary:where(:not(.openui-root *))::after { transform: none; }
   .settings-body { display: block; overflow-y: auto; max-height: none; }
   .settings-body > nav { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.25rem; padding: 0.5rem; border-right: 0; border-bottom: 1px solid var(--hair); }
   .settings-body > nav button { width: 100%; min-width: 0; min-height: var(--ctl-lg); padding: 0.25rem 0.5rem; white-space: normal; overflow-wrap: anywhere; }
+  .settings-body > nav > button:last-child:nth-child(odd) { grid-column: 1 / -1; justify-content: flex-start; }
   .settings-page { overflow: visible; padding-inline: 16px; }
   .settings-body label:not(:has(> input[type="checkbox"])) { flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 4px; }
   .settings-body :is(select, input:not([type="checkbox"]):not([type="radio"]):not([type="file"]), textarea) { width: 100%; min-width: 0; max-width: 100%; box-sizing: border-box; }
@@ -1570,6 +1574,9 @@ a.btn:active, .composer button[type="submit"]:active:not(:disabled), .vjump butt
   .blog-public-head { gap: 0.5rem; padding-inline: 1rem; position: relative; }
   .blog-public-head .blog-brand .label { display: none; }
   .blog-public-actions { gap: 0.375rem; }
+  .blog-public-head:has(> .blog-public-actions > :nth-child(2):last-child) .blog-brand { font-size: var(--fs-title-md); }
+  .blog-public-head:has(> .blog-public-actions > :nth-child(2):last-child) .blog-public-actions { gap: 0.25rem; }
+  .blog-public-head:has(> .blog-public-actions > :nth-child(2):last-child) .blog-public-actions :is(a, button).btn { padding-inline: 0.5rem; white-space: normal; min-height: var(--ctl-lg); }
   .wide-only { display: none; }
   .blog-share, .blog-share .blog-menu { position: static; }
   .blog-share .blog-menu-list, .blog-share-manual { right: 1rem; max-width: calc(100vw - 2rem); }
