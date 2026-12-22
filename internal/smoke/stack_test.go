@@ -512,6 +512,7 @@ func (s *stack) cookie(sub string) string {
 // the smoke test notices it.
 func newStack(t *testing.T, stale bool, wrap func(*stack, http.Handler) http.Handler) *stack {
 	t.Helper()
+	t.Setenv("ANTARES_MODELS_URL", "http://literouter.example.test:20128/v1/models") // required setting; no model list is read here
 	s := &stack{t: t, idp: newIDP(t), backend: newFakeNouride(t), red: &Redactor{}, cookies: map[string]string{}}
 	s.backend.setStale(stale)
 	prov := s.backend.provisioner(t)

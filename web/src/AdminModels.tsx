@@ -137,10 +137,10 @@ function ModelTable({ view, onChanged }: { view: ModelsView; onChanged: () => vo
           {error}
         </p>
       )}
-      {view.catalogue === "unavailable" && view.models.length === 0 ? (
+      {view.catalogue === "unavailable" ? (
         <div className="notice-card">
           <h2>The model list could not be read just now.</h2>
-          <p>The current switches and defaults are kept. No new model can be chosen until the list is back; you can still go back to the service default.</p>
+          <p>The saved switches and defaults are kept. Nothing can be changed here until the list is back.</p>
           <button type="button" className="quiet" onClick={onChanged}>
             Try again
           </button>
@@ -186,6 +186,7 @@ function ModelTable({ view, onChanged }: { view: ModelsView; onChanged: () => vo
 }
 
 export function ModelsPanel({ view, onChanged }: { view: ModelsView; onChanged: () => void }) {
+  if (view.catalogue === "unavailable") return <ModelTable view={view} onChanged={onChanged} />;
   // A new read of the saved defaults starts the pickers from what the server now says.
   const key = PURPOSES.map((p) => view.purposes[p].current).join("|");
   return (

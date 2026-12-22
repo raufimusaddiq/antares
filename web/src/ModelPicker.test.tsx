@@ -10,7 +10,7 @@ import { ModelPicker } from "./ModelPicker";
 const model = (id: string, o: Record<string, unknown> = {}) => ({ id, available: true, hidden: false, reasoning: null, reasoningEfforts: [], modalities: null, contextWindow: null, price: null, ...o });
 
 const catalog = {
-  source: "kenari",
+  source: "literouter",
   fetchedAt: "t",
   default: { provider: "custom", model: "m-plain" },
   unsupported: { serviceTier: "The model catalogue does not publish a service tier, so none can be selected" },
@@ -18,7 +18,7 @@ const catalog = {
     {
       slug: "custom", name: "Custom", available: true,
       models: [
-        model("m-reason", { reasoning: true, reasoningEfforts: ["low", "high"], modalities: { input: ["text", "image"], output: ["text"] }, contextWindow: 1000000, price: { source: "kenari", currency: "IDR", unit: "micro_idr_per_1m_tokens", free: false, input: 2750000000, output: 5500000000, cacheRead: null } }),
+        model("m-reason", { reasoning: true, reasoningEfforts: ["low", "high"], modalities: { input: ["text", "image"], output: ["text"] }, contextWindow: 1000000, price: { source: "literouter", currency: "IDR", unit: "micro_idr_per_1m_tokens", free: false, input: 2750000000, output: 5500000000, cacheRead: null } }),
         model("m-plain", { reasoning: false, deprecated: true }),
         model("m-quiet", { reasoning: true }),
       ],
@@ -40,7 +40,7 @@ describe("parseModels", () => {
   });
   it("prints a price with its provenance and a missing number as unknown, never 0", () => {
     const c = parseModels(catalog)!;
-    expect(describePrice(c.providers[0].models[0].price)).toBe("Price (Kenari): in Rp 2.750, out Rp 5.500, cached in unknown per 1M tokens");
+    expect(describePrice(c.providers[0].models[0].price)).toBe("Price: in Rp 2.750, out Rp 5.500, cached in unknown per 1M tokens");
     expect(describePrice(null)).toBe("Price: unknown");
   });
 });
@@ -440,7 +440,7 @@ describe("ModelPicker on demand (#145)", () => {
     expect(document.body.textContent).toMatch(/lists no models/i);
   });
 
-  it("says when the catalogue is stale and when Kenari was last read", async () => {
+  it("says when the model list is stale and when it was last read", async () => {
     const d = deferred();
     render(<ModelPicker chatId="A" disabled={false} />);
     await answerGet(d, "/api/chats/A", 0, chatOf("A", null));

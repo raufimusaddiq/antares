@@ -137,7 +137,7 @@ func TestImageSendUsesCheckedModelAndInlineBytes(t *testing.T) {
 			Reason    *string
 		}
 	}](t, alice.get("/api/chats/"+chat+"/input"))
-	if !in.Image.Available || in.Image.Model != visionModel || in.Image.Source != "kenari" || in.Image.Reason != nil {
+	if !in.Image.Available || in.Image.Model != visionModel || in.Image.Source != "literouter" || in.Image.Reason != nil {
 		t.Fatalf("input capability: %+v", in.Image)
 	}
 

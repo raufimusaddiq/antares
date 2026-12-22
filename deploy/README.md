@@ -1,5 +1,7 @@
 # Deploying Antares
 
+The Antares env file (ANTARES_ENV_FILE) must set ANTARES_MODELS_URL, the full model catalogue URL ending in /v1/models; it is required.
+
 | Path | Mode | Owner |
 |---|---|---|
 | `/opt/antares`, `/opt/antares/bin` | `755` | `root:root` |

@@ -244,12 +244,18 @@ func TestHiddenBlockedModelSurvivesEditsAndReturnsWhenOfferedAgain(t *testing.T)
 			t.Errorf("toggling another model dropped %s", id)
 		}
 	}
-	// While the list cannot be read, every saved block is shown so it can be switched back on.
+	// While the list cannot be read, no saved block becomes a row, and saving the screen's list keeps every hidden one.
 	h.a.catalogue = fakeCatalogue{err: kenari.ErrUnavailable}
 	v = readModels(t, admin)
+	if len(v.Models) != 0 {
+		t.Errorf("models while unreadable: %+v", v.Models)
+	}
+	if w := admin.send("PUT", "/api/admin/model-policy", `{"blocked":[]}`, sameOriginHdr); w.Code != 200 {
+		t.Fatalf("save policy while unreadable: %d %s", w.Code, w.Body)
+	}
 	for _, id := range []string{"glm", "gone-model"} {
-		if on, _, ok := v.model(id); !ok || on {
-			t.Errorf("%s while unreadable: found=%v on=%v", id, ok, on)
+		if n := h.count(`SELECT COUNT(*) FROM model_blocked WHERE model_id = ?`, id); n != 1 {
+			t.Errorf("saving policy while unreadable dropped %s", id)
 		}
 	}
 	// When the list offers it again it is a row, off, and can be switched back on.

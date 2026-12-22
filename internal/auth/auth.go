@@ -61,7 +61,7 @@ type Options struct {
 	// DefaultToolsets is the tenant toolset policy while an admin has set none (ANTARES_TENANT_ALLOWED_TOOLSETS),
 	// shown in Admin → Assistant tools.
 	DefaultToolsets []string
-	// Catalogue is Kenari's model list the admin's model switches and defaults come from; nil lists none.
+	// Catalogue is the model list the admin's model switches and defaults come from; nil lists none.
 	Catalogue ModelCatalogue
 	// NourideUpdater queries and pulls the Nouride container image on the host provisioner.
 	NourideUpdater NourideUpdater
@@ -73,7 +73,7 @@ type NourideUpdater interface {
 	PullImage(ctx context.Context) (nouride.ImageUpdateResult, error)
 }
 
-// ModelCatalogue is the Kenari model list the admin's models come from.
+// ModelCatalogue is the model list the admin's models come from.
 type ModelCatalogue interface {
 	List(ctx context.Context) ([]kenari.Model, error)
 }

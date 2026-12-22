@@ -10,6 +10,7 @@ services:
     environment:
       ANTARES_ADDR: ":8080"
       ANTARES_DB_PATH: /data/antares.sqlite
+      # The env file must set ANTARES_MODELS_URL (the model catalogue URL, ending in /v1/models); it is required.
     volumes:
       - antares-data:/data
     networks:

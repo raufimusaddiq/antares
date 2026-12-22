@@ -10,7 +10,7 @@ type ListRead = { kind: "idle" } | { kind: "failed" } | { kind: "loading"; faile
 
 /**
  * Model picker for one chat (PRD LLM-001..007, CTX-004, issue #115). The models and their metadata
- * come from the Kenari catalogue; a model whose provider the assistant cannot use is shown but cannot
+ * come from the model list (LiteRouter); a model whose provider the assistant cannot use is shown but cannot
  * be chosen, the reasoning control offers only the levels the catalogue publishes for that model and
  * the assistant accepts, a service tier is never offered (the reason is shown), and anything the
  * catalogue did not publish reads "unknown". Hiding a model changes only this account's own list.
@@ -269,7 +269,7 @@ export function ModelPicker({
           {catalog.fetchedAt && (
             <p>
               <small>
-                Catalogue read from Kenari {catalog.fetchedAt}
+                Model list from LiteRouter, read {catalog.fetchedAt}
                 {catalog.stale ? ". It could not be refreshed, so it may be out of date." : "."}
               </small>
             </p>
@@ -355,10 +355,10 @@ const withHidden = (c: ModelCatalog, ids: Set<string>): ModelCatalog => ({
   providers: c.providers.map((p) => ({ ...p, models: p.models.map((m) => ({ ...m, hidden: ids.has(m.id) })) })),
 });
 
-/** Kenari's API prices models per token and reports 0 for an image, video or speech model, whose price is on its
- * catalogue page instead. That 0 is not the price, so it is not shown; a model Kenari marks free stays "free". */
+/** LiteRouter's API prices models per token and reports 0 for an image, video or speech model, whose price is on its
+ * catalogue page instead. That 0 is not the price, so it is not shown; a model LiteRouter marks free stays "free". */
 export function mediaPrice(m: ModelEntry): string | null {
   if (m.price?.free) return null;
   const out = m.modalities?.output ?? [];
-  return out.some((k) => k !== "text") ? "Price: not in Kenari's API (see its catalogue)" : null;
+  return out.some((k) => k !== "text") ? "Price: not listed" : null;
 }

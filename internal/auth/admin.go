@@ -499,15 +499,14 @@ func (a *Auth) adminSetModelPolicy(w http.ResponseWriter, r *http.Request) {
 		a.apiError(w, r, http.StatusInternalServerError, "INTERNAL", "Something went wrong")
 		return
 	}
-	if view.Catalogue == "ok" { // a blocked id the readable list does not show is hidden from the screen; keep it saved
-		shown := map[string]bool{}
-		for _, m := range view.Models {
-			shown[m.ID] = true
-		}
-		for _, id := range was {
-			if !shown[id] && !slices.Contains(body.Blocked, id) {
-				body.Blocked = append(body.Blocked, id)
-			}
+	// A blocked id the screen does not show is hidden (missing from the list, or the list unreadable); keep it saved.
+	shown := map[string]bool{}
+	for _, m := range view.Models {
+		shown[m.ID] = true
+	}
+	for _, id := range was {
+		if !shown[id] && !slices.Contains(body.Blocked, id) {
+			body.Blocked = append(body.Blocked, id)
 		}
 	}
 	if len(body.Blocked) > store.MaxModelIDs {

@@ -61,7 +61,7 @@ describe("model and usage beside the composer (#164)", () => {
   it("lets the user pick a model before creating a chat and saves it on first message", async () => {
     api.listChats.mockResolvedValue(ok({ chats: [], nextCursor: "" }));
     api.getModels.mockResolvedValue(ok({
-      source: "kenari",
+      source: "literouter",
       fetchedAt: "t",
       default: { provider: "custom", model: "m-plain" },
       unsupported: { serviceTier: "" },

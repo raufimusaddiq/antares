@@ -119,7 +119,9 @@ describe("Admin → Models", () => {
     server({ read: () => view({ catalogue: "unavailable", models: [] }) });
     render(<AdminScreens route={{ kind: "models" }} onNavigate={vi.fn()} />);
     expect(await screen.findByText("The model list could not be read just now.")).toBeTruthy();
-    expect((screen.getByRole("button", { name: "Save defaults" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByRole("button", { name: "Save defaults" })).toBeNull();
+    expect(screen.queryByRole("combobox", { name: "Chat" })).toBeNull();
+    expect(screen.queryByRole("switch")).toBeNull();
     expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
   });
 
