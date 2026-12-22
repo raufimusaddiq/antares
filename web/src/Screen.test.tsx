@@ -15,7 +15,7 @@ const account = (state: AccountState, over: Partial<Account> = {}): View => ({
 });
 
 const EXPECT: Record<Exclude<AccountState, "ACTIVE">, string> = {
-  PENDING: "Waiting for administrator approval",
+  PENDING: "Waiting for approval",
   REJECTED: "Your access request was not approved",
   SUSPENDED: "Your access is disabled",
   SETTING_UP: "your workspace is being prepared",
@@ -44,7 +44,7 @@ describe("status screens", () => {
 
   it("keeps the status visible and disables only Refresh while refreshing", () => {
     const html = renderToStaticMarkup(<Screen view={account("PENDING")} onRefresh={noop} onSignOut={noop} refreshing />);
-    expect(html).toContain("Waiting for administrator approval");
+    expect(html).toContain("Waiting for approval");
     expect(html).toContain("Refreshing…");
     expect(html).toContain('disabled=""');
     expect(html).not.toContain(">Refresh<");
@@ -72,9 +72,9 @@ describe("status screens", () => {
     );
     window.history.replaceState(null, "", "/pending");
     mount(<App />);
-    await screen.findByText("Waiting for administrator approval");
+    await screen.findByText("Waiting for approval");
     fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
-    expect(screen.getByText("Waiting for administrator approval")).toBeTruthy();
+    expect(screen.getByText("Waiting for approval")).toBeTruthy();
     const busy = screen.getByRole("button", { name: "Refreshing…" }) as HTMLButtonElement;
     expect(busy.disabled).toBe(true);
     expect(screen.queryByText(/Loading…/)).toBeNull();
@@ -98,13 +98,93 @@ describe("status screens", () => {
 
   it("login offers Google and no password field", () => {
     const html = render({ screen: "login" });
+    expect(html).toContain('class="entry"');
+    expect(html).toContain('class="site-head"');
+    expect(html).toContain('class="sky sky"');
+    expect(html).toContain('href="/b"');
+    expect(html).toContain("Sign in to Antares");
+    expect(html).toContain('class="signin-action"');
+    expect(html).toContain("Private AI chat.");
+    expect(html).toContain("New accounts need approval.");
+    expect(html).toContain("Google shares your name, email and photo.");
     expect(html).toContain('href="/api/auth/google/start"');
+    expect(html).toContain("Sign in with Google");
     expect(html).not.toContain("<input");
+    expect(html).not.toContain('role="alert"');
   });
 
-  it("a failed sign-in says nothing happened; an unreachable server says status is unknown", () => {
-    expect(render({ screen: "login-failed" })).toContain("you have not been signed in");
+  it("a failed sign-in keeps the frame, explains the verification failure once and offers Google again", () => {
+    const html = render({ screen: "login-failed" });
+    expect(html).toContain('class="entry"');
+    expect(html).toContain("Sign in to Antares");
+    expect(html).toContain('href="/api/auth/google/start"');
+    expect(html).toContain("Sign in with Google");
+    expect(html.match(/role="alert"/g)).toHaveLength(1);
+    expect(html).toContain("Sign-in did not complete.");
+    expect(html).toContain("Google sign-in could not be verified");
+    expect(html).toContain("you have not been signed in");
+  });
+
+  it("an expired session says so, keeps the Google action and preserves the other-device warning", () => {
+    const html = renderToStaticMarkup(
+      <Screen view={{ screen: "expired" }} onRefresh={noop} onSignOut={noop} signOutMessage="This device's session had already ended, so your other devices may still be signed in." />,
+    );
+    expect(html).toContain("Session expired. Sign in again.");
+    expect(html).toContain("other devices may still be signed in");
+    expect(html).toContain('href="/api/auth/google/start"');
+    expect(html.match(/role="alert"/g)).toHaveLength(1);
+  });
+
+  it("loading shows the mark and Loading… busy, with no auth, identity or chat content", () => {
+    const html = render({ screen: "loading" });
+    expect(html).toContain('class="entry"');
+    expect(html).toContain('class="brandmark"');
+    expect(html).toContain('aria-busy="true"');
+    expect(html).toContain("Loading…");
+    for (const banned of ["Sign in with Google", "Read the blog", "What can I help", "Composer", "<textarea", "person@example.test", "<input"]) {
+      expect(html).not.toContain(banned);
+    }
+  });
+
+  it("rejected, suspended and setup screens keep their own copy and actions inside the same frame", () => {
+    for (const state of ["REJECTED", "SUSPENDED", "SETTING_UP"] as AccountState[]) {
+      const html = render(account(state));
+      expect(html).toContain('class="entry"');
+      expect(html).toContain('class="site-head"');
+      expect(html).toContain('class="sky sky"');
+      expect(html).toContain(EXPECT[state as Exclude<AccountState, "ACTIVE" | "PENDING" | "ERROR">]);
+      expect(html).toContain("person@example.test");
+      expect(html).toContain("Sign out");
+    }
+    expect(render(account("SETTING_UP"))).toContain("Refresh");
+    expect(render(account("REJECTED"))).not.toContain("Refresh");
+    expect(render(account("SUSPENDED"))).not.toContain("Refresh");
+  });
+
+  it("an unreachable server says status is unknown", () => {
     expect(render({ screen: "unreachable" })).toContain("account status is unknown");
+  });
+
+  it("the app keeps the loading frame and no auth or chat content until the session resolves", async () => {
+    let answer: (r: Response) => void = () => {};
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((resolve) => (answer = resolve))));
+    mount(<App />);
+    expect(document.querySelector('[aria-busy="true"]')).toBeTruthy();
+    expect(screen.getByText("Loading…")).toBeTruthy();
+    expect(document.querySelector(".entry .brandmark")).toBeTruthy();
+    expect(screen.queryByText("Sign in with Google")).toBeNull();
+    expect(screen.queryByText("What can I help with?")).toBeNull();
+    expect(document.querySelector("textarea")).toBeNull();
+    answer(Response.json({ state: "PENDING", email: "p@example.test" }));
+    await screen.findByText("Waiting for approval");
+  });
+
+  it("keeps sign-in usable, with reserved post space, while public posts are still loading", () => {
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(() => {})));
+    const html = render({ screen: "login" });
+    expect(html).toContain('href="/api/auth/google/start"');
+    expect(html).toContain('class="edition" aria-label="From the blog" data-pending=""');
+    expect(html).not.toContain('class="article"');
   });
 
   it("escapes account data", () => {

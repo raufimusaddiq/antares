@@ -1,4 +1,4 @@
-﻿// @vitest-environment jsdom
+// @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describeCode, type ChatSummary } from "./chatApi";
@@ -219,6 +219,43 @@ describe("New chat", () => {
   it("shows no starters when the user has saved none", async () => {
     await mount([]);
     expect(screen.queryByRole("list", { name: "Your templates" })).toBeNull();
+  });
+
+  it("keeps one composer instance and the draft when New chat is pressed again on the empty chat", async () => {
+    await mount([]);
+    const box = document.getElementById("composer-input") as HTMLTextAreaElement;
+    fireEvent.change(box, { target: { value: "keep this draft" } });
+    fireEvent.click(newChatButton());
+    expect(document.getElementById("composer-input")).toBe(box);
+    expect(box.value).toBe("keep this draft");
+    expect(api.createChat).not.toHaveBeenCalled();
+  });
+
+  it("shows the sky and welcome heading in the empty chat and not on a conversation with history", async () => {
+    await mount([]);
+    expect(screen.getByText("What can I help with?")).toBeTruthy();
+    expect(document.querySelector("main.chat-home .write .sky")).toBeTruthy();
+  });
+
+  it("hides the sky and welcome heading when opening a chat with history", async () => {
+    api.getMessages.mockResolvedValue(page(["hello", "hi there"]));
+    await mount([chat("c1", { title: "Old talk" })]);
+    await screen.findByText("hi there");
+    expect(screen.queryByText("What can I help with?")).toBeNull();
+    expect(document.querySelector("main.chat-home")).toBeNull();
+    expect(document.querySelector(".sky")).toBeNull();
+  });
+
+  it("removes the art and heading once the first message exists", async () => {
+    await mount([]);
+    api.createChat.mockResolvedValue(ok(chat("c2")));
+    api.sendMessage.mockResolvedValue(ok({ runId: "r9", status: "PENDING" }));
+    api.getMessages.mockResolvedValue(page(["first"]));
+    fireEvent.change(document.getElementById("composer-input")!, { target: { value: "first" } });
+    fireEvent.submit(document.querySelector("form.composer")!);
+    await waitFor(() => expect(screen.queryByText("What can I help with?")).toBeNull());
+    expect(document.querySelector(".sky")).toBeNull();
+    expect(screen.getByText("first")).toBeTruthy();
   });
 });
 

@@ -37,14 +37,16 @@ describe("shell markup", () => {
     expect(account.contains(document.getElementById(menu.getAttribute("aria-controls") ?? ""))).toBe(true);
   });
 
-  it("shows the starting card as real markup, with the decorative tag hidden from assistive technology", async () => {
+  it("shows the empty chat as real markup, with the decorative sky hidden from assistive technology", async () => {
     render(<Chat email="a@example.test" onSignOut={() => {}} />);
-    await screen.findByText("What can I help you with?");
+    await screen.findByText("What can I help with?");
     const pane = document.querySelector("main.pane")!;
     expect(pane.classList.contains("empty")).toBe(true);
-    const hero = pane.querySelector(".hero")!;
-    expect(hero.querySelector(".hero-tag")?.getAttribute("aria-hidden")).toBe("true");
-    expect(hero.querySelector("p.hero-text")).toBeNull();
+    expect(pane.classList.contains("chat-home")).toBe(true);
+    const write = pane.querySelector(".write")!;
+    expect(write.querySelector(".sky")?.getAttribute("aria-hidden")).toBe("true");
+    expect(write.querySelector("h1")?.textContent).toBe("What can I help with?");
+    expect(write.querySelector("form.composer")).toBeTruthy();
   });
 
   it("keeps every icon decorative: the buttons are named by their text", async () => {

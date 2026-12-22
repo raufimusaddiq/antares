@@ -681,19 +681,20 @@ async function startingCard(browser) {
     for (const [label, opts] of [["desktop", { viewport: { width: 1280, height: 800 } }], ["phone", { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true }]]) {
       const { ctx, page } = await openPage(browser, opts);
       await page.goto(base + "/");
-      await page.waitForSelector(".hero");
+      await page.waitForSelector(".chat-home .write .composer");
       await page.waitForTimeout(200);
       const m = await page.evaluate(() => {
         const r = (q) => { const e = document.querySelector(q); return e ? e.getBoundingClientRect() : null; };
-        const hero = r(".hero"), pane = r(".pane"), dock = r(".composer"), side = r(".side");
-        const tag = document.querySelector(".hero-tag");
-        const text = document.querySelector(".hero-text");
-        const clash = [dock, side].some((o) => o && Math.min(hero.right, o.right) - Math.max(hero.left, o.left) > 2 && Math.min(hero.bottom, o.bottom) - Math.max(hero.top, o.top) > 2);
-        const t = text.getBoundingClientRect();
-        return { inPane: hero.left >= pane.left - 1 && hero.right <= pane.right + 1 && hero.top >= pane.top - 20 && hero.bottom <= dock.top + 1, clash, tagHidden: tag.getAttribute("aria-hidden") === "true", textInside: t.left >= hero.left && t.right <= hero.right && t.bottom <= hero.bottom, overflowX: document.documentElement.scrollWidth - innerWidth };
+        const write = r(".chat-home .write"), pane = r(".pane"), dock = r(".chat-home .composer"), side = r(".side");
+        const sky = document.querySelector(".chat-home .write .sky");
+        const heading = document.querySelector(".chat-home .write h1");
+        const h = heading ? heading.getBoundingClientRect() : null;
+        const s = sky ? sky.getBoundingClientRect() : null;
+        const clash = [dock, side].some((o) => o && Math.min(write.right, o.right) - Math.max(write.left, o.left) > 2 && Math.min(write.bottom, o.bottom) - Math.max(write.top, o.top) > 2);
+        return { inPane: write.left >= pane.left - 1 && write.right <= pane.right + 1 && write.top >= pane.top - 20 && write.bottom <= pane.bottom + 1, clash, artHidden: sky?.getAttribute("aria-hidden") === "true", headingInside: h ? h.left >= write.left && h.right <= write.right && h.top >= write.top && h.bottom <= write.bottom : false, skyInside: s ? s.left >= write.left && s.right <= write.right && s.top >= write.top && s.bottom <= write.bottom : false, composerInside: dock ? dock.left >= write.left - 1 && dock.right <= write.right + 1 && dock.top >= write.top && dock.bottom <= write.bottom : false, overflowX: document.documentElement.scrollWidth - innerWidth };
       });
       await page.screenshot({ path: path.join(outDir, `starting-card-${label}.png`) });
-      check(`starting card, ${label}: inside the conversation area, covers nothing, its tag is decorative`, m.inPane && !m.clash && m.tagHidden && m.textInside && m.overflowX <= 0, JSON.stringify(m));
+      check(`starting card, ${label}: inside the conversation area, covers nothing, its art is decorative`, m.inPane && !m.clash && m.artHidden && m.headingInside && m.skyInside && m.composerInside && m.overflowX <= 0, JSON.stringify(m));
       await ctx.close();
     }
   } finally {
@@ -1865,16 +1866,17 @@ async function blogDiscovery(browser) {
     try {
       const { ctx, page, consoleErrors, external } = await openPage(browser, ctxOpts);
       await page.goto(base + "/");
-      await page.waitForSelector(".latest-posts a", { timeout: 8000 }).catch(() => {});
+      await page.waitForSelector(".edition a.article", { timeout: 8000 }).catch(() => {});
       await page.waitForTimeout(500); // the cards have eased in
-      const cards = await page.locator(".latest-posts a").count();
-      const read = await page.locator('a.read-blog[href="/b"]').count();
-      const order = await page.evaluate(() => { const b = [...document.querySelectorAll("a.btn")]; return b.map((a) => a.textContent.trim()); });
+      const cards = await page.locator(".edition a.article").count();
+      const read = await page.locator('a.blog-link[href="/b"]').count();
+      const signin = await page.locator('a.signin-action[href="/api/auth/google/start"]').count();
+      const order = await page.evaluate(() => { const b = [...document.querySelectorAll(".entry-main .signin-action, .entry-main .edition a.article")]; return b.map((a) => a.textContent.trim()); });
       const f = await fits(page, w);
-      check(`blog discovery sign-in, ${label} ${scheme}: three latest-post cards, the Read the blog button, the sign-in action first, and the page fits the device`,
-        cards === 3 && read === 1 && /Sign in/.test(order[0] || "") && f.widened <= 0 && f.overflowX <= 0, JSON.stringify({ cards, read, order, ...f }));
+      check(`blog discovery sign-in, ${label} ${scheme}: one latest-post card, the secondary Read the blog link, the sign-in action first, and the page fits the device`,
+        cards === 1 && read === 1 && signin === 1 && /Sign in/.test(order[0] || "") && f.widened <= 0 && f.overflowX <= 0, JSON.stringify({ cards, read, signin, order, ...f }));
       await page.screenshot({ path: path.join(outDir, `discovery-signin-${label}-${scheme}.png`) });
-      const href = await page.locator(".latest-posts a").first().getAttribute("href");
+      const href = await page.locator(".edition a.article").first().getAttribute("href");
       check(`blog discovery sign-in, ${label} ${scheme}: a card opens its post`, href === "/b/disc-1" || /^\/b\//.test(href || ""), String(href));
       check(`blog discovery sign-in, ${label} ${scheme}: no console error beyond the visitor's 401, no off-origin request`, only401(consoleErrors, 1).length === 0 && external.length === 0, consoleErrors.concat(external).join(" | "));
       await ctx.close();
@@ -1884,12 +1886,12 @@ async function blogDiscovery(browser) {
     try {
       const { ctx, page, consoleErrors, external } = await openPage(browser, ctxOpts);
       await page.goto(base + "/");
-      await page.waitForSelector(".latest-posts a", { timeout: 8000 }).catch(() => {});
-      const cards = await page.locator(".latest-posts a").count();
-      const read = await page.locator('a.read-blog[href="/b"]').count();
+      await page.waitForSelector(".edition a.article", { timeout: 8000 }).catch(() => {});
+      const cards = await page.locator(".edition a.article").count();
+      const read = await page.locator('a.blog-link[href="/b"]').count();
       const chatControls = await page.locator("textarea, .composer").count();
       const f = await fits(page, w);
-      check(`blog discovery waiting screen, ${label} ${scheme}: the cards and Read the blog show, there is no chat, the page fits`, cards === 3 && read === 1 && chatControls === 0 && f.widened <= 0 && f.overflowX <= 0, JSON.stringify({ cards, read, chatControls, ...f }));
+      check(`blog discovery waiting screen, ${label} ${scheme}: the card and Read the blog show, there is no chat, the page fits`, cards === 1 && read === 1 && chatControls === 0 && f.widened <= 0 && f.overflowX <= 0, JSON.stringify({ cards, read, chatControls, ...f }));
       await page.screenshot({ path: path.join(outDir, `discovery-waiting-${label}-${scheme}.png`) });
       check(`blog discovery waiting screen, ${label} ${scheme}: no console error or off-origin request`, consoleErrors.length === 0 && external.length === 0, consoleErrors.concat(external).join(" | "));
       await ctx.close();
@@ -1967,18 +1969,18 @@ async function blogDiscoveryShort(browser) {
       try {
         const { ctx, page, consoleErrors } = await openPage(browser, { viewport: { width: w, height: h }, ...(w < 700 ? { deviceScaleFactor: 2, isMobile: true, hasTouch: true } : {}) });
         await page.goto(base + "/");
-        await page.waitForSelector(".latest-posts a", { timeout: 8000 }).catch(() => {});
+        await page.waitForSelector(".edition a.article", { timeout: 8000 }).catch(() => {});
         await page.waitForTimeout(500);
         const m = await page.evaluate((devW) => {
-          const top = document.querySelector(".screen h1")?.getBoundingClientRect().top ?? -1;
-          const btn = document.querySelector("a.read-blog");
+          const top = document.querySelector(".entry h1")?.getBoundingClientRect().top ?? -1;
+          const btn = document.querySelector(".edition a.article");
           window.scrollTo(0, document.documentElement.scrollHeight);
           const b = btn ? btn.getBoundingClientRect() : { bottom: 99999 };
-          const cards = [...document.querySelectorAll(".latest-posts a")].map((a) => { const r = a.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth; });
+          const cards = [...document.querySelectorAll(".edition a.article")].map((a) => { const r = a.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth; });
           return { widened: innerWidth - devW, overflowX: document.documentElement.scrollWidth - document.documentElement.clientWidth, top, btnBottom: Math.round(b.bottom), vh: innerHeight, cardsInside: cards.every(Boolean), cards: cards.length };
         }, w);
         check(`blog discovery ${meState ? "waiting" : "sign-in"}, ${label} ${w}x${h}: nothing sideways, the top is not cut off, the last button can be scrolled to, every card is inside`,
-          m.widened <= 0 && m.overflowX <= 0 && m.top >= 0 && m.btnBottom <= m.vh && m.cardsInside && m.cards === 3, JSON.stringify(m));
+          m.widened <= 0 && m.overflowX <= 0 && m.top >= 0 && m.btnBottom <= m.vh && m.cardsInside && m.cards === 1, JSON.stringify(m));
         await page.screenshot({ path: path.join(outDir, `discovery-short-${meState ? "waiting" : "signin"}-${w}x${h}.png`), fullPage: true });
         await ctx.close();
       } finally { state.visitor = false; state.meState = "ACTIVE"; }

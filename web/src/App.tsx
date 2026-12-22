@@ -33,11 +33,11 @@ export function isKnownPath(p: string): boolean {
 // The server redirects a failed Google sign-in to /error?code=login_failed.
 const loginFailed = () => window.location.pathname === "/error" && new URLSearchParams(window.location.search).get("code") === "login_failed";
 
-function viewOf(s: Session, knownPath = true): View | null {
+function viewOf(s: Session, knownPath = true): View {
   if (!knownPath && s.kind !== "loading") return { screen: "not-found" };
   switch (s.kind) {
     case "loading":
-      return null;
+      return { screen: "loading" };
     case "anonymous":
       return s.loginFailed ? { screen: "login-failed" } : { screen: "login" };
     case "account":
@@ -79,6 +79,8 @@ export function App() {
   const [session, setSession] = useState<Session>({ kind: "loading" });
   const [signOutBusy, setSignOutBusy] = useState(false);
   const [signOutMessage, setSignOutMessage] = useState("");
+  const [expired, setExpired] = useState(false);
+  const wasActive = useRef(false);
   const [refreshing, setRefreshing] = useState(false);
   const refreshCtl = useRef<AbortController | null>(null);
   const signOutPending = useRef(false);
@@ -122,6 +124,14 @@ export function App() {
     refreshCtl.current = ctl;
     return loadSession(failed, ctl.signal).then((s) => {
       if (ctl.signal.aborted) return false;
+      if (s.kind === "anonymous" && wasActive.current) setExpired(true);
+      else if (s.kind === "account" && s.account.state === "ACTIVE") {
+        wasActive.current = true;
+        setExpired(false);
+      } else if (s.kind !== "anonymous") {
+        wasActive.current = false;
+        setExpired(false);
+      }
       setSession(s);
       return true;
     });
@@ -138,6 +148,7 @@ export function App() {
 
   const known = isKnownPath(path);
   const view = viewOf(session, known);
+  const shown: View = session.kind === "anonymous" && expired ? { screen: "expired" } : view;
 
   // Only a literal true signs out everywhere: screens that hand this straight to onClick pass a click event, which
   // must mean a plain sign-out.
@@ -152,7 +163,14 @@ export function App() {
       signOutPending.current = false;
       setSignOutBusy(false);
       setSignOutMessage(signOutWords(r, all));
-      if (r !== "failed") setSession({ kind: "anonymous", loginFailed: false });
+      if (r !== "failed") {
+        if (r === "expired") setExpired(true);
+        else {
+          setExpired(false);
+          wasActive.current = false;
+        }
+        setSession({ kind: "anonymous", loginFailed: false });
+      }
     });
   };
 
@@ -175,10 +193,14 @@ export function App() {
 
   useEffect(() => {
     // An active account's screens (chat, blog, admin) name their own tab; only the account states are named here.
-    if (view && !(session.kind === "account" && session.account.state === "ACTIVE")) document.title = documentTitle(view);
-  }, [view, session]);
+    if (view.screen !== "account" || session.kind !== "account" || session.account.state !== "ACTIVE") document.title = documentTitle(shown);
+  }, [shown, session]);
 
-  if (!view || (active && deepLink === undefined)) return <main className="screen" aria-busy="true"><p>Loading…</p></main>;
+  const loadingScreen = (
+    <Screen view={{ screen: "loading" }} refreshing={refreshing} signOutBusy={signOutBusy} signOutMessage={signOutMessage} onRefresh={() => {}} onSignOut={onSignOut} />
+  );
+  if (active && deepLink === undefined) return loadingScreen;
+  if (view.screen === "loading") return loadingScreen;
   if (session.kind === "account" && session.account.state === "ACTIVE" && known) {
     if (isAdminPath(path)) {
       const route = parseAdminPath(path);
@@ -195,7 +217,7 @@ export function App() {
   }
   return (
     <Screen
-      view={view}
+      view={shown}
       refreshing={refreshing}
       signOutBusy={signOutBusy}
       signOutMessage={signOutMessage}

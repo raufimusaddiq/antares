@@ -1,13 +1,17 @@
 import type { Account, AccountState } from "./api";
 import { LOGIN_URL } from "./api";
-import { LatestPosts, ReadTheBlog } from "./blog/LatestPosts";
+import { AntaresMark } from "./brand/AntaresMark";
+import { AntaresSky } from "./brand/AntaresSky";
+import { LatestPosts } from "./blog/LatestPosts";
 import { formatDay } from "./format";
 
 /** What a screen shows. Pure data in, markup out: no fetching here. */
 export type View =
+  | { screen: "loading" }
   | { screen: "not-found" }
   | { screen: "login" }
   | { screen: "login-failed" }
+  | { screen: "expired" }
   | { screen: "unreachable" }
   | { screen: "account"; account: Account };
 
@@ -31,12 +35,14 @@ interface Copy {
   refresh?: boolean;
 }
 
+const LOGIN_ERROR =
+  "Sign-in did not complete. Google sign-in could not be verified, so you have not been signed in. Nothing was changed on your account. Try signing in again.";
+
 const COPY: Record<AccountState, Copy> = {
   PENDING: {
     title: "Waiting for approval",
-    heading: "Waiting for administrator approval",
-    message: "Your account has been created, but nobody has approved it yet, so chat is not available.",
-    next: "You do not need to do anything else. Ask the person who runs this service to approve you, then refresh this page.",
+    heading: "Waiting for approval",
+    message: "Ask an administrator to approve your account.",
     refresh: true,
   },
   REJECTED: {
@@ -76,6 +82,8 @@ const COPY: Record<AccountState, Copy> = {
 
 function copyFor(view: View): Copy {
   switch (view.screen) {
+    case "loading":
+      return { title: "Loading", heading: "Loading…", message: "" };
     case "not-found":
       return {
         title: "Page not found",
@@ -84,18 +92,11 @@ function copyFor(view: View): Copy {
         next: "Go back, or open Antares from the address above.",
       };
     case "login":
-      return {
-        title: "Sign in",
-        heading: "Sign in to Antares",
-        message: "Access is by invitation: after you sign in, an administrator has to approve your account before you can chat.",
-      };
+      return { title: "Sign in", heading: "Sign in to Antares", message: "" };
     case "login-failed":
-      return {
-        title: "Something went wrong",
-        heading: "Sign-in did not complete",
-        message: "Google sign-in could not be verified, so you have not been signed in. Nothing was changed on your account.",
-        next: "Go back and try signing in again.",
-      };
+      return { title: "Something went wrong", heading: "Sign in to Antares", message: "" };
+    case "expired":
+      return { title: "Session expired", heading: "Sign in to Antares", message: "" };
     case "unreachable":
       return {
         title: "Something went wrong",
@@ -109,73 +110,104 @@ function copyFor(view: View): Copy {
   }
 }
 
+function GoogleMark() {
+  return (
+    <span className="g" aria-hidden="true">
+      <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+        <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92a5.06 5.06 0 0 1-2.21 3.32v2.77h3.58c2.09-1.92 3.27-4.75 3.27-8.1Z" />
+        <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.58-2.77c-.98.66-2.23 1.05-3.7 1.05-2.86 0-5.29-1.93-6.16-4.53h-3.7v2.84A11 11 0 0 0 12 23Z" />
+        <path fill="#FBBC05" d="M5.84 14.09A6.6 6.6 0 0 1 5.5 12c0-.73.13-1.44.34-2.09V7.07h-3.7A11 11 0 0 0 1 12c0 1.77.42 3.44 1.14 4.93Z" />
+        <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.2 1.64l3.14-3.15A10.52 10.52 0 0 0 12 1a11 11 0 0 0-9.86 6.07l3.7 2.84C6.71 7.31 9.14 5.38 12 5.38Z" />
+      </svg>
+    </span>
+  );
+}
+
 export function Screen({ view, onRefresh, onSignOut, signOutMessage = "", refreshing = false, signOutBusy = false }: Props) {
   const c = copyFor(view);
   const account = view.screen === "account" ? view.account : null;
-  const showLogin = view.screen === "login" || view.screen === "login-failed";
+  const loginLike = view.screen === "login" || view.screen === "login-failed" || view.screen === "expired";
   // The public blog is open to everyone, so every screen a person can land on while not (yet) approved offers it: the sign-in page and the
   // waiting, refused and suspended screens. Not the screens that mean "the service is broken": there is nothing to read from them.
-  const blog = showLogin || (account !== null && ["PENDING", "REJECTED", "SUSPENDED"].includes(account.state));
+  const blog = loginLike || (account !== null && ["PENDING", "REJECTED", "SUSPENDED"].includes(account.state));
+  const alert =
+    view.screen === "login-failed"
+      ? LOGIN_ERROR
+      : view.screen === "expired"
+        ? ["Session expired. Sign in again.", signOutMessage].filter(Boolean).join(" ")
+        : signOutMessage;
+  const identity = account
+    ? `Signed in as ${account.displayName ? `${account.displayName} · ` : ""}${account.email}${account.requestedAt ? ` · Requested ${formatDay(account.requestedAt)}` : ""}`
+    : "";
+  const loading = view.screen === "loading";
   return (
-    <main className="screen">
-      <h1>{c.heading}</h1>
-      <p>{c.message}</p>
-      {account && (
-        <dl>
-          <dt>Signed in as</dt>
-          <dd>
-            {account.displayName ? `${account.displayName} · ` : ""}
-            {account.email}
-          </dd>
-          {account.requestedAt && (
+    <div className="entry">
+      <header className="site-head">
+        <span className="brand">
+          <span className="brandmark">
+            <AntaresMark />
+          </span>
+          Antares
+        </span>
+        {blog && (
+          <a className="blog-link" href="/b">
+            <svg className="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
+              <path d="M2.5 4.5h6a3.5 3.5 0 0 1 3.5 3.5v12a2.5 2.5 0 0 0-2.5-2.5h-7zM21.5 4.5h-6A3.5 3.5 0 0 0 12 8v12a2.5 2.5 0 0 1 2.5-2.5h7z" />
+            </svg>
+            Read the blog
+          </a>
+        )}
+      </header>
+      <main className="entry-main" aria-busy={loading || undefined}>
+        <div className={account?.state === "PENDING" ? "welcome waiting" : "welcome"}>
+          {!loading && <AntaresSky className="sky" />}
+          <h1>{c.heading}</h1>
+          {loading ? null : loginLike ? (
+            <p className="intro">
+              Private AI chat. <span>New accounts need approval.</span>
+            </p>
+          ) : (
+            <p className="intro">{c.message}</p>
+          )}
+          {!loading && !loginLike && c.next && <p className="identity">{c.next}</p>}
+          {loginLike && (
             <>
-              <dt>Requested</dt>
-              <dd>{formatDay(account.requestedAt)}</dd>
+              <a className="signin-action" href={LOGIN_URL}>
+                <GoogleMark />
+                Sign in with Google
+              </a>
+              <p className="privacy">Google shares your name, email and photo.</p>
             </>
           )}
-        </dl>
-      )}
-      {c.next && <p>{c.next}</p>}
-      {showLogin && (
-        <>
-          <a className="btn" href={LOGIN_URL}>
-            Sign in with Google
-          </a>
-          {view.screen === "login" && (
-            <p>
-              <small>
-                Antares uses Google only to confirm who you are. It receives your name, email address and picture. There is no
-                password.
-              </small>
+          {!loading && !loginLike && (c.refresh || account || view.screen === "not-found") && (
+            <div className="wait-actions">
+              {view.screen === "not-found" && (
+                <a className="signin-action" href="/">
+                  Go to Antares
+                </a>
+              )}
+              {c.refresh && (
+                <button type="button" className="signin-action" data-icon="regenerate" onClick={onRefresh} disabled={refreshing} aria-busy={refreshing || undefined}>
+                  {refreshing ? "Refreshing…" : "Refresh"}
+                </button>
+              )}
+              {account && (
+                <button type="button" className="blog-link" onClick={onSignOut} disabled={signOutBusy} aria-busy={signOutBusy || undefined}>
+                  {signOutBusy ? "Signing out…" : "Sign out"}
+                </button>
+              )}
+            </div>
+          )}
+          {!loading && account && <p className="identity">{identity}</p>}
+          {alert && (
+            <p className="entry-alert" role="alert">
+              {alert}
             </p>
           )}
-        </>
-      )}
-      {view.screen === "not-found" && (
-        <p>
-          <a className="btn" href="/">
-            Go to Antares
-          </a>
-        </p>
-      )}
-      {c.refresh && (
-        <button type="button" className="quiet" data-icon="regenerate" onClick={onRefresh} disabled={refreshing} aria-busy={refreshing || undefined}>
-          {refreshing ? "Refreshing…" : "Refresh"}
-        </button>
-      )}
-      {blog && (
-        <div className="blog-entry">
-          <LatestPosts />
-          <ReadTheBlog />
         </div>
-      )}
-      {account && (
-        <button type="button" className="quiet" data-icon="logout" onClick={onSignOut} disabled={signOutBusy} aria-busy={signOutBusy || undefined}>
-          {signOutBusy ? "Signing out…" : "Sign out"}
-        </button>
-      )}
-      {signOutMessage && <p role="alert">{signOutMessage}</p>}
-    </main>
+        {blog && <LatestPosts />}
+      </main>
+    </div>
   );
 }
 

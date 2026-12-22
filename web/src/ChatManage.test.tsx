@@ -443,6 +443,7 @@ describe("the page names itself", () => {
 
   it("names a new chat before it has a title", async () => {
     await mount([]);
-    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("New conversation");
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("What can I help with?");
   });
 });

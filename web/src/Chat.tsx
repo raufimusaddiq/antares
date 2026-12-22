@@ -68,6 +68,7 @@ import { VirtualList } from "./VirtualList";
 import { EVENT_NAMES, describeFolded, describeTool, isTerminal, newRun, parseEvent, reduce, runNotice, runStatus, type LiveRun, type RunEvent } from "./runState";
 import { RunStatus } from "./RunStatus";
 import { AntaresMark } from "./brand/AntaresMark";
+import { AntaresSky } from "./brand/AntaresSky";
 import { Recorder } from "./Recorder";
 import { watchKeyboard } from "./keyboard";
 import { Dictation } from "./Dictation";
@@ -1754,6 +1755,205 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
   const hardText = usage ? describeHardLimits(usage) : "";
   const usageSummary = hardText || (usage?.spending?.warnings.length ? `Spending warning: ${usage.spending.warnings.join(" and ")} limit reached` : "Usage details and limits");
   const limitNotice = usage ? describeLimitNotice(usage) : "";
+  const extrasPanel = (
+          <div id="chat-extras" ref={extrasRef} className={moreOpen ? "extras open" : "extras"}>
+            <div className="chat-actions-slot" ref={setActionsSlot} />
+            {current !== null && <ExportChat chatId={current} title={chats.find((c) => c.id === current)?.title ?? openTitle.current} />}
+            {current !== null && <ShareChat chatId={current} />}
+            {current !== null && <ChatNotesPanel chatId={current} />}
+            {(usage || usageErr) && (
+              <details ref={usageDetailsRef} className="usage">
+                <summary>{usageSummary}</summary>
+                {usageErr && (
+                  <p role="alert">
+                    {usageErr.afterWrite ? "Saved, but usage could not be read back" : "Could not read usage"}: {usageErr.message}{" "}
+                    <button type="button" className="quiet" disabled={usageBusy} onClick={() => void loadUsage(usageErr.afterWrite)}>
+                      {usageBusy ? "Reading…" : "Try again"}
+                    </button>
+                  </p>
+                )}
+                {usage && (
+                  <>
+                    <ul>
+                      {[...describeUsage(usage), ...(usage.spending ? describeSpending(usage.spending) : [])].map((l) => (
+                        <li key={l}>{l}</li>
+                      ))}
+                    </ul>
+                    <UsageMeters usage={usage} />
+                    {usage.turns.length > 0 && (
+                      <details>
+                        <summary>Per reply{usage.turnsTruncated ? " (newest 100)" : ""}</summary>
+                        <ul>
+                          {describeTurns(usage).map((l) => (
+                            <li key={l}>{l}</li>
+                          ))}
+                        </ul>
+                      </details>
+                    )}
+                    <BudgetForm limit={usage.budget.limit} onSaved={() => loadUsage(true)} />
+                    {usage.spending && <SpendingForm spending={usage.spending} onSaved={() => loadUsage(true)} />}
+                  </>
+                )}
+              </details>
+            )}
+            {/* A new, still blank chat is real and listed: its toggle shows, so the first message can ask for visuals. */}
+            {current ? (
+              <OpenChatVisualize
+                chat={activeChatSummary}
+                busy={vizBusy}
+                error={moreOpen ? vizError : ""}
+                onToggle={toggleVisualize}
+              />
+            ) : (
+              // No chat exists yet: the choice is held here and saved into the chat the first message creates.
+              <label className="visualize-toggle">
+                <input type="checkbox" checked={draftVisualize} onChange={(e) => setDraftVisualize(e.target.checked)} />{" "}
+                Visualize: charts, tables and cards in replies (this chat, from its first message)
+              </label>
+            )}
+            <div className="extras-row" role="group" aria-label="Voice">
+              <Dictation onText={(t) => onDraft(draft.trim() === "" ? t : `${draft.replace(/\s*$/, "")} ${t}`)} />
+              <Recorder />
+            </div>
+            <Templates own={ownTemplates} onChange={setOwnTemplates} />
+            <p className="label extras-foot" data-policy="drafts">
+              Unsent text is kept on this device until you sign out or your session ends, and text older than 7 days is cleared the next time you open Antares. Your account keeps a copy for your other devices.
+            </p>
+          </div>
+  );
+  const composer = (
+          <Composer
+            value={draft}
+            busy={busy}
+            onChange={onDraft}
+            onSubmit={onSubmit}
+            queue={busy && current && run !== null && !isTerminal(run.phase) ? { failure: queueFailure, onQueue } : undefined}
+            steer={canSteer || steerShown ? { available: canSteer, note: steerShown ? steer.note : null, failure: steerShown ? steer.failure : "", onSteer } : undefined}
+            templates={mergeTemplates(ownTemplates)}
+            visualize={
+              current
+                ? activeChatSummary
+                  ? { on: activeChatSummary.visualize, busy: vizBusy, onToggle: toggleQuickVisualize }
+                  : undefined
+                : { on: draftVisualize, onToggle: toggleQuickVisualize }
+            }
+            toolsLeft={
+              <button ref={extrasToggleRef} type="button" className="quiet extras-toggle" data-icon="chevron" aria-expanded={moreOpen} aria-controls="chat-extras" onClick={toggleExtras}>
+                Options
+              </button>
+            }
+            toolsRight={
+              offers(inventory, "models") ? (
+                <ModelPicker
+                  chatId={current}
+                  disabled={busy}
+                  draftChoice={draftModel}
+                  onDraftChange={setDraftModel}
+                  reloadTick={modelReloadTick}
+                  onChanged={() => setModelTick((n) => n + 1)}
+                />
+              ) : undefined
+            }
+            images={{
+              available: imageInput?.available === true,
+              reason: imageInput ? imageInput.reason : current ? "CATALOGUE_UNAVAILABLE" : "NO_CHAT",
+              items: att.items,
+              notice: att.notice,
+              pending: att.pending,
+              onFiles: att.add,
+              onRemove: att.remove,
+              onRetry: att.retry,
+            }}
+          />
+  );
+  const startersList = (
+        <ul className="starters" aria-label={ownTemplates.length > 0 ? "Your templates" : "Starter prompts"}>
+          {(ownTemplates.length > 0
+            ? ownTemplates.map((t) => ({ id: t.id, name: t.name, body: t.body }))
+            : [
+                { id: "s-compare", name: "Compare technical options", body: "Compare the trade-offs, performance, and cost of " },
+                { id: "s-draft", name: "Draft & tighten writing", body: "Tighten and improve the clarity of this draft:\n\n" },
+                { id: "s-debug", name: "Debug code or SQL", body: "Help me find and fix the bug in this code:\n\n" },
+                { id: "s-viz", name: "Summarize & visualize data", body: "Summarize the key findings and show a clear comparison table:\n\n" },
+              ]
+          ).map((t) => (
+            <li key={t.id}>
+              <button type="button" className="quiet" onClick={() => reuseText(t.body)}>
+                {t.name}
+              </button>
+            </li>
+          ))}
+        </ul>
+  );
+  const limitMeta = (
+    <>
+          {limitNotice && (
+            <p className="limit-notice" role="status">
+              {limitNotice}
+            </p>
+          )}
+          {(usage || (current && inventoryFailed)) && (
+            <div className="composer-meta">
+              {current && inventoryFailed && (
+                <p role="status">
+                  Could not check which models are available.{" "}
+                  <button type="button" onClick={() => setInventoryTick((n) => n + 1)}>Retry model check</button>
+                </p>
+              )}
+              {usage && (
+                <button type="button" className="quiet" data-chip="usage" title={GLANCE_TITLE} aria-controls="chat-extras" aria-expanded={moreOpen} onClick={() => setMoreOpen((o) => !o)}>
+                  {describeGlance(usage)}
+                </button>
+              )}
+            </div>
+          )}
+    </>
+  );
+  const transcriptBlock = (
+    <>
+          <ReplyContext.Provider value={addToDraft}>
+          <Transcript
+            key={current ?? "new"}
+            chatId={current ?? undefined}
+            onReuse={reuseText}
+            turns={turns}
+            pending={pending}
+            run={run}
+            promptTick={promptTick}
+            queue={current !== null ? <QueuePanel chatId={current} busy={busy} tick={queueTick} onSent={onQueueSent} onQueue={(q) => (queueRef.current = q)} /> : undefined}
+            hasMore={cursor !== ""}
+            loadingMore={loadingOlder}
+            olderError={olderError}
+            onLoadMore={() => void loadOlder()}
+            focusNonce={focus?.nonce ?? 0}
+            jumpSlot={jumpSlot}
+            focusSeq={focus && focus.chat === current && reachOf(turns, cursor, focus.seq) === "held" ? focus.seq : null}
+            onCancel={onCancel}
+            onRetry={() => {
+              // Text and images come from the same turn of this chat (see retry.ts); never from state left by another send.
+              const plan = planRetry(turns);
+              if (plan.kind === "send") void submit(plan.text, newIdempotencyKey(), NO_HOLD, plan.images); // a re-ask of an earlier message, not the draft
+              else if (plan.kind === "redraft") {
+                onDraft(draft.trim() === "" ? plan.text : `${draft.replace(/\s*$/, "")}\n\n${plan.text}`);
+                setBanner(plan.why);
+              }
+            }}
+            onReconnect={() => {
+              if (run && current) {
+                attempts.current = 0;
+                attach(run.runId, current);
+              }
+            }}
+            onResend={() => {
+              if (!pending) return;
+              // A resend gets its own hold on the same draft (the first was released when the send was refused).
+              void submit(pending.input, pending.key, pending.hold.again(), pending.images ?? []);
+            }}
+          />
+          </ReplyContext.Provider>
+          <span className="jump-slot" ref={setJumpSlot} />
+    </>
+  );
   return (
     <div
       ref={appRef}
@@ -1891,7 +2091,7 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
           }
         />
       </nav>
-      <main className={empty ? "pane empty" : "pane"} inert={drawerOpen}>
+      <main className={empty ? "pane empty chat-home" : "pane"} inert={drawerOpen}>
         <div className="chat-topbar">
           <div className="chat-topbar-left">
             <button
@@ -1924,7 +2124,11 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
                 </svg>
               </button>
             )}
-            <h1 className="chat-topbar-title">{currentTitle}</h1>
+            {empty ? (
+              <span className="chat-topbar-title">{currentTitle}</span>
+            ) : (
+              <h1 className="chat-topbar-title">{currentTitle}</h1>
+            )}
           </div>
           <div className="chat-topbar-actions">
             <span className="chat-topbar-status" aria-hidden="true" data-phase={run?.phase ?? "idle"}>
@@ -1953,200 +2157,20 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
             History unavailable: {turnsError}
           </p>
         )}
-        {empty && (
-          <div className="hero">
-            <span className="hero-tag" aria-hidden="true">
-              <AntaresMark size={24} />
-            </span>
-            <h2 className="hero-title">What can I help you with?</h2>
-            <ul className="starters" aria-label={ownTemplates.length > 0 ? "Your templates" : "Starter prompts"}>
-              {(ownTemplates.length > 0
-                ? ownTemplates.map((t) => ({ id: t.id, name: t.name, body: t.body }))
-                : [
-                    { id: "s-compare", name: "Compare technical options", body: "Compare the trade-offs, performance, and cost of " },
-                    { id: "s-draft", name: "Draft & tighten writing", body: "Tighten and improve the clarity of this draft:\n\n" },
-                    { id: "s-debug", name: "Debug code or SQL", body: "Help me find and fix the bug in this code:\n\n" },
-                    { id: "s-viz", name: "Summarize & visualize data", body: "Summarize the key findings and show a clear comparison table:\n\n" },
-                  ]
-              ).map((t) => (
-                <li key={t.id}>
-                  <button type="button" className="quiet" onClick={() => reuseText(t.body)}>
-                    {t.name}
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </div>
-        )}
-        <ReplyContext.Provider value={addToDraft}>
-        <Transcript
-          key={current ?? "new"}
-          chatId={current ?? undefined}
-          onReuse={reuseText}
-          turns={turns}
-          pending={pending}
-          run={run}
-          promptTick={promptTick}
-          queue={current !== null ? <QueuePanel chatId={current} busy={busy} tick={queueTick} onSent={onQueueSent} onQueue={(q) => (queueRef.current = q)} /> : undefined}
-          hasMore={cursor !== ""}
-          loadingMore={loadingOlder}
-          olderError={olderError}
-          onLoadMore={() => void loadOlder()}
-          focusNonce={focus?.nonce ?? 0}
-          jumpSlot={jumpSlot}
-          focusSeq={focus && focus.chat === current && reachOf(turns, cursor, focus.seq) === "held" ? focus.seq : null}
-          onCancel={onCancel}
-          onRetry={() => {
-            // Text and images come from the same turn of this chat (see retry.ts); never from state left by another send.
-            const plan = planRetry(turns);
-            if (plan.kind === "send") void submit(plan.text, newIdempotencyKey(), NO_HOLD, plan.images); // a re-ask of an earlier message, not the draft
-            else if (plan.kind === "redraft") {
-              onDraft(draft.trim() === "" ? plan.text : `${draft.replace(/\s*$/, "")}\n\n${plan.text}`);
-              setBanner(plan.why);
-            }
-          }}
-          onReconnect={() => {
-            if (run && current) {
-              attempts.current = 0;
-              attach(run.runId, current);
-            }
-          }}
-          onResend={() => {
-            if (!pending) return;
-            // A resend gets its own hold on the same draft (the first was released when the send was refused).
-            void submit(pending.input, pending.key, pending.hold.again(), pending.images ?? []);
-          }}
-        />
-        </ReplyContext.Provider>
-        <span className="jump-slot" ref={setJumpSlot} />
-        <div id="chat-extras" ref={extrasRef} className={moreOpen ? "extras open" : "extras"}>
-          <div className="chat-actions-slot" ref={setActionsSlot} />
-          {current !== null && <ExportChat chatId={current} title={chats.find((c) => c.id === current)?.title ?? openTitle.current} />}
-          {current !== null && <ShareChat chatId={current} />}
-          {current !== null && <ChatNotesPanel chatId={current} />}
-          {(usage || usageErr) && (
-            <details ref={usageDetailsRef} className="usage">
-              <summary>{usageSummary}</summary>
-              {usageErr && (
-                <p role="alert">
-                  {usageErr.afterWrite ? "Saved, but usage could not be read back" : "Could not read usage"}: {usageErr.message}{" "}
-                  <button type="button" className="quiet" disabled={usageBusy} onClick={() => void loadUsage(usageErr.afterWrite)}>
-                    {usageBusy ? "Reading…" : "Try again"}
-                  </button>
-                </p>
-              )}
-              {usage && (
-                <>
-                  <ul>
-                    {[...describeUsage(usage), ...(usage.spending ? describeSpending(usage.spending) : [])].map((l) => (
-                      <li key={l}>{l}</li>
-                    ))}
-                  </ul>
-                  <UsageMeters usage={usage} />
-                  {usage.turns.length > 0 && (
-                    <details>
-                      <summary>Per reply{usage.turnsTruncated ? " (newest 100)" : ""}</summary>
-                      <ul>
-                        {describeTurns(usage).map((l) => (
-                          <li key={l}>{l}</li>
-                        ))}
-                      </ul>
-                    </details>
-                  )}
-                  <BudgetForm limit={usage.budget.limit} onSaved={() => loadUsage(true)} />
-                  {usage.spending && <SpendingForm spending={usage.spending} onSaved={() => loadUsage(true)} />}
-                </>
-              )}
-            </details>
+        <div className={empty ? "write" : "conversation"}>
+          {empty && (
+            <>
+              <AntaresSky className="sky" />
+              <h1>What can I help with?</h1>
+            </>
           )}
-          {/* A new, still blank chat is real and listed: its toggle shows, so the first message can ask for visuals. */}
-          {current ? (
-            <OpenChatVisualize
-              chat={activeChatSummary}
-              busy={vizBusy}
-              error={moreOpen ? vizError : ""}
-              onToggle={toggleVisualize}
-            />
-          ) : (
-            // No chat exists yet: the choice is held here and saved into the chat the first message creates.
-            <label className="visualize-toggle">
-              <input type="checkbox" checked={draftVisualize} onChange={(e) => setDraftVisualize(e.target.checked)} />{" "}
-              Visualize: charts, tables and cards in replies (this chat, from its first message)
-            </label>
-          )}
-          <div className="extras-row" role="group" aria-label="Voice">
-            <Dictation onText={(t) => onDraft(draft.trim() === "" ? t : `${draft.replace(/\s*$/, "")} ${t}`)} />
-            <Recorder />
-          </div>
-          <Templates own={ownTemplates} onChange={setOwnTemplates} />
-          <p className="label extras-foot" data-policy="drafts">
-            Unsent text is kept on this device until you sign out or your session ends, and text older than 7 days is cleared the next time you open Antares. Your account keeps a copy for your other devices.
-          </p>
+          {!empty && transcriptBlock}
+          {extrasPanel}
+          <DraftNotice sync={sync} />
+          {composer}
+          {empty && startersList}
+          {limitMeta}
         </div>
-        <DraftNotice sync={sync} />
-        <Composer
-          value={draft}
-          busy={busy}
-          onChange={onDraft}
-          onSubmit={onSubmit}
-          queue={busy && current && run !== null && !isTerminal(run.phase) ? { failure: queueFailure, onQueue } : undefined}
-          steer={canSteer || steerShown ? { available: canSteer, note: steerShown ? steer.note : null, failure: steerShown ? steer.failure : "", onSteer } : undefined}
-          templates={mergeTemplates(ownTemplates)}
-          visualize={
-            current
-              ? activeChatSummary
-                ? { on: activeChatSummary.visualize, busy: vizBusy, onToggle: toggleQuickVisualize }
-                : undefined
-              : { on: draftVisualize, onToggle: toggleQuickVisualize }
-          }
-          toolsLeft={
-            <button ref={extrasToggleRef} type="button" className="quiet extras-toggle" data-icon="chevron" aria-expanded={moreOpen} aria-controls="chat-extras" onClick={toggleExtras}>
-              Options
-            </button>
-          }
-          toolsRight={
-            offers(inventory, "models") ? (
-              <ModelPicker
-                chatId={current}
-                disabled={busy}
-                draftChoice={draftModel}
-                onDraftChange={setDraftModel}
-                reloadTick={modelReloadTick}
-                onChanged={() => setModelTick((n) => n + 1)}
-              />
-            ) : undefined
-          }
-          images={{
-            available: imageInput?.available === true,
-            reason: imageInput ? imageInput.reason : current ? "CATALOGUE_UNAVAILABLE" : "NO_CHAT",
-            items: att.items,
-            notice: att.notice,
-            pending: att.pending,
-            onFiles: att.add,
-            onRemove: att.remove,
-            onRetry: att.retry,
-          }}
-        />
-        {limitNotice && (
-          <p className="limit-notice" role="status">
-            {limitNotice}
-          </p>
-        )}
-        {(usage || (current && inventoryFailed)) && (
-          <div className="composer-meta">
-            {current && inventoryFailed && (
-              <p role="status">
-                Could not check which models are available.{" "}
-                <button type="button" onClick={() => setInventoryTick((n) => n + 1)}>Retry model check</button>
-              </p>
-            )}
-            {usage && (
-              <button type="button" className="quiet" data-chip="usage" title={GLANCE_TITLE} aria-controls="chat-extras" aria-expanded={moreOpen} onClick={() => setMoreOpen((o) => !o)}>
-                {describeGlance(usage)}
-              </button>
-            )}
-          </div>
-        )}
       </main>
     </div>
   );

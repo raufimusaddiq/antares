@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 // the same tokens in both themes, and the contrast the contract promises. jsdom applies no CSS, so layout and occlusion are
 // measured in a real browser (scripts/browser-check.mjs); this file pins what a text file can prove.
 const css = readFileSync(join(__dirname, "styles.css"), "utf8");
+const entry = readFileSync(join(__dirname, "entry.css"), "utf8");
 const pub = join(__dirname, "..", "public");
 
 function block(header: string): string {
@@ -357,6 +358,23 @@ describe("shared controls, fields and motion", () => {
     for (const header of [".quota-title {", ".side li.side-group {", ".admin-table thead th {", ".stat-tile dt {", ".chip {", ".codehead .label {", ".blog-brand .label {", ".suggestion-old .label, .suggestion-new .label {"]) {
       expect(block(header), header).not.toMatch(/text-transform:\s*uppercase/);
     }
+  });
+});
+
+describe("first-impression entry styles (J)", () => {
+  const rules = entry.replace(/\/\*[\s\S]*?\*\//g, "");
+  it("imports after styles.css and only paints the entry frame", () => {
+    const main = readFileSync(join(__dirname, "main.tsx"), "utf8");
+    expect(main.indexOf('import "./styles.css"')).toBeGreaterThan(-1);
+    expect(main.indexOf('import "./entry.css"')).toBeGreaterThan(main.indexOf('import "./styles.css"'));
+    expect(rules).not.toMatch(/chat-home-mobile/);
+    expect(rules).not.toMatch(/linear-gradient|radial-gradient|backdrop-filter/);
+  });
+  it("uses rem for type and control heights so the text-size setting scales it", () => {
+    const decls = rules.replace(/@[a-z-]+[^{]*\{/gi, "");
+    for (const m of decls.matchAll(/font-size:\s*([^;]+);/g)) expect(m[1], m[0]).not.toMatch(/\dpx/);
+    for (const m of decls.matchAll(/(?:min-height|height):\s*([^;]+);/g)) expect(m[1], m[0]).not.toMatch(/\dpx/);
+    for (const m of decls.matchAll(/line-height:\s*([^;]+);/g)) expect(m[1], m[0]).not.toMatch(/\d(?:px|rem|em|%)/);
   });
 });
 
