@@ -2157,6 +2157,188 @@ async function runtimeUpdate(browser) {
   }
 }
 
+
+// ONLY=visual-fixes: final visual check items 9, 10, 11 (and the empty-home starters/header polish).
+async function visualFixes(browser) {
+  state.emptyList = true;
+  state.models = true;
+  try {
+    for (const v of [
+      { name: "390", w: 390, h: 844, big: false },
+      { name: "390-125", w: 390, h: 844, big: true },
+      { name: "320", w: 320, h: 420, big: false },
+      { name: "320-125", w: 320, h: 420, big: true },
+      { name: "390x520", w: 390, h: 520, big: false },
+      { name: "568x320", w: 568, h: 320, big: false },
+      { name: "568x320-125", w: 568, h: 320, big: true },
+    ]) {
+      const { ctx, page, consoleErrors } = await openPage(browser, { viewport: { width: v.w, height: v.h }, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+      await page.goto(base + "/");
+      await page.waitForSelector(".chat-home .write .composer", { timeout: 8000 });
+      await page.waitForFunction(() => /Default/.test(document.querySelector(".composer-bar .model-picker > summary")?.textContent ?? ""), null, { timeout: 5000 }).catch(() => {});
+      if (v.big) await page.evaluate(() => document.documentElement.setAttribute("data-text", "larger"));
+      await page.waitForTimeout(150);
+      const m = await page.evaluate(() => {
+        const box = (sel) => { const e = document.querySelector(sel); if (!e) return null; const r = e.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, width: r.width, height: r.height }; };
+        const vis = (sel) => { const e = document.querySelector(sel); if (!e) return null; const s = getComputedStyle(e); const r = e.getBoundingClientRect(); return { display: s.display, w: r.width, h: r.height }; };
+        const rectOf = (e) => { const r = e.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, width: r.width, height: r.height }; };
+        const bar = [...document.querySelectorAll(".composer-bar button:not([hidden]), .composer-bar summary")].filter((e) => getComputedStyle(e).display !== "none").map((e) => ({ text: (e.getAttribute("aria-label") || e.textContent || "").trim().replace(/\s+/g, " "), ...rectOf(e) }));
+        const summary = document.querySelector(".composer-bar .model-picker > summary");
+        const choice = summary?.querySelector(".model-choice");
+        const prefix = summary?.querySelector(".model-prefix");
+        const submit = document.querySelector('.composer-bar button[type="submit"]');
+        const composer = document.querySelector(".composer-bar")?.closest(".composer");
+        const text = document.querySelector(".composer textarea");
+        const title = document.querySelector(".chat-topbar-title");
+        const status = document.querySelector(".chat-topbar-status");
+        const chatsBtn = document.querySelector(".chat-topbar .mobile-drawer-open");
+        const newBtn = document.querySelector(".chat-topbar .mobile-new-chat");
+        const h1 = document.querySelector(".chat-home .write h1");
+        return {
+          bar, bodyW: document.documentElement.scrollWidth, vw: innerWidth,
+          summary: summary ? rectOf(summary) : null,
+          choice: choice ? rectOf(choice) : null,
+          prefix: prefix ? rectOf(prefix) : null,
+          submit: submit ? rectOf(submit) : null,
+          composer: composer ? rectOf(composer) : null,
+          textarea: text ? rectOf(text) : null,
+          title: title ? { text: title.textContent, ...rectOf(title) } : null,
+          status: status ? { text: status.textContent, ...rectOf(status) } : null,
+          chats: chatsBtn ? { name: chatsBtn.getAttribute("aria-label"), text: chatsBtn.textContent.trim(), ...rectOf(chatsBtn) } : null,
+          newChat: newBtn ? { name: newBtn.getAttribute("aria-label"), text: newBtn.textContent.trim(), ...rectOf(newBtn) } : null,
+          topbar: box(".chat-home > .chat-topbar"),
+          starters: vis(".chat-home .write .starters"),
+          starterCount: document.querySelectorAll(".chat-home .write .starters button").length,
+          starterIcons: [...document.querySelectorAll(".chat-home .write .starters button")].filter((b) => b.querySelector('svg[aria-hidden="true"]')).length,
+          sky: vis(".chat-home .write .sky"),
+          h1: h1 ? rectOf(h1) : null,
+          homeScroll: (() => { const e = document.querySelector(".chat-home"); return e ? { sh: e.scrollHeight, ch: e.clientHeight, st: e.scrollTop } : null; })(),
+          sendNamed: !!submit && (submit.getAttribute("aria-label") || submit.textContent || "").trim().includes("Send"),
+          bodyFont: parseFloat(getComputedStyle(document.body).fontSize),
+          controls: bar.length,
+        };
+      });
+      if (v.name === "390") {
+        const tops = m.bar.map((b) => Math.round(b.top));
+        const same = Math.max(...tops) - Math.min(...tops) <= 2;
+        check("visual-fixes item 9, 390: one tools row with every target >=44px and the Summary centred", same && m.bar.every((b) => b.height >= 44) && m.bar.length >= 3 && m.summary.width <= m.composer.width + 1 && Math.abs((m.choice.top + m.choice.bottom) / 2 - (m.summary.top + m.summary.bottom) / 2) <= 2 && m.prefix.width <= 1 && m.sendNamed, JSON.stringify(m.bar));
+        check("visual-fixes NTH1, 390 empty home: no repeated title or idle badge; Chats and New chat labelled", !m.title && !m.status && m.chats?.name === "Chats — open sidebar" && m.chats.text === "Chats" && m.newChat?.name === "New chat" && m.newChat.text === "New chat", JSON.stringify({ title: m.title, status: m.status, chats: m.chats, newChat: m.newChat }));
+        check("visual-fixes NTH2, 390 empty home: four built-in starters have decorative 17px glyphs", m.starterCount === 4 && m.starterIcons === 4 && m.sky?.display !== "none", JSON.stringify({ starterCount: m.starterCount, starterIcons: m.starterIcons, sky: m.sky }));
+      }
+      if (v.big) {
+        check("visual-fixes item 9, " + v.name + ": model and Send stay together, no split prefix, no overflow", m.bar.every((b) => b.height >= 44) && m.summary && m.submit && Math.abs(m.summary.top - m.submit.top) <= 2 && m.submit.right <= m.composer.right + 1 && m.summary.left >= m.composer.left - 1 && m.bodyW <= v.w && (v.w <= 640 || m.prefix.height <= m.bodyFont * 1.4), JSON.stringify({ summary: m.summary, submit: m.submit, prefix: m.prefix, bodyW: m.bodyW }));
+      }
+      if (v.name === "568x320") {
+        check("visual-fixes item 9/11, 568x320 empty home: input comes before the tools and no starters", m.textarea.top < m.bar[0].top && m.starters.display === "none" && m.sky.display === "none", JSON.stringify({ textarea: m.textarea, bar: m.bar, starters: m.starters, sky: m.sky }));
+      }
+      if (v.w === 390 && v.h === 520) {
+        check("visual-fixes item 11, 390x520: no artwork or starters on short home", m.starters.display === "none" && m.sky.display === "none", JSON.stringify({ starters: m.starters, sky: m.sky }));
+      }
+      if (v.name === "390" || v.name === "390-125" || v.name === "320" || v.name === "568x320") {
+        await page.locator(".extras-toggle").click();
+        await page.waitForSelector(".extras.open", { timeout: 3000 });
+        await page.waitForTimeout(100);
+        const o = await page.evaluate(() => {
+          const box = (sel) => { const e = document.querySelector(sel); if (!e) return null; const r = e.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, width: r.width, height: r.height }; };
+          const home = document.querySelector(".chat-home");
+          const panel = document.querySelector(".extras.open");
+          const comp = document.querySelector(".chat-home .write .composer");
+          const h1 = document.querySelector(".chat-home .write h1");
+          return {
+            panel: box(".extras.open"), composer: box(".chat-home .write .composer"),
+            starters: getComputedStyle(document.querySelector(".chat-home .write .starters")).display,
+            sky: getComputedStyle(document.querySelector(".chat-home .write .sky")).display,
+            h1: h1 ? box(".chat-home .write h1") : null,
+            homeScroll: { sh: home.scrollHeight, ch: home.clientHeight, st: home.scrollTop },
+            panelScroll: panel ? { sh: panel.scrollHeight, ch: panel.clientHeight, ov: getComputedStyle(panel).overflowY, mh: getComputedStyle(panel).minHeight } : null,
+            compMinH: comp ? parseFloat(getComputedStyle(comp.querySelector("textarea")).minHeight) : 0,
+            vh: innerHeight, vw: innerWidth, bodyW: document.documentElement.scrollWidth,
+          };
+        });
+        const edges = o.panel && o.composer && Math.abs(o.panel.left - o.composer.left) <= 1 && Math.abs(o.panel.right - o.composer.right) <= 1;
+        const noHomeScroll = o.homeScroll.sh <= o.homeScroll.ch + 1 && o.homeScroll.st === 0;
+        const composerVisible = o.composer && o.composer.top >= 0 && o.composer.bottom <= o.vh + 1;
+        const headingHidden = v.h <= 360 ? (!o.h1 || o.h1.height <= 1 || o.h1.width <= 1) : true;
+        check("visual-fixes item 11, " + v.name + ": Options matches the composer, panel scrolls alone, page and input stay put", edges && noHomeScroll && composerVisible && o.starters === "none" && o.sky === "none" && o.panelScroll?.ov === "auto" && o.bodyW <= v.w && headingHidden, JSON.stringify({ o, edges, noHomeScroll, composerVisible, headingHidden }));
+        await page.locator(".extras.open summary", { hasText: "My templates" }).scrollIntoViewIfNeeded().catch(() => {});
+        check("visual-fixes item 11, " + v.name + ": My templates is reachable inside the panel without page scroll", (await page.locator(".extras.open summary", { hasText: "My templates" }).count()) === 1 && (await page.evaluate(() => document.querySelector(".chat-home").scrollTop === 0 && window.scrollY === 0)));
+      }
+      check("visual-fixes " + v.name + ": no console errors", consoleErrors.length === 0, consoleErrors.slice(0, 2).join(" | "));
+      await page.screenshot({ path: path.join(outDir, "visual-fixes-empty-" + v.name + ".png") });
+      await ctx.close();
+    }
+  } finally {
+    state.emptyList = false;
+    state.models = false;
+  }
+
+  // Transcript: answer controls (item 10) and the short-landscape composer (item 9).
+  state.models = true;
+  for (const v of [
+    { name: "390", w: 390, h: 844, big: false },
+    { name: "390-125", w: 390, h: 844, big: true },
+    { name: "320", w: 320, h: 420, big: false },
+    { name: "768-125", w: 768, h: 1024, big: true, touch: false },
+    { name: "568x320-125", w: 568, h: 320, big: true },
+  ]) {
+    const { ctx, page, consoleErrors } = await openPage(browser, { viewport: { width: v.w, height: v.h }, deviceScaleFactor: v.touch === false ? 1 : 2, isMobile: v.touch !== false, hasTouch: v.touch !== false });
+    await page.goto(base + "/");
+    await page.waitForSelector('.turn.assistant .turn-controls[data-latest="true"] [data-control="copy"]', { timeout: 8000 });
+    if (v.big) await page.evaluate(() => document.documentElement.setAttribute("data-text", "larger"));
+    await page.waitForTimeout(150);
+    const m = await page.evaluate(() => {
+      const box = (e) => { const r = e.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, width: r.width, height: r.height }; };
+      const controls = document.querySelector('.turn.assistant .turn-controls[data-latest="true"]');
+      const buttons = [...controls.querySelectorAll("button")].map((b) => ({ text: b.textContent.trim(), control: b.dataset.control, ...box(b) }));
+      const copy = controls.querySelector('[data-control="copy"]');
+      const label = copy?.querySelector(".turn-copy-label");
+      const comp = document.querySelector(".composer");
+      const text = document.querySelector(".composer textarea");
+      const bar = [...document.querySelectorAll(".composer-bar button:not([hidden]), .composer-bar summary")].filter((e) => getComputedStyle(e).display !== "none").map((e) => ({ text: (e.getAttribute("aria-label") || e.textContent || "").trim().replace(/\s+/g, " "), ...box(e) }));
+      return {
+        controls: controls ? box(controls) : null,
+        buttons,
+        copyLabel: label ? box(label) : null,
+        copyW: copy ? box(copy).width : 0,
+        replyW: controls?.closest(".turn")?.getBoundingClientRect().width ?? 0,
+        comp: comp ? box(comp) : null, text: text ? box(text) : null, bar,
+        bodyW: document.documentElement.scrollWidth, vw: innerWidth,
+      };
+    });
+    if (v.name === "390") {
+      const row = Math.max(...m.buttons.map((b) => b.top)) - Math.min(...m.buttons.map((b) => b.top)) <= 2;
+      check("visual-fixes item 10, 390: Copy / Reuse question / Share image fit one row at 44px with Copy labelled", row && m.buttons.every((b) => b.height >= 44) && m.buttons.length === 3 && m.copyLabel && m.copyLabel.width > 1 && m.controls.right <= m.replyW + m.controls.left + 1, JSON.stringify({ buttons: m.buttons, copyLabel: m.copyLabel, controls: m.controls, replyW: m.replyW }));
+      const barRow = Math.max(...m.bar.map((b) => b.top)) - Math.min(...m.bar.map((b) => b.top)) <= 2;
+      const summaryB = m.bar.find((b) => /^Model|^Default/.test(b.text));
+      const sendB = m.bar.find((b) => /^Send$/.test(b.text));
+      check("visual-fixes item 9, 390 chat composer: paperclip, camera, Options, model and Send fit one 44px row", barRow && m.bar.length === 5 && m.bar.every((b) => b.height >= 44) && sendB && Math.abs(sendB.width - sendB.height) <= 1 && summaryB && summaryB.width < 100 && m.bodyW <= v.w, JSON.stringify(m.bar));
+    }
+    if (v.name === "390-125" || v.name === "320") {
+      const others = m.buttons.filter((b) => b.control !== "copy");
+      const equal = others.length === 2 && Math.abs(others[0].width - others[1].width) <= 1;
+      const copyNamed = (await page.locator('.turn.assistant .turn-controls[data-latest="true"]').getByRole("button", { name: "Copy", exact: true }).count()) === 1;
+      check("visual-fixes item 10, " + v.name + ": payload Copy label hidden but named, copy hit area >=44px, two equal columns", (!m.copyLabel || (m.copyLabel.width <= 1 && m.copyLabel.height <= 1)) && m.copyW >= 44 && equal && others.every((b) => b.height >= 44) && copyNamed && m.controls.right <= m.replyW + m.controls.left + 2, JSON.stringify({ buttons: m.buttons, copyLabel: m.copyLabel, copyW: m.copyW, copyNamed, others }));
+      await page.locator('.turn.assistant .turn-controls[data-latest="true"] [data-control="copy"]').click();
+      await page.waitForTimeout(100);
+      const feedback = await page.evaluate(() => { const b = document.querySelector('.turn.assistant .turn-controls[data-latest="true"] [data-control="copy"]'); const r = b.getBoundingClientRect(); return { text: b.textContent.trim(), w: r.width, sw: b.scrollWidth, cw: b.clientWidth }; });
+      check("visual-fixes item 10, " + v.name + ": copy feedback is visible", /^(Copied|Copy failed)$/.test(feedback.text) && feedback.sw <= feedback.cw + 1, JSON.stringify(feedback));
+    }
+    if (v.name === "768-125") {
+      const prefix = await page.evaluate(() => { const p = document.querySelector(".composer-bar .model-prefix"); const r = p.getBoundingClientRect(); const s = getComputedStyle(p); return { w: r.width, h: r.height, size: parseFloat(s.fontSize), white: s.whiteSpace }; });
+      const modelB = m.bar.find((b) => /^Model:|^Default$/.test(b.text) || /Model:/.test(b.text));
+      const sendB = m.bar.find((b) => /^Send$/.test(b.text));
+      check("visual-fixes item 9, 768-125: model prefix stays one line and model + Send stay together", prefix.w > 1 && prefix.h <= prefix.size * 1.5 && prefix.white === "nowrap" && modelB && sendB && Math.abs(modelB.top - sendB.top) <= 2 && m.bodyW <= v.w, JSON.stringify({ prefix, bar: m.bar }));
+    }
+    if (v.name === "568x320-125") {
+      const barTop = Math.min(...m.bar.map((b) => b.top));
+      check("visual-fixes item 9, 568x320-125 transcript: stacked layout with input above tools and Send not orphaned", m.text.top < m.bar.find((b) => /Send|Options/.test(b.text))?.top && m.text.bottom <= barTop + 2 && m.bar.every((b) => b.top >= m.text.bottom - 2) && m.bodyW <= v.w, JSON.stringify({ text: m.text, bar: m.bar }));
+    }
+    await page.screenshot({ path: path.join(outDir, "visual-fixes-chat-" + v.name + ".png") });
+    check("visual-fixes chat " + v.name + ": no console errors", consoleErrors.length === 0, consoleErrors.slice(0, 2).join(" | "));
+    await ctx.close();
+  }
+}
+
 const browser = await chromium.launch({ executablePath: process.env.CHROME || undefined });
 console.log(`# ${await browser.version()} (Chromium), bundle ${fs.readdirSync(path.join(dist, "assets")).filter((f) => /^(index|Block)-.*\.js$/.test(f)).join(", ")}`);
 const only = process.env.ONLY;
@@ -2185,6 +2367,7 @@ try {
   if (!only || only === "writing-rules") await writingRules(browser);
   if (!only || only === "runtime-update") await runtimeUpdate(browser);
   if (!only || only === "entry") await entryScreens(browser);
+  if (only === "visual-fixes") await visualFixes(browser);
   if (!only || only === "editor-toolbar") await editorToolbar(browser);
   if (!only || only === "ai-editor") await aiEditor(browser);
   if (!only || only === "blog-editor" || only === "share-preview") await shareSettings(browser);

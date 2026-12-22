@@ -420,7 +420,7 @@ button.danger:where(:not(.openui-root *)):hover:not(:disabled) { background: col
 .pane.empty .composer { margin-bottom: auto; }
 
 /* ---- messages ------------------------------------------------------------------ */
-.turn { max-width: 47.5rem; margin: 0 auto 0.5rem; padding: 0; overflow-wrap: anywhere; }
+.turn { max-width: 47.5rem; margin: 0 auto 0.5rem; padding: 0; overflow-wrap: anywhere; container-type: inline-size; }
 /* The assistant's answer sits open on warm editorial paper. */
 .turn.assistant { font-size: var(--fs-body-lg); line-height: 1.7; }
 .turn .who { display: flex; align-items: center; gap: 0.5rem; margin: 0 0 0.25rem; font-family: var(--font-ui); font-size: var(--fs-caption); font-weight: 600; letter-spacing: 0; text-transform: none; color: var(--ink-2); }
@@ -484,20 +484,33 @@ pre.plain { white-space: pre-wrap; overflow-wrap: anywhere; }
 }
 .turn-controls > button { min-height: var(--ctl-sm); padding: 0 0.625rem; background: var(--card); border: 1px solid var(--hair); border-radius: var(--r-sm); font-family: var(--font-ui); font-size: var(--fs-caption); font-weight: 500; letter-spacing: 0; box-shadow: none; color: var(--ink-2); }
 .turn-controls > button:hover:not(:disabled) { background: var(--rail); color: var(--ink); border-color: color-mix(in srgb, var(--ink) 25%, var(--hair)); }
-.turn-controls > button[data-icon]::before { width: 1em; height: 1em; margin-right: 0.25rem; }
+.turn-controls > button[data-icon] { padding-inline: 4px; gap: 4px; }
+.turn-controls > button[data-icon]::before { width: 1em; height: 1em; margin-right: 0; }
+@container (max-width: 20rem) {
+  .turn-controls { gap: 4px; }
+  .turn-controls:has(> button[data-control="copy"]) > button:not([data-control="copy"]) { flex: 1 1 0; min-width: 0; justify-content: center; text-align: center; white-space: normal; }
+  .turn-controls > button[data-control="copy"] { flex: 0 0 auto; min-width: var(--ctl-lg); min-height: var(--ctl-lg); padding-inline: 0; justify-content: center; }
+  .turn-controls > button[data-control="copy"] .turn-copy-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; }
+}
 
 /* ---- composer: modern 2-row unified editorial card -------------------------------- */
-.composer { position: relative; display: flex; flex-direction: column; flex-shrink: 0; align-items: stretch; gap: 0.5rem; width: 100%; max-width: 47.5rem; margin: 0 auto 0.5rem; padding: 0.75rem 0.875rem 0.625rem; background: var(--card); border: 1px solid var(--field-edge); border-radius: var(--r-lg); box-shadow: var(--hard); }
+.composer { position: relative; container-type: inline-size; display: flex; flex-direction: column; flex-shrink: 0; align-items: stretch; gap: 0.5rem; width: 100%; max-width: 47.5rem; margin: 0 auto 0.5rem; padding: 0.75rem 0.875rem 0.625rem; background: var(--card); border: 1px solid var(--field-edge); border-radius: var(--r-lg); box-shadow: var(--hard); }
 .composer-meta { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 0.375rem 0.75rem; width: 100%; max-width: 47.5rem; margin: 0 auto 0.5rem; padding: 0 0.25rem; }
 .composer-meta button.quiet, .composer-meta p { margin: 0; font-family: var(--font-ui); font-size: var(--fs-caption); font-weight: 500; color: var(--ink-2); }
 .composer-meta button.quiet { min-height: var(--ctl-sm); padding: 0.125rem 0.5rem; border-color: transparent; background: transparent; }
 .limit-notice { width: 100%; max-width: 47.5rem; margin: 0 auto 0.5rem; padding: 0 0.25rem; font-family: var(--font-ui); font-size: var(--fs-caption); line-height: 1.4; color: var(--ink); overflow-wrap: anywhere; }
 .composer-bar .extras-toggle { min-height: var(--ctl-md); padding: 0.25rem 0.625rem; border: 1px solid var(--hair); background: var(--canvas); border-radius: var(--r-sm); font-family: var(--font-ui); font-size: var(--fs-small); font-weight: 500; color: var(--ink-2); }
 .composer-bar .extras-toggle:hover:not(:disabled) { color: var(--ink); background: var(--rail); border-color: color-mix(in srgb, var(--ink) 25%, var(--hair)); }
-.composer-bar .model-picker { margin: 0; position: static; }
-.composer-bar .model-picker > summary { min-height: var(--ctl-md); padding: 0.25rem 0.625rem; border: 1px solid var(--hair); background: var(--canvas); border-radius: var(--r-sm); font-family: var(--font-ui); font-size: var(--fs-small); font-weight: 500; line-height: 1.25; color: var(--ink); max-width: 16rem; white-space: normal; overflow-wrap: anywhere; }
+.composer-bar .model-picker { margin: 0; position: static; min-width: 0; }
+.composer-bar .model-picker > summary { min-height: var(--ctl-md); padding: 0.25rem 0.625rem; border: 1px solid var(--hair); background: var(--canvas); border-radius: var(--r-sm); font-family: var(--font-ui); font-size: var(--fs-small); font-weight: 500; line-height: 1.25; color: var(--ink); max-inline-size: min(19rem, 100%); white-space: normal; overflow-wrap: anywhere; }
 .composer-bar .model-picker > summary:hover { background: var(--rail); border-color: color-mix(in srgb, var(--ink) 25%, var(--hair)); }
+.composer-bar .model-picker > summary .model-prefix { flex: none; white-space: nowrap; overflow-wrap: normal; }
+.composer-bar .model-picker > summary .model-choice { min-width: 0; overflow-wrap: anywhere; }
 .composer-bar .model-picker > summary .model-default-short { display: none; }
+@container (max-width: 512px) {
+  .composer-bar .model-picker > summary .model-default-short { display: inline; }
+  .composer-bar .model-picker > summary .model-default-full { display: none; }
+}
 .composer textarea { width: 100%; min-width: 0; font: inherit; font-size: var(--fs-body); line-height: 1.5; padding: 0.25rem 0.25rem; color: var(--ink); background: transparent; border: 0; border-radius: 0; resize: vertical; min-height: var(--ctl-md); max-height: 12rem; field-sizing: content; }
 @supports (field-sizing: content) { .composer textarea { resize: none; } }
 .composer textarea::placeholder { color: var(--ink-2); }
@@ -505,6 +518,8 @@ pre.plain { white-space: pre-wrap; overflow-wrap: anywhere; }
 .composer:focus-within { border-color: var(--field-edge); outline: 2px solid var(--focus); outline-offset: 2px; }
 .composer-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; padding-top: 0.25rem; }
 .composer-bar-left, .composer-bar-right { display: flex; flex-wrap: wrap; align-items: center; gap: 0.375rem; }
+.composer-bar-right { flex-wrap: nowrap; justify-content: flex-end; min-width: 0; }
+.composer-send-group { display: flex; flex-wrap: nowrap; align-items: center; gap: 0.375rem; flex: 0 0 auto; }
 .composer button { margin: 0; min-height: var(--ctl-md); }
 .composer button.quiet { border: 1px solid var(--hair); background: var(--canvas); border-radius: var(--r-sm); font-family: var(--font-ui); font-size: var(--fs-small); font-weight: 500; color: var(--ink-2); padding: 0.25rem 0.625rem; }
 .composer button.quiet:hover:not(:disabled) { color: var(--ink); background: var(--rail); border-color: color-mix(in srgb, var(--ink) 25%, var(--hair)); }
@@ -873,8 +888,8 @@ textarea:where(:not(.openui-root *)) { font-family: var(--font-ui); font-size: v
   .turn.assistant h1:not(.who) { font-size: var(--fs-title-lg); }
   .turn.assistant h2:not(.who) { font-size: var(--fs-title); }
   /* Calm ghost turn actions on mobile: full 44px touch targets without heavy bordered boxes. */
-  .turn-controls { gap: 0 0.25rem; margin: 0.125rem 0 0; }
-  .turn-controls > button { background: transparent; border-color: transparent; box-shadow: none; color: var(--ink-2); padding: 0 0.5rem; font-size: var(--fs-small); border-radius: var(--r-sm); }
+  .turn-controls { gap: 4px; margin: 0.125rem 0 0; }
+  .turn-controls > button { background: transparent; border-color: transparent; box-shadow: none; color: var(--ink-2); padding: 0 0.5rem; font-size: var(--fs-small); border-radius: var(--r-sm); min-height: var(--ctl-lg); }
   .turn-controls > button:hover:not(:disabled), .turn-controls > button:active:not(:disabled) { background: var(--rail); color: var(--ink); border-color: transparent; }
   /* Organized Options sheet on mobile. */
   .extras.open { width: calc(100% - 2rem); max-height: 42dvh; margin: 0.125rem auto 0.5rem; padding: 0.875rem 1rem 0.875rem; border-radius: var(--r-lg); }
@@ -886,23 +901,27 @@ textarea:where(:not(.openui-root *)) { font-family: var(--font-ui); font-size: v
   .limit-notice { width: calc(100% - 2rem); padding-inline: 0; }
   .composer-meta > [data-chip="usage"] { display: none; }
   .composer textarea { width: 100%; min-width: 0; padding: 0.375rem 0.375rem 0.125rem; font-size: var(--fs-body); line-height: 1.45; resize: none; min-height: var(--ctl-lg); max-height: min(7rem, 16dvh); }
-  .composer-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.25rem 0.5rem; padding-top: 0; }
+  .composer-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.25rem; padding-top: 0; }
   .composer-bar-left { display: flex; flex-wrap: nowrap; align-items: center; gap: 0.25rem; flex: 0 1 auto; min-width: 0; }
-  .composer-bar-right { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 0.25rem; flex: 1 1 auto; min-width: 0; margin-left: auto; }
+  .composer-bar-right { display: flex; flex-wrap: nowrap; align-items: center; justify-content: flex-end; gap: 0.25rem; flex: 1 1 auto; min-width: 0; margin-left: auto; }
+  .composer-bar-right .model-picker { flex: 1 1 0; min-width: 0; max-width: 100%; }
+  .composer-send-group { gap: 0.25rem; }
   .composer button.quiet[data-icon]:not(.extras-toggle) { flex: 0 0 var(--ctl-lg); width: var(--ctl-lg); min-width: var(--ctl-lg); min-height: var(--ctl-lg); padding: 0; background: transparent; border: 0; border-radius: var(--r-sm); }
   .composer button.quiet[data-icon]:not(.extras-toggle):hover:not(:disabled) { background: var(--rail); }
   .composer button.quiet[data-icon]:not(.extras-toggle) .btn-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; }
   .composer button.quiet[data-icon]:not(.extras-toggle)::before { width: 1.3rem; height: 1.3rem; margin: 0; color: var(--ink-2); }
-  .composer-bar .extras-toggle { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-height: var(--ctl-lg); padding: 0 0.5rem; border: 1px solid var(--hair); background-color: var(--canvas); border-radius: var(--r-sm); font-size: var(--fs-small); }
-  .composer-bar .model-picker { flex: 0 1 auto; max-width: 100%; min-width: 0; }
-  .composer-bar .model-picker > summary { display: block; max-width: min(11rem, 100%); min-height: var(--ctl-lg); line-height: 1.25; padding: 0.375rem 0.5rem; white-space: normal; overflow-wrap: anywhere; border: 1px solid var(--hair); background-color: var(--canvas); border-radius: var(--r-sm); font-size: var(--fs-caption); }
+  .composer-bar .extras-toggle { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-height: var(--ctl-lg); padding: 0 6px; gap: 4px; border: 1px solid var(--hair); background-color: var(--canvas); border-radius: var(--r-sm); font-size: var(--fs-small); }
+  .composer-bar .extras-toggle::after { margin-left: 0; }
+  .composer-bar .model-picker > summary { display: inline-flex; align-items: center; justify-content: center; max-inline-size: min(11rem, 100%); min-height: var(--ctl-lg); line-height: 1.25; padding: 0.375rem 8px; white-space: normal; overflow-wrap: anywhere; border: 1px solid var(--hair); background-color: var(--canvas); border-radius: var(--r-sm); font-size: var(--fs-small); }
+  .composer-bar .model-picker > summary::after { display: none; }
   .composer-bar .model-picker > summary .model-prefix { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; }
   .composer-bar .model-picker > summary .model-default-short { display: inline; }
   .composer-bar .model-picker > summary .model-default-full { display: none; }
   .composer button.viz-pill { display: none; }
   .composer button.viz-pill.on { background-color: var(--mark); color: var(--mark-ink); border-color: transparent; box-shadow: inset 0 0 0 1px var(--mark); font-weight: 600; }
   .composer button.viz-pill.on:hover:not(:disabled) { background-color: var(--mark); color: var(--mark-ink); border-color: transparent; box-shadow: inset 0 0 0 1px var(--mark); }
-  .composer button[type="submit"] { flex: 0 0 auto; min-height: var(--ctl-lg); padding: 0 var(--space-12); border: 1px solid transparent; border-radius: var(--r-sm); font-size: var(--fs-body-sm); box-shadow: none; }
+  .composer button[type="submit"] { flex: 0 0 auto; width: max(44px, 2.75rem); height: max(44px, 2.75rem); min-width: 0; min-height: var(--ctl-lg); padding: 0; border: 1px solid transparent; border-radius: var(--r-sm); font-size: var(--fs-body-sm); box-shadow: none; }
+  .composer button[type="submit"] .btn-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; }
   .composer [data-intent] { flex: 0 0 auto; min-height: var(--ctl-lg); padding: 0 var(--space-12); border: 1px solid var(--hair); background-color: var(--canvas); color: var(--ink); border-radius: var(--r-sm); font-size: var(--fs-small); font-weight: 600; }
   .composer:has([data-intent]) button[type="submit"] { display: none; }
   .composer [data-steer], .composer [data-queue] { flex: 0 0 auto; padding: 0 var(--space-12); }
@@ -913,9 +932,7 @@ textarea:where(:not(.openui-root *)) { font-family: var(--font-ui); font-size: v
   .extras.open, .composer-meta, .limit-notice { width: calc(100% - 1.5rem); }
   .hero, .jump-slot { width: calc(100% - 1.5rem); }
   .composer button.viz-pill { display: none; }
-  .composer-bar .model-picker > summary { max-width: min(11rem, 100%); }
-  .composer button[type="submit"] .icon { display: none; }
-  .composer button[type="submit"] { padding: 0 0.75rem; }
+  .composer-bar .model-picker > summary { max-inline-size: min(11rem, 100%); }
 }
 /* Narrow desktop window (641-928px): keep 2-row composer compact by collapsing Attach/Camera labels to icons. */
 @media (min-width: 40.01rem) and (max-width: 58rem) {
@@ -941,17 +958,18 @@ textarea:where(:not(.openui-root *)) { font-family: var(--font-ui); font-size: v
 }
 /* On its side (short and wide enough): the message and its buttons share one row. */
 @media (max-width: 40rem) and (min-width: 30rem) and (max-height: 32rem) {
-  .composer { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 0.125rem; padding: 0.25rem 0.375rem; border-radius: var(--r-lg); }
-  .composer-bar, .composer-bar-left, .composer-bar-right { display: contents; }
-  .composer textarea { order: 3; flex: 1 1 8rem; width: auto; min-height: var(--ctl-lg); max-height: max(2.75rem, 12dvh); padding: 0.25rem 0.375rem; }
-  .composer button.quiet[data-icon] { order: 1; }
-  .composer-bar .extras-toggle { order: 2; }
-  .composer button[type="submit"] { order: 4; flex: 0 0 auto; padding: 0 0.75rem; }
-  .composer .templates { order: 5; }
-  .composer:has([data-intent]) textarea { order: 0; flex: 1 0 100%; padding-inline: 0.5rem; }
-  .composer [data-intent] { order: 4; }
-  .composer :not([data-intent]) + [data-intent] { margin-left: auto; }
-  .composer [data-steer], .composer [data-queue] { order: 6; }
+  :root:not([data-text]) .conversation .composer { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 0.125rem; padding: 0.25rem 0.375rem; border-radius: var(--r-lg); }
+  :root:not([data-text]) .conversation .composer-bar, :root:not([data-text]) .conversation .composer-bar-left, :root:not([data-text]) .conversation .composer-bar-right { display: contents; }
+  :root:not([data-text]) .conversation .composer textarea { order: 3; flex: 1 1 8rem; width: auto; min-height: var(--ctl-lg); max-height: max(2.75rem, 12dvh); padding: 0.25rem 0.375rem; }
+  :root:not([data-text]) .conversation .composer button.quiet[data-icon] { order: 1; }
+  :root:not([data-text]) .conversation .composer-bar .extras-toggle { order: 2; }
+  :root:not([data-text]) .conversation .composer .composer-send-group { display: contents; }
+  :root:not([data-text]) .conversation .composer button[type="submit"] { order: 4; flex: 0 0 auto; padding: 0; }
+  :root:not([data-text]) .conversation .composer .templates { order: 5; }
+  :root:not([data-text]) .conversation .composer:has([data-intent]) textarea { order: 0; flex: 1 0 100%; padding-inline: 0.5rem; }
+  :root:not([data-text]) .conversation .composer [data-intent] { order: 4; }
+  :root:not([data-text]) .conversation .composer :not([data-intent]) + [data-intent] { margin-left: auto; }
+  :root:not([data-text]) .conversation .composer [data-steer], :root:not([data-text]) .conversation .composer [data-queue] { order: 6; }
 }
 
 /* Touch targets: 44 CSS px on a phone or any coarse pointer. */
@@ -962,7 +980,8 @@ textarea:where(:not(.openui-root *)) { font-family: var(--font-ui); font-size: v
   .chat-app button, .chat-app a.btn, .chat-app .side .item, .chat-app .vstatus button, .chat-app .codehead button, .chat-app .composer .templates button, .chat-app .side > .rail-blogs > button.rail-blog, .chat-app .side > .rail-blogs > button.rail-read, .chat-app .side li.archive-toggle button, .chat-app .side .archive > button { min-height: var(--ctl-lg); min-width: 2.75rem; }
   .chat-app .row-menu [role="menuitem"], .row-menu [role="menuitem"], .blog-menu-list [role="menuitem"] { min-height: var(--ctl-lg); }
   .dialog button, .dialog-actions button, .dialog-actions a.btn { min-height: var(--ctl-lg); }
-  .chat-app .turn-controls { gap: 0 0.25rem; }
+  .chat-app .turn-controls { gap: 4px; }
+  .chat-app .composer-bar .extras-toggle, .chat-app .model-picker > summary, .chat-app .composer-meta button.quiet { min-height: var(--ctl-lg); }
   .chat-app summary { min-height: var(--ctl-lg); padding-block: 0.625rem; }
   .chat-app select, .chat-app input:not([type="checkbox"]):not([type="radio"]):not([type="file"]) { min-height: var(--ctl-lg); }
   .chat-app .search-filters label { min-height: var(--ctl-lg); }

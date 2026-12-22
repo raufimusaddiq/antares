@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describeCode, type ChatSummary } from "./chatApi";
 
 const api = vi.hoisted(() => ({
@@ -214,6 +214,51 @@ describe("New chat", () => {
     await mount([]);
     fireEvent.click(await screen.findByRole("button", { name: "summarise" }));
     expect((document.getElementById("composer-input") as HTMLTextAreaElement).value).toBe("Summarise the text below.");
+  });
+
+  it("shows up to four personal template shortcuts at home and keeps all entries in My templates", async () => {
+    drafts.listOwnTemplates.mockResolvedValue(Array.from({ length: 6 }, (_, i) => ({ id: "t" + i, name: "template " + i, body: "Body " + i })));
+    await mount([]);
+    await screen.findByRole("button", { name: "template 0" });
+    expect(document.querySelectorAll(".chat-home .write .starters li")).toHaveLength(4);
+    expect(screen.getByText("My templates (6)")).toBeTruthy();
+    expect(screen.getAllByRole("button", { name: /^Edit template / })).toHaveLength(6);
+  });
+
+  it("gives the four built-in starters decorative icons and keeps the prompt bodies", async () => {
+    await mount([]);
+    const builtIns = document.querySelectorAll(".chat-home .write .starters button");
+    expect(builtIns).toHaveLength(4);
+    expect([...builtIns].every((b) => b.querySelector('svg[aria-hidden="true"]'))).toBe(true);
+    expect([...builtIns].map((b) => b.textContent)).toEqual(["Compare options", "Tighten a draft", "Debug code", "Visualize data"]);
+    fireEvent.click(builtIns[0]);
+    expect((document.getElementById("composer-input") as HTMLTextAreaElement).value).toBe("Compare the trade-offs, performance, and cost of ");
+  });
+
+  it("keeps personal template names plain without the built-in glyphs", async () => {
+    drafts.listOwnTemplates.mockResolvedValue([{ id: "t1", name: "my list", body: "Body" }]);
+    await mount([]);
+    const own = await screen.findByRole("button", { name: "my list" });
+    expect(own.textContent).toBe("my list");
+    expect(own.querySelector("svg")).toBeNull();
+  });
+
+  it("empty home omits the repeated title and idle badge while keeping the phone controls named", async () => {
+    await mount([]);
+    expect(screen.queryByText("New conversation")).toBeNull();
+    expect(screen.queryByText("Ready")).toBeNull();
+    const topbar = document.querySelector(".chat-topbar")!;
+    const chats = within(topbar as HTMLElement).getByRole("button", { name: "Chats — open sidebar" });
+    expect(chats.textContent).toBe("Chats");
+    const newChat = within(topbar as HTMLElement).getByRole("button", { name: "New chat" });
+    expect(newChat.textContent).toBe("New chat");
+  });
+
+  it("opening an existing conversation restores the title and Ready status", async () => {
+    await mount([chat("c1", { title: "Old talk" })]);
+    fireEvent.click(screen.getByRole("link", { name: "Old talk" }));
+    expect(await screen.findByRole("heading", { name: "Old talk" })).toBeTruthy();
+    expect(screen.getByText("Ready")).toBeTruthy();
   });
 
   it("shows no starters when the user has saved none", async () => {

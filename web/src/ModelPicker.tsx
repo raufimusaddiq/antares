@@ -326,14 +326,16 @@ export function ModelPicker({
         {name ? (
           <>
             <span className="model-prefix">Model: </span>
-            {choice === null && catalog?.default ? (
-              <>
-                <span className="model-default-short">Default</span>
-                <span className="model-default-full">{name}</span>
-              </>
-            ) : (
-              name
-            )}
+            <span className="model-choice">
+              {choice === null && catalog?.default ? (
+                <>
+                  <span className="model-default-short">Default</span>
+                  <span className="model-default-full">{name}</span>
+                </>
+              ) : (
+                name
+              )}
+            </span>
           </>
         ) : (
           "Model"
