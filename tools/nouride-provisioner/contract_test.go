@@ -237,6 +237,10 @@ wait
 	if err := contractHealthy(ctx, oldOrigin); err != nil {
 		t.Fatalf("provisioned old tenant unhealthy: %v", err)
 	}
+	cfgText := contractExec(t, ctx, r, containerName, `console.log(await Bun.file("/app/.nouride/config.toml").text())`)
+	if !strings.Contains(cfgText, "identify = true") || !strings.Contains(cfgText, `headers = { "x-tenant" = "`+slug+`" }`) {
+		t.Fatalf("tenant config missing x-tenant labeling/identify: %s", cfgText)
+	}
 	if code, _, err := contractGet(ctx, oldOrigin+"/api/control/status", cred.Key); err != nil || code != http.StatusOK {
 		t.Fatalf("old tenant token rejected: code=%d err=%v", code, err)
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -31,6 +32,33 @@ type fakeRunner struct {
 
 func newFakeRunner() *fakeRunner {
 	return &fakeRunner{handlers: make(map[string]func(args []string) (string, string, error))}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func registryResponse(status int, body string, hdr http.Header) *http.Response {
+	return &http.Response{StatusCode: status, Header: hdr, Body: io.NopCloser(strings.NewReader(body))}
+}
+
+// testRegistryClient answers ghcr.io checks for the default test image without network access.
+func testRegistryClient(digest string) *http.Client {
+	const token = "test-token"
+	return &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Host == "ghcr.io" {
+			switch {
+			case r.URL.Path == "/token":
+				return registryResponse(http.StatusOK, `{"token":"`+token+`"}`, http.Header{"Content-Type": []string{"application/json"}}), nil
+			case strings.HasPrefix(r.URL.Path, "/v2/"):
+				if r.Header.Get("Authorization") != "Bearer "+token {
+					return registryResponse(http.StatusUnauthorized, "", http.Header{"Www-Authenticate": []string{`Bearer realm="https://ghcr.io/token",service="ghcr.io",scope="repository:nouverse/nouride:pull"`}}), nil
+				}
+				return registryResponse(http.StatusOK, "", http.Header{"Docker-Content-Digest": []string{digest}}), nil
+			}
+		}
+		return http.DefaultTransport.RoundTrip(r)
+	})}
 }
 
 func (f *fakeRunner) Run(_ context.Context, args ...string) (string, string, error) {
@@ -73,7 +101,7 @@ func newTestServer(t *testing.T, r Runner, mediaIntURL string) (*server, string)
 	}
 	cfg := testProvisionerConfig(tenantsDir, pol)
 	cfg.MediaInternalURL = mediaIntURL
-	mgr, err := NewManager(cfg, r, nil)
+	mgr, err := NewManager(cfg, r, testRegistryClient("sha256:"+strings.Repeat("0", 64)))
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}
@@ -262,6 +290,9 @@ func TestProvisionRotateStopAndDeprovisionLifecycle(t *testing.T) {
 		}
 		if rel == "config.toml" && !strings.Contains(txt, "max_tokens_per_turn = 1048576") {
 			t.Fatalf("config.toml missing max_tokens_per_turn")
+		}
+		if rel == "config.toml" && (!strings.Contains(txt, "identify = true") || !strings.Contains(txt, `headers = { "x-tenant" = "u_alice001" }`)) {
+			t.Fatalf("config.toml missing tenant labeling: %s", txt)
 		}
 		for _, secret := range []string{testInferenceKey, testMediaSecret, testMediaIntToken, testProvToken} {
 			if strings.Contains(txt, secret) {
@@ -482,6 +513,8 @@ func TestDaemonConfigTiersAndFallbacks(t *testing.T) {
 		`small_model = "hy4-flash"`,
 		`high_model = "kn/muse-ember-1-0:max"`,
 		`fallbacks = [{ provider = "kenari", model = "hy4-flash" }, { provider = "kenari", model = "glm-5-3-flash" }]`,
+		`identify = true`,
+		`headers = { "x-tenant" = "u_alice001" }`,
 	} {
 		if !strings.Contains(toml, want) {
 			t.Fatalf("renderDaemonConfig missing %s:\n%s", want, toml)
@@ -665,7 +698,7 @@ func TestPullTargetAndImageLifecycle(t *testing.T) {
 
 	cfgChanged := cfgSame
 	cfgChanged.Image = "ghcr.io/nouverse/nouride:pinned-override"
-	mgrChanged, err := NewManager(cfgChanged, fr, nil)
+	mgrChanged, err := NewManager(cfgChanged, fr, testRegistryClient("sha256:"+strings.Repeat("0", 64)))
 	if err != nil {
 		t.Fatalf("NewManager changed: %v", err)
 	}
@@ -1077,6 +1110,86 @@ func TestRotateCopyFailureStartsOldImage(t *testing.T) {
 	}
 }
 
+func TestImageStatusRegistryLatest(t *testing.T) {
+	pol, _ := PolicyFromEnv("")
+	newMgr := func(t *testing.T, activeDigest string, hc *http.Client) *Manager {
+		fr := newFakeRunner()
+		fr.handlers["image"] = func(args []string) (string, string, error) {
+			return "sha256:active|2026-12-07T10:00:00Z|ghcr.io/nouverse/nouride@" + activeDigest + "\n", "", nil
+		}
+		mgr, err := NewManager(testProvisionerConfig(t.TempDir(), pol), fr, hc)
+		if err != nil {
+			t.Fatalf("NewManager: %v", err)
+		}
+		return mgr
+	}
+	var mu sync.Mutex
+	digest := "sha256:" + strings.Repeat("b", 64)
+	calls, fail := 0, false
+	hc := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Host != "ghcr.io" {
+			return http.DefaultTransport.RoundTrip(r)
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		switch {
+		case r.URL.Path == "/token":
+			return registryResponse(http.StatusOK, `{"token":"tok"}`, nil), nil
+		case strings.HasPrefix(r.URL.Path, "/v2/nouverse/nouride/manifests/latest"):
+			calls++
+			if fail {
+				return registryResponse(http.StatusBadGateway, "", nil), nil
+			}
+			if r.Method != http.MethodHead {
+				return registryResponse(http.StatusMethodNotAllowed, "", nil), nil
+			}
+			if r.Header.Get("Authorization") != "Bearer tok" {
+				return registryResponse(http.StatusUnauthorized, "", http.Header{"Www-Authenticate": []string{`Bearer realm="https://ghcr.io/token",service="ghcr.io",scope="repository:nouverse/nouride:pull"`}}), nil
+			}
+			return registryResponse(http.StatusOK, "", http.Header{"Docker-Content-Digest": []string{digest}}), nil
+		}
+		return registryResponse(http.StatusNotFound, "", nil), nil
+	})}
+
+	active := "sha256:" + strings.Repeat("a", 64)
+	mgr := newMgr(t, active, hc)
+	st, err := mgr.ImageStatus(context.Background())
+	if err != nil {
+		t.Fatalf("ImageStatus: %v", err)
+	}
+	if st.LatestDigest != digest || st.LatestCheckedAt == "" || st.UpdateAvailable == nil || !*st.UpdateAvailable {
+		t.Fatalf("expected update available: %+v", st)
+	}
+	if _, err := time.Parse(time.RFC3339, st.LatestCheckedAt); err != nil {
+		t.Fatalf("latestCheckedAt %q: %v", st.LatestCheckedAt, err)
+	}
+	firstCalls := calls
+	if _, err := mgr.ImageStatus(context.Background()); err != nil {
+		t.Fatalf("cached ImageStatus: %v", err)
+	}
+	if calls != firstCalls {
+		t.Fatalf("registry queried %d times after cached status, want %d", calls, firstCalls)
+	}
+
+	digest = active
+	stSame, err := newMgr(t, active, hc).ImageStatus(context.Background())
+	if err != nil || stSame.UpdateAvailable == nil || *stSame.UpdateAvailable {
+		t.Fatalf("expected up to date: %+v err=%v", stSame, err)
+	}
+
+	fail = true
+	stFail, err := newMgr(t, active, hc).ImageStatus(context.Background())
+	if err != nil {
+		t.Fatalf("registry failure must not fail ImageStatus: %v", err)
+	}
+	if stFail.LatestDigest != "" || stFail.LatestCheckedAt != "" || stFail.UpdateAvailable != nil {
+		t.Fatalf("expected unknown latest state: %+v", stFail)
+	}
+	if stFail.ImageID != "sha256:active" || stFail.PullTarget != "ghcr.io/nouverse/nouride:latest" {
+		t.Fatalf("existing status lost on registry failure: %+v", stFail)
+	}
+}
+
 func TestOldStateFileWithoutLastUpdateLoads(t *testing.T) {
 	fr := newFakeRunner()
 	tenantsDir := t.TempDir()
@@ -1086,7 +1199,7 @@ func TestOldStateFileWithoutLastUpdateLoads(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(tenantsDir, imageStateFile), []byte(state), 0o640); err != nil {
 		t.Fatal(err)
 	}
-	mgr, err := NewManager(testProvisionerConfig(tenantsDir, pol), fr, nil)
+	mgr, err := NewManager(testProvisionerConfig(tenantsDir, pol), fr, testRegistryClient("sha256:"+strings.Repeat("0", 64)))
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}

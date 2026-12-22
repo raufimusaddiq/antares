@@ -20,14 +20,18 @@ func TestHelperImageStatusAndPullImage(t *testing.T) {
 			}
 			switch {
 			case r.Method == http.MethodGet && r.URL.Path == "/image":
+				avail := true
 				_ = json.NewEncoder(w).Encode(ImageStatus{
-					PullTarget:  "ghcr.io/nouverse/nouride:latest",
-					ActiveImage: "ghcr.io/nouverse/nouride@sha256:abc",
-					ImageID:     "sha256:111",
-					Digest:      "ghcr.io/nouverse/nouride@sha256:abc",
-					CreatedAt:   "2026-12-07T00:00:00Z",
-					Containers:  ContainerSummary{Total: 3, Running: 2, UpToDate: 2, Outdated: 1},
-					LastUpdate:  &LastUpdate{At: "2026-12-07T00:00:00Z", Outcome: "kept_old", Reason: "tenant_kept_old"},
+					PullTarget:      "ghcr.io/nouverse/nouride:latest",
+					ActiveImage:     "ghcr.io/nouverse/nouride@sha256:abc",
+					ImageID:         "sha256:111",
+					Digest:          "ghcr.io/nouverse/nouride@sha256:abc",
+					CreatedAt:       "2026-12-07T00:00:00Z",
+					LatestDigest:    "sha256:def",
+					LatestCheckedAt: "2026-12-07T00:05:00Z",
+					UpdateAvailable: &avail,
+					Containers:      ContainerSummary{Total: 3, Running: 2, UpToDate: 2, Outdated: 1},
+					LastUpdate:      &LastUpdate{At: "2026-12-07T00:00:00Z", Outcome: "kept_old", Reason: "tenant_kept_old"},
 				})
 			case r.Method == http.MethodPost && r.URL.Path == "/image/update":
 				_ = json.NewEncoder(w).Encode(ImageUpdateResult{
@@ -58,6 +62,9 @@ func TestHelperImageStatusAndPullImage(t *testing.T) {
 		if st.LastUpdate == nil || st.LastUpdate.Outcome != "kept_old" || st.LastUpdate.Reason != "tenant_kept_old" {
 			t.Fatalf("unexpected lastUpdate: %+v", st.LastUpdate)
 		}
+		if st.LatestDigest != "sha256:def" || st.LatestCheckedAt != "2026-12-07T00:05:00Z" || st.UpdateAvailable == nil || !*st.UpdateAvailable {
+			t.Fatalf("unexpected latest state: %+v", st)
+		}
 
 		res, err := h.PullImage(context.Background())
 		if err != nil {
@@ -65,6 +72,24 @@ func TestHelperImageStatusAndPullImage(t *testing.T) {
 		}
 		if !res.Updated || res.ImageID != "sha256:222" {
 			t.Fatalf("unexpected pull result: %+v", res)
+		}
+	})
+
+	t.Run("older provisioner omits latest fields", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"pullTarget": "ghcr.io/nouverse/nouride:latest", "activeImage": "ghcr.io/nouverse/nouride@sha256:abc",
+				"containers": map[string]int{"total": 1, "running": 1, "upToDate": 1, "outdated": 0},
+			})
+		}))
+		defer srv.Close()
+		h, _ := NewHelper(srv.URL, tok, nil)
+		st, err := h.ImageStatus(context.Background())
+		if err != nil {
+			t.Fatalf("ImageStatus: %v", err)
+		}
+		if st.LatestDigest != "" || st.LatestCheckedAt != "" || st.UpdateAvailable != nil {
+			t.Fatalf("older provisioner should leave latest state unknown: %+v", st)
 		}
 	})
 

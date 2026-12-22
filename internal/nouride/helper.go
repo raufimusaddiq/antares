@@ -215,13 +215,16 @@ type LastUpdate struct {
 
 // ImageStatus describes the active Nouride image and managed container rollout state.
 type ImageStatus struct {
-	PullTarget  string           `json:"pullTarget"`
-	ActiveImage string           `json:"activeImage"`
-	ImageID     string           `json:"imageId"`
-	Digest      string           `json:"digest"`
-	CreatedAt   string           `json:"createdAt"`
-	Containers  ContainerSummary `json:"containers"`
-	LastUpdate  *LastUpdate      `json:"lastUpdate,omitempty"`
+	PullTarget      string           `json:"pullTarget"`
+	ActiveImage     string           `json:"activeImage"`
+	ImageID         string           `json:"imageId"`
+	Digest          string           `json:"digest"`
+	CreatedAt       string           `json:"createdAt"`
+	LatestDigest    string           `json:"latestDigest"`
+	LatestCheckedAt string           `json:"latestCheckedAt"`
+	UpdateAvailable *bool            `json:"updateAvailable"`
+	Containers      ContainerSummary `json:"containers"`
+	LastUpdate      *LastUpdate      `json:"lastUpdate,omitempty"`
 }
 
 // ImageUpdateResult is returned by the provisioner's POST /image/update.

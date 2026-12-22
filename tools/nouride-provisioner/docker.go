@@ -36,6 +36,8 @@ const (
 	pullBudget            = 12 * time.Minute
 	writeSlack            = 30 * time.Second
 	imageStateFile        = ".nouride-image"
+	latestCheckBudget     = 10 * time.Second
+	latestCheckTTL        = 15 * time.Minute
 )
 
 // pullCommandBudget leaves four minutes of pullBudget for the inspect, preflight, persist and
@@ -48,6 +50,7 @@ var (
 	ErrImageCheckFailed = errors.New("new nouride image failed its compatibility check")
 
 	networkNameRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+	digestRE      = regexp.MustCompile(`^[a-z0-9]+:[0-9a-f]{32,}$`)
 	prefixRE      = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
 	memoryRE      = regexp.MustCompile(`^[1-9][0-9]{0,5}[bkmgBKMG]?$`)
 )
@@ -205,6 +208,14 @@ type Manager struct {
 	lastUpdate  *ImageLastUpdate
 	upgrading   map[string]string
 	stateMu     sync.Mutex
+	latestMu    sync.Mutex
+	latest      registryLatest
+}
+
+type registryLatest struct {
+	digest    string
+	checkedAt string
+	expires   time.Time
 }
 
 // ImageLastUpdate records the outcome of the latest image update attempt.
@@ -234,13 +245,16 @@ type ContainerSummary struct {
 
 // ImageStatus describes the active Nouride image and managed container rollouts.
 type ImageStatus struct {
-	PullTarget  string           `json:"pullTarget"`
-	ActiveImage string           `json:"activeImage"`
-	ImageID     string           `json:"imageId"`
-	Digest      string           `json:"digest"`
-	CreatedAt   string           `json:"createdAt"`
-	Containers  ContainerSummary `json:"containers"`
-	LastUpdate  *ImageLastUpdate `json:"lastUpdate,omitempty"`
+	PullTarget      string           `json:"pullTarget"`
+	ActiveImage     string           `json:"activeImage"`
+	ImageID         string           `json:"imageId"`
+	Digest          string           `json:"digest"`
+	CreatedAt       string           `json:"createdAt"`
+	LatestDigest    string           `json:"latestDigest"`
+	LatestCheckedAt string           `json:"latestCheckedAt"`
+	UpdateAvailable *bool            `json:"updateAvailable"`
+	Containers      ContainerSummary `json:"containers"`
+	LastUpdate      *ImageLastUpdate `json:"lastUpdate,omitempty"`
 }
 
 // ImageUpdateResult is returned by POST /image/update.
@@ -438,6 +452,11 @@ func (m *Manager) ImageStatus(ctx context.Context) (ImageStatus, error) {
 		st.CreatedAt = created
 		st.Digest = digest
 	}
+	st.LatestDigest, st.LatestCheckedAt = m.registryLatestDigest(ctx, st.PullTarget)
+	if st.LatestDigest != "" && st.Digest != "" {
+		available := digestPart(st.LatestDigest) != digestPart(st.Digest)
+		st.UpdateAvailable = &available
+	}
 
 	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
@@ -479,6 +498,235 @@ func (m *Manager) ImageStatus(ctx context.Context) (ImageStatus, error) {
 		}
 	}
 	return st, nil
+}
+
+// registryLatestDigest returns the registry's current top-level digest for pullTarget, cached for
+// latestCheckTTL. A failure leaves the digest unknown (empty) without failing ImageStatus.
+func (m *Manager) registryLatestDigest(ctx context.Context, target string) (digest, checkedAt string) {
+	m.latestMu.Lock()
+	if time.Now().Before(m.latest.expires) {
+		digest, checkedAt = m.latest.digest, m.latest.checkedAt
+		m.latestMu.Unlock()
+		return digest, checkedAt
+	}
+	m.latestMu.Unlock()
+
+	cctx, cancel := context.WithTimeout(ctx, latestCheckBudget)
+	digest, err := m.queryRegistryDigest(cctx, target)
+	cancel()
+	checkedAt = ""
+	if err != nil {
+		log.Printf("registry check for %s: %v", target, err)
+		digest = ""
+	} else if digest != "" {
+		checkedAt = nowRFC3339()
+	}
+	m.latestMu.Lock()
+	m.latest = registryLatest{digest: digest, checkedAt: checkedAt, expires: time.Now().Add(latestCheckTTL)}
+	m.latestMu.Unlock()
+	return digest, checkedAt
+}
+
+// queryRegistryDigest asks the registry for the digest of the tag Docker pulls. RepoDigests holds
+// the top-level manifest (or multi-arch index) digest Docker resolved for the pull; accepting index
+// media types here and reading Docker-Content-Digest compares the same top-level object, never a
+// platform-specific child manifest.
+func (m *Manager) queryRegistryDigest(ctx context.Context, target string) (string, error) {
+	host, repo, tag, err := parseRegistryRef(target)
+	if err != nil {
+		return "", err
+	}
+	accept := strings.Join([]string{
+		"application/vnd.oci.image.index.v1+json",
+		"application/vnd.docker.distribution.manifest.list.v2+json",
+		"application/vnd.oci.image.manifest.v1+json",
+		"application/vnd.docker.distribution.manifest.v2+json",
+	}, ", ")
+	manifestURL := "https://" + host + "/v2/" + repo + "/manifests/" + url.PathEscape(tag)
+	hc := m.httpClient
+	if hc == nil {
+		hc = &http.Client{Timeout: latestCheckBudget}
+	}
+	head := func(token string) (*http.Response, error) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodHead, manifestURL, nil)
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Accept", accept)
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		return hc.Do(req)
+	}
+	resp, err := head("")
+	if err != nil {
+		return "", err
+	}
+	if resp.StatusCode == http.StatusUnauthorized {
+		challenge := resp.Header.Get("Www-Authenticate")
+		_ = resp.Body.Close()
+		token, terr := registryToken(ctx, hc, challenge)
+		if terr != nil {
+			return "", terr
+		}
+		resp, err = head(token)
+		if err != nil {
+			return "", err
+		}
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("registry answered %d", resp.StatusCode)
+	}
+	digest := strings.TrimSpace(resp.Header.Get("Docker-Content-Digest"))
+	if !digestRE.MatchString(digest) {
+		return "", errors.New("registry returned no digest")
+	}
+	return digest, nil
+}
+
+func registryToken(ctx context.Context, hc *http.Client, header string) (string, error) {
+	challenge := strings.TrimSpace(header)
+	if len(challenge) < 7 || !strings.EqualFold(challenge[:7], "Bearer ") {
+		return "", errors.New("unsupported registry challenge")
+	}
+	params := authParams(challenge[7:])
+	realm := params["realm"]
+	u, err := url.Parse(realm)
+	if err != nil || realm == "" || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+		return "", errors.New("registry challenge has no usable realm")
+	}
+	q := u.Query()
+	if v := params["service"]; v != "" {
+		q.Set("service", v)
+	}
+	if v := params["scope"]; v != "" {
+		q.Set("scope", v)
+	}
+	u.RawQuery = q.Encode()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	if err != nil {
+		return "", err
+	}
+	resp, err := hc.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("registry token answered %d", resp.StatusCode)
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	if err != nil {
+		return "", err
+	}
+	var out struct {
+		Token       string `json:"token"`
+		AccessToken string `json:"access_token"`
+	}
+	if json.Unmarshal(raw, &out) != nil {
+		return "", errors.New("registry token answer is unreadable")
+	}
+	token := out.Token
+	if token == "" {
+		token = out.AccessToken
+	}
+	if token == "" {
+		return "", errors.New("registry returned no token")
+	}
+	return token, nil
+}
+
+func authParams(s string) map[string]string {
+	out := map[string]string{}
+	for len(s) > 0 {
+		s = strings.TrimLeft(s, " ,")
+		if s == "" {
+			break
+		}
+		eq := strings.IndexByte(s, '=')
+		if eq <= 0 {
+			break
+		}
+		key := strings.ToLower(strings.TrimSpace(s[:eq]))
+		s = s[eq+1:]
+		var val string
+		if strings.HasPrefix(s, `"`) {
+			var b strings.Builder
+			i := 1
+			for i < len(s) {
+				if s[i] == '\\' && i+1 < len(s) {
+					b.WriteByte(s[i+1])
+					i += 2
+					continue
+				}
+				if s[i] == '"' {
+					i++
+					break
+				}
+				b.WriteByte(s[i])
+				i++
+			}
+			val = b.String()
+			s = s[i:]
+		} else if i := strings.IndexByte(s, ','); i >= 0 {
+			val = strings.TrimSpace(s[:i])
+			s = s[i+1:]
+		} else {
+			val = strings.TrimSpace(s)
+			s = ""
+		}
+		out[key] = val
+	}
+	return out
+}
+
+func parseRegistryRef(ref string) (registry, repo, tag string, err error) {
+	ref = strings.TrimSpace(ref)
+	if ref == "" || strings.ContainsAny(ref, " \t\r\n") {
+		return "", "", "", errors.New("invalid image reference")
+	}
+	if i := strings.IndexByte(ref, '@'); i >= 0 {
+		ref = ref[:i]
+	}
+	slash := strings.LastIndexByte(ref, '/')
+	colon := strings.LastIndexByte(ref, ':')
+	tag = "latest"
+	if colon > slash {
+		tag = ref[colon+1:]
+		ref = ref[:colon]
+	}
+	if tag == "" || strings.ContainsAny(tag, "/") {
+		return "", "", "", errors.New("invalid image tag")
+	}
+	firstSlash := strings.IndexByte(ref, '/')
+	if firstSlash < 0 {
+		registry, repo = "registry-1.docker.io", "library/"+ref
+	} else {
+		first := ref[:firstSlash]
+		if strings.ContainsAny(first, ".:") || first == "localhost" {
+			registry, repo = first, ref[firstSlash+1:]
+			if registry == "docker.io" || registry == "index.docker.io" {
+				registry = "registry-1.docker.io"
+			}
+		} else {
+			registry, repo = "registry-1.docker.io", ref
+			if !strings.Contains(repo, "/") {
+				repo = "library/" + repo
+			}
+		}
+	}
+	if registry == "" || repo == "" || strings.ContainsAny(repo, " \t\r\n") {
+		return "", "", "", errors.New("invalid image reference")
+	}
+	return registry, repo, tag, nil
+}
+
+func digestPart(s string) string {
+	if i := strings.LastIndexByte(s, '@'); i >= 0 {
+		return s[i+1:]
+	}
+	return s
 }
 
 // PullImage pulls the configured Nouride pull target, preflights it, persists its resolved
@@ -1372,6 +1620,8 @@ port = 18254
 kind = "openai"
 base_url = %q
 api_key = "kenari_api_key"
+identify = true
+headers = { "x-tenant" = %q }
 
 [llm.defaults]
 provider = "kenari"
@@ -1395,7 +1645,7 @@ enabled = %t
 
 [mcp_server]
 enabled = false
-`, "antares-"+slug, tzLine, m.cfg.InferenceBaseURL, m.cfg.DefaultModel, llmExtra.String(), m.cfg.ApprovalsLevel, pol.CronEnabled))
+`, "antares-"+slug, tzLine, m.cfg.InferenceBaseURL, slug, m.cfg.DefaultModel, llmExtra.String(), m.cfg.ApprovalsLevel, pol.CronEnabled))
 }
 
 func renderIdentityMD() []byte {

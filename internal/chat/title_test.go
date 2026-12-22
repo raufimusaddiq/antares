@@ -214,3 +214,55 @@ func TestTitleComesFromTheFirstMessageEvenWhenTheModelIsSlow(t *testing.T) {
 		t.Fatalf("title model calls %q", f.calls)
 	}
 }
+
+// Title calls carry the x-tenant header of the user whose chat is titled; a missing slug or lookup
+// error leaves the call unlabelled and still makes it.
+func TestTitleModelSendsEachUsersTenantSlug(t *testing.T) {
+	var mu sync.Mutex
+	var headers []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		headers = append(headers, r.Header.Get("x-tenant"))
+		mu.Unlock()
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"A Title"}}]}`))
+	}))
+	defer srv.Close()
+	m := &TitleModel{URL: srv.URL, Key: "k", Model: "m", Client: srv.Client()}
+	a := newApp(t, appOpts{titler: m})
+	alice, bobby := a.user("alice"), a.user("bobby")
+	idA := untitledChat(t, alice)
+	alice.send(idA, "alice question about laptops")
+	if got := titleOf(t, alice, idA, func(s string) bool { return s != "" }); got != "A Title" {
+		t.Fatalf("alice title %q", got)
+	}
+	idB := untitledChat(t, bobby)
+	bobby.send(idB, "bobby question about dinner")
+	if got := titleOf(t, bobby, idB, func(s string) bool { return s != "" }); got != "A Title" {
+		t.Fatalf("bobby title %q", got)
+	}
+	mu.Lock()
+	if len(headers) != 2 || headers[0] != alice.profile || headers[1] != bobby.profile || headers[0] == headers[1] {
+		mu.Unlock()
+		t.Fatalf("x-tenant headers = %q, want [%q %q]", headers, alice.profile, bobby.profile)
+	}
+	mu.Unlock()
+
+	noSlug := a.svc.withTenant(context.Background(), "no-such-user")
+	if noSlug.Value(tenantSlugKey{}) != nil {
+		t.Fatal("missing user produced a tenant slug")
+	}
+	if _, err := m.Title(noSlug, "still titled"); err != nil {
+		t.Fatalf("unlabelled title call failed: %v", err)
+	}
+	mu.Lock()
+	if headers[len(headers)-1] != "" {
+		t.Fatalf("unlabelled title sent x-tenant %q", headers[len(headers)-1])
+	}
+	mu.Unlock()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if got := a.svc.withTenant(ctx, alice.id); got.Value(tenantSlugKey{}) != nil {
+		t.Fatal("lookup error produced a tenant slug")
+	}
+}

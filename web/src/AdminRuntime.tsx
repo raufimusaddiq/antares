@@ -1,6 +1,7 @@
-import { useState } from "react";
-import { describeAdminCode, type AdminResult } from "./adminApi";
-import { triggerRuntimeUpdate, type RuntimeStatus, type RuntimeUpdateResult } from "./adminRuntimeApi";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { describeAdminCode, isForbidden, type AdminResult } from "./adminApi";
+import type { Load } from "./adminLoad";
+import { getRuntimeStatus, triggerRuntimeUpdate, type RuntimeStatus, type RuntimeUpdateResult } from "./adminRuntimeApi";
 
 function shortRef(s: string): string {
   if (!s) return "—";
@@ -29,13 +30,71 @@ function updateReasonText(outcome: string, reason: string): string {
   return (Object.hasOwn(UPDATE_REASON_TEXT, reason) ? UPDATE_REASON_TEXT[reason] : undefined) ?? (outcome === "ok" ? "the update completed" : "the reason was not recorded");
 }
 
+const OWN_UPDATE_RETRY_MS = 5000;
+const OWN_UPDATE_RETRY_LIMIT_MS = 5 * 60 * 1000;
+
+/** Loads the runtime status. After an update, the admin's own account may be requeued too: a
+ * 409 TENANT_NOT_READY keeps the current card and retries every 5 s for up to 5 min, then shows
+ * the normal failure. Any other failure behaves as a normal load. */
+export function useRuntimeStatus() {
+  const [state, setState] = useState<Load<RuntimeStatus>>({ kind: "loading" });
+  const [ownUpdating, setOwnUpdating] = useState(false);
+  const [seq, setSeq] = useState(0);
+  const afterUpdate = useRef(false);
+  const reload = useCallback((afterOwnUpdate = false) => {
+    afterUpdate.current = afterOwnUpdate;
+    setSeq((n) => n + 1);
+  }, []);
+  useEffect(() => {
+    const ctl = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const startedAt = Date.now();
+    if (!afterUpdate.current) setState((s) => (s.kind === "ready" ? s : { kind: "loading" }));
+    const fetchOnce = () => {
+      void getRuntimeStatus(ctl.signal).then((r) => {
+        if (ctl.signal.aborted) return;
+        if (r.ok) {
+          afterUpdate.current = false;
+          setOwnUpdating(false);
+          setState({ kind: "ready", value: r.value });
+          return;
+        }
+        if (isForbidden(r)) {
+          afterUpdate.current = false;
+          setOwnUpdating(false);
+          setState({ kind: "forbidden" });
+          return;
+        }
+        if (afterUpdate.current && r.code === "TENANT_NOT_READY" && r.status === 409 && Date.now() - startedAt < OWN_UPDATE_RETRY_LIMIT_MS) {
+          setOwnUpdating(true);
+          timer = setTimeout(fetchOnce, OWN_UPDATE_RETRY_MS);
+          return;
+        }
+        afterUpdate.current = false;
+        setOwnUpdating(false);
+        setState({ kind: "error", message: describeAdminCode(r.code, r.status) });
+      });
+    };
+    fetchOnce();
+    return () => {
+      ctl.abort();
+      if (timer) clearTimeout(timer);
+    };
+  }, [seq]);
+  return { state, ownUpdating, reload };
+}
+
 export function RuntimeUpdateCard({
   status,
   onRefresh,
+  onUpdateSuccess,
+  ownUpdating = false,
   trigger = triggerRuntimeUpdate,
 }: {
   status: RuntimeStatus;
   onRefresh: () => void;
+  onUpdateSuccess?: () => void;
+  ownUpdating?: boolean;
   trigger?: () => Promise<AdminResult<RuntimeUpdateResult>>;
 }) {
   const [busy, setBusy] = useState(false);
@@ -61,7 +120,7 @@ export function RuntimeUpdateCard({
         ? `Pulled new assistant runtime image (${shortRef(r.value.imageId)}). ${who} recreating containers; each one's chat pauses for about a minute.`
         : `Image is already up to date (${shortRef(r.value.imageId)}). ${who} recreating and re-checking containers.`
     );
-    onRefresh();
+    (onUpdateSuccess ?? onRefresh)();
   };
 
   const c = status.containers;
@@ -72,11 +131,15 @@ export function RuntimeUpdateCard({
     status.state === "OK"
       ? !verified
         ? "Not verified"
-        : failed
-          ? "Last update failed"
-          : c && c.outdated > 0
-            ? `${c.outdated} outdated`
-            : "Up to date"
+        : status.updateAvailable === true
+          ? "New version available"
+          : failed
+            ? "Last update failed"
+            : c && c.outdated > 0
+              ? `${c.outdated} outdated`
+              : status.updateAvailable === null
+                ? "Current version running, latest not checked"
+                : "Up to date"
       : status.state === "NOT_CONFIGURED"
         ? "Not configured"
         : status.state === "UNSUPPORTED"
@@ -88,7 +151,19 @@ export function RuntimeUpdateCard({
       <h2 id="runtime-h">Assistant runtime</h2>
       <p>
         {status.state === "OK" ? (
-          <span className={!verified ? "badge" : failed ? "badge bad" : c && c.outdated > 0 ? "badge" : "badge ok"}>{badgeLabel}</span>
+          <span
+            className={
+              !verified || status.updateAvailable === true
+                ? "badge"
+                : failed
+                  ? "badge bad"
+                  : status.updateAvailable === null || (c && c.outdated > 0)
+                    ? "badge"
+                    : "badge ok"
+            }
+          >
+            {badgeLabel}
+          </span>
         ) : (
           <span className={status.state === "NOT_CONFIGURED" ? "badge" : "badge bad"}>{badgeLabel}</span>
         )}
@@ -154,10 +229,16 @@ export function RuntimeUpdateCard({
           {error}
         </p>
       )}
-      {notice && (
+      {ownUpdating ? (
         <p className="label" role="status">
-          {notice}
+          Your own account is updating too. The card will refresh when it finishes.
         </p>
+      ) : (
+        notice && (
+          <p className="label" role="status">
+            {notice}
+          </p>
+        )
       )}
       <p className="tool-actions">
         <button type="button" disabled={busy || status.state !== "OK"} onClick={() => void runUpdate()}>
