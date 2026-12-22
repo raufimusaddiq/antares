@@ -728,6 +728,81 @@ export function check(source: string, partial = false, lib: GateLibrary = openui
       return null;
     }
     if (typeof v !== "object" || v === null) return null;
+    const raw = v as Record<string, unknown>;
+    const astKind = typeof raw.k === "string" ? raw.k : null;
+    if (astKind) {
+      // Runtime expressions (ternaries, inline components, Each, etc.) are checked with the same
+      // string, link, image, depth and node rules as static trees.
+      if (astKind === "Str") {
+        return visit(typeof raw.v === "string" ? raw.v : "", depth, key);
+      }
+      if (astKind === "Comp") {
+        const name = String(raw.name ?? "");
+        if (known.has(name)) {
+          if (++nodes > MAX_NODES) return "too many components";
+          if (depth > MAX_DEPTH) return "nested too deeply";
+          const mapped = raw.mappedProps && typeof raw.mappedProps === "object" ? raw.mappedProps as Record<string, unknown> : null;
+          if (mapped) {
+            for (const [k, val] of Object.entries(mapped)) {
+              const inner = visit(val, depth + 1, k);
+              if (inner) return inner;
+            }
+          } else if (Array.isArray(raw.args)) {
+            for (const arg of raw.args) {
+              const inner = visit(arg, depth + 1, "");
+              if (inner) return inner;
+            }
+          }
+          return null;
+        }
+        if (Array.isArray(raw.args)) {
+          for (const arg of raw.args) {
+            const inner = visit(arg, depth + 1, "");
+            if (inner) return inner;
+          }
+        }
+        return null;
+      }
+      if (astKind === "Arr") {
+        const els = Array.isArray(raw.els) ? raw.els : [];
+        if (els.length > MAX_ARRAY) return "list too long";
+        for (const el of els) {
+          const inner = visit(el, depth + 1, key);
+          if (inner) return inner;
+        }
+        return null;
+      }
+      if (astKind === "Obj") {
+        const entries = Array.isArray(raw.entries) ? raw.entries as Array<[string, unknown]> : [];
+        if (entries.length > MAX_ARRAY) return "list too long";
+        for (const [k, val] of entries) {
+          const inner = visit(val, depth + 1, k);
+          if (inner) return inner;
+        }
+        return null;
+      }
+      if (astKind === "Member") {
+        const inner = visit(raw.obj, depth + 1, "");
+        return inner;
+      }
+      if (astKind === "Index") {
+        return visit(raw.obj, depth + 1, "") ?? visit(raw.index, depth + 1, "");
+      }
+      if (astKind === "RuntimeRef" || astKind === "Null" || astKind === "Raw") return null;
+      if (astKind === "Call" && Array.isArray(raw.args)) {
+        for (const arg of raw.args) {
+          const inner = visit(arg, depth + 1, "");
+          if (inner) return inner;
+        }
+        return null;
+      }
+      for (const [k, val] of Object.entries(raw)) {
+        if (["k", "op", "field", "n", "type"].includes(k)) continue;
+        const inner = visit(val, depth + 1, key);
+        if (inner) return inner;
+      }
+      return null;
+    }
     const n = v as Node;
     if (n.type === "element") {
       if (!known.has(String(n.typeName))) return `component ${String(n.typeName)}`;
@@ -850,6 +925,81 @@ export function rewriteForReply(source: string, lib: GateLibrary = openuiChatLib
     if (n > 0 && n < 60) edits.push({ start: args[3].start, end: args[3].end, text: "60" });
   }
   edits.sort((a, b) => b.start - a.start);
+  for (const e of edits) out = out.slice(0, e.start) + e.text + out.slice(e.end);
+  return convertIndependentPercentCharts(out, lib);
+}
+
+function chartNumbers(expr: string, stmts: Map<string, string>): number[] | null {
+  let raw = expr.trim();
+  for (let depth = 0; depth < 4; depth++) {
+    if (raw.startsWith("(") && matchBracket(raw, 0) === raw.length - 1) raw = raw.slice(1, -1).trim();
+    else break;
+  }
+  if (/^[A-Za-z_]\w*$/.test(raw) && stmts.has(raw)) raw = stmts.get(raw)!.trim();
+  if (raw.startsWith("(") && matchBracket(raw, 0) === raw.length - 1) raw = raw.slice(1, -1).trim();
+  if (!raw.startsWith("[") || matchBracket(raw, 0) !== raw.length - 1) return null;
+  const parts = splitTop(raw, 1, raw.length - 1);
+  if (parts.length === 0) return null;
+  const values: number[] = [];
+  for (const p of parts) {
+    if (!/^[-+]?(?:\d+(?:\.\d+)?|\.\d+)$/.test(p.text)) return null;
+    const n = Number(p.text);
+    if (!Number.isFinite(n)) return null;
+    values.push(n);
+  }
+  return values;
+}
+
+function chartLabels(expr: string, stmts: Map<string, string>): string[] | null {
+  let raw = expr.trim();
+  for (let depth = 0; depth < 4; depth++) {
+    if (raw.startsWith("(") && matchBracket(raw, 0) === raw.length - 1) raw = raw.slice(1, -1).trim();
+    else break;
+  }
+  if (/^[A-Za-z_]\w*$/.test(raw) && stmts.has(raw)) raw = stmts.get(raw)!.trim();
+  if (raw.startsWith("(") && matchBracket(raw, 0) === raw.length - 1) raw = raw.slice(1, -1).trim();
+  if (!raw.startsWith("[") || matchBracket(raw, 0) !== raw.length - 1) return null;
+  const parts = splitTop(raw, 1, raw.length - 1);
+  const labels: string[] = [];
+  for (const p of parts) {
+    const s = stringLiteral(p.text);
+    if (s === null) return null;
+    labels.push(s);
+  }
+  return labels;
+}
+
+/**
+ * A RadialChart/PieChart says each value is a share of one total. Values that are clearly
+ * independent percentages (their sum exceeds 100 with a %/percent label, or every value is
+ * 0..100 and their sum exceeds 101) would print wrong shares, so render the same values and
+ * labels natively as a horizontal bar chart instead.
+ */
+export function convertIndependentPercentCharts(source: string, _lib: GateLibrary = openuiChatLibrary): string {
+  const stmts = new Map<string, string>();
+  for (const s of topStatements(source)) stmts.set(s.name, rhsOf(s.text));
+  const edits: Array<{ start: number; end: number; text: string }> = [];
+  for (const call of findCalls(source, new Set(["RadialChart", "PieChart"]))) {
+    const args = splitTop(source, call.open + 1, call.end);
+    if (args.length < 2) continue;
+    const values = chartNumbers(args[1].text, stmts);
+    if (!values) continue;
+    const labels = chartLabels(args[0].text, stmts);
+    const sum = values.reduce((a, b) => a + b, 0);
+    const percentCue = labels?.some((l) => /%|percent/i.test(l)) ?? false;
+    const independent = (percentCue && sum > 100) || (values.every((v) => v >= 0 && v <= 100) && sum > 101);
+    if (!independent) continue;
+    const labelsArg = source.slice(args[0].start, args[0].end);
+    const valuesArg = source.slice(args[1].start, args[1].end);
+    edits.push({
+      start: call.start,
+      end: call.end + 1,
+      text: `HorizontalBarChart(${labelsArg}, [Series("Value", ${valuesArg})], "grouped")`,
+    });
+  }
+  if (edits.length === 0) return source;
+  edits.sort((a, b) => b.start - a.start);
+  let out = source;
   for (const e of edits) out = out.slice(0, e.start) + e.text + out.slice(e.end);
   return out;
 }

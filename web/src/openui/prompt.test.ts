@@ -41,6 +41,13 @@ describe("the Visualize instruction", () => {
     expect(prompt).toContain("Never write, update, delete or change state on the server");
   });
 
+  it("states media provenance and chart-share rules without growing the instruction", () => {
+    const prompt = generate();
+    expect(prompt).toContain("put MEDIA:<exact path a tool returned in this conversation> in TextContent only then; never claim a picture otherwise.");
+    expect(prompt).toContain("RadialChart, PieChart and SingleStackedBarChart show shares of one whole only; for independent percentages use HorizontalBarChart or MetricIndicator.");
+    expect(readFileSync(target, "utf8").length).toBeLessThanOrEqual(40_000);
+  });
+
   it("states live-value, data-shape, table, privacy and language rules", () => {
     const prompt = generate();
     expect(prompt).toContain("defaults are null or empty lists, never example values");

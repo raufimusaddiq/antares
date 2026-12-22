@@ -133,6 +133,7 @@ export function useQueryTransport(reply: ReplyContextValue): QueryTransport {
   const pendingRef = useRef(new Map<string, Array<{ resolve: () => void; reject: (e: Error) => void }>>());
   const controllersRef = useRef(new Set<AbortController>());
   const cacheRef = useRef(new Map<string, { data: unknown; fetchedAt: string }>());
+  const lastOkRef = useRef(new Map<string, number>());
   const visibilityRef = useRef(new Set<() => void>());
 
   useEffect(
@@ -206,11 +207,30 @@ export function useQueryTransport(reply: ReplyContextValue): QueryTransport {
       await waitVisible();
       if (disposedRef.current) throw new Error("cancelled");
     }
-    put(key, raw, "loading");
     const ctl = new AbortController();
     controllersRef.current.add(ctl);
     let marked = false;
     try {
+      // A refresh (including a @Run(query) button) really reloads, but not faster than once per 10 s.
+      const lastOk = lastOkRef.current.get(key);
+      if (cached && lastOk !== undefined) {
+        const wait = 10_000 - (Date.now() - lastOk);
+        if (wait > 0) {
+          await new Promise<void>((resolve, reject) => {
+            const timer = setTimeout(() => {
+              ctl.signal.removeEventListener("abort", onAbort);
+              resolve();
+            }, wait);
+            const onAbort = () => {
+              clearTimeout(timer);
+              reject(new Error("cancelled"));
+            };
+            ctl.signal.addEventListener("abort", onAbort, { once: true });
+          });
+          if (disposedRef.current) throw new Error("cancelled");
+        }
+      }
+      put(key, raw, "loading");
       const r = await queryReply(raw, ctl.signal);
       if (disposedRef.current) throw new Error("cancelled");
       if (!r.ok) {
@@ -232,6 +252,7 @@ export function useQueryTransport(reply: ReplyContextValue): QueryTransport {
         throw new Error("No live data");
       }
       cacheRef.current.set(key, { data, fetchedAt: r.value.fetchedAt });
+      lastOkRef.current.set(key, Date.now());
       put(key, raw, "live", r.value.fetchedAt);
       return data;
     } catch (err) {

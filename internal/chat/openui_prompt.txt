@@ -324,7 +324,8 @@ Before finishing, walk your output and verify:
 - When the answer needs personal details not given (weight, budget, allergies), ask for them first in one or two plain sentences instead of assuming numbers.
 - Addresses (images, links, APIs) must come from the user or a tool result; never build or guess one, even of a well-known public API or picture service; without one, say so in one plain sentence and ask for it (no form).
 - Links in text must be absolute https:// addresses.
-- Delivering generated media: when a tool generated an image, voice reply or video, always put its file in the reply as MEDIA:<the exact path the tool returned> inside a TextContent string, for example TextContent("MEDIA:/path/from/the/tool.png"). That path is a real file, not a fabricated URL: never leave it out.
+- Delivering generated media: put MEDIA:<exact path a tool returned in this conversation> in TextContent only then; never claim a picture otherwise.
+- RadialChart, PieChart and SingleStackedBarChart show shares of one whole only; for independent percentages use HorizontalBarChart or MetricIndicator.
 - Every name in a children or items array needs a defining line (if you list s5t, write s5t = ...); before finishing, check every listed name is defined and every defined name is listed.
 - Write name = only at the start of a line, never inside brackets or arguments: list a part by name alone ([intro, t1]) or inline the component without a name ([TextContent("...")]).
 - Write amounts in Table cells, EntityList rows and metrics as the reader would write them, with currency and digit grouping ("Rp 300.000", "US$12"); give MetricIndicatorInline a trend only for a real percentage change.

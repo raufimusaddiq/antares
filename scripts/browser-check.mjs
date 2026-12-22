@@ -185,6 +185,111 @@ for (const g of OU_GROUPS) {
   ];
 }
 const OU_STREAM_INDICES = [0, 6, 9, 12, 28, 34, 19, 25, 38, 42, 58, 70, 104, 135, 117, 121, 113, 125, 129, 78, 100, 109, 147, 167, 155];
+
+// Expected geometry of a gallery chart program, used to check the SVG drawing itself.
+function ouSplitArgs(src) {
+  const out = [];
+  let depth = 0, start = 0, q = null;
+  for (let i = 0; i < src.length; i++) {
+    const c = src[i];
+    if (q) { if (c === "\\") i++; else if (c === q) q = null; continue; }
+    if (c === '"' || c === "'") { q = c; continue; }
+    if ("([{".includes(c)) depth++;
+    else if (")]}".includes(c)) depth--;
+    else if (c === "," && depth === 0) { out.push(src.slice(start, i).trim()); start = i + 1; }
+  }
+  const last = src.slice(start).trim();
+  if (last) out.push(last);
+  return out;
+}
+function ouChartSpec(c) {
+  if (!/^(BarChart|LineChart|AreaChart|HorizontalBarChart|RadarChart|PieChart|RadialChart|SingleStackedBarChart|ScatterChart)$/.test(c.component)) return null;
+  const stmts = {};
+  for (const line of c.program.split(/\r?\n/)) {
+    const m = /^\s*([A-Za-z_]\w*)\s*=\s*([\s\S]*)$/.exec(line);
+    if (m) stmts[m[1]] = m[2].trim();
+  }
+  const rhs = (x) => {
+    let t = String(x).trim();
+    for (let i = 0; i < 4; i++) {
+      if (/^[A-Za-z_]\w*$/.test(t) && stmts[t]) t = stmts[t].trim();
+      else break;
+    }
+    return t;
+  };
+  const arr = (x) => {
+    const t = rhs(x);
+    if (!t.startsWith("[")) return null;
+    try { return JSON.parse(t); } catch { return null; }
+  };
+  const call = (name) => {
+    const t = stmts[name];
+    if (!t) return null;
+    const m = /^([A-Za-z_]\w*)\s*\(([\s\S]*)\)$/.exec(t);
+    if (!m) return null;
+    return { name: m[1], args: ouSplitArgs(m[2]) };
+  };
+  const items = (x) => {
+    const t = rhs(x);
+    if (!t.startsWith("[") || !t.endsWith("]")) return [];
+    return ouSplitArgs(t.slice(1, -1)).map((p) => rhs(p));
+  };
+  const parseSeries = (x) => {
+    const parts = items(x);
+    return parts.map((p) => {
+      const m = /^Series\s*\(([\s\S]*)\)$/.exec(p);
+      if (!m) return { name: "", values: [] };
+      const a = ouSplitArgs(m[1]);
+      let name = String(a[0] ?? "").trim();
+      try { name = JSON.parse(name); } catch {}
+      let values = [];
+      try { values = JSON.parse(rhs(a[1])); } catch {}
+      return { name, values };
+    });
+  };
+  // find the chart statement (the one calling c.component)
+  let chartName = null;
+  for (const [name, t] of Object.entries(stmts)) if (new RegExp("^" + c.component + "\\s*\\(").test(t)) chartName = name;
+  if (!chartName) return null;
+  const cl = call(chartName);
+  if (!cl) return null;
+  const labels = arr(cl.args[0]) ?? [];
+  if (cl.name === "ScatterChart") {
+    const datasets = items(cl.args[0]).map((p) => {
+      const m = /^ScatterSeries\s*\(([\s\S]*)\)$/.exec(p);
+      if (!m) return { name: "", points: [] };
+      const a = ouSplitArgs(m[1]);
+      let name = String(a[0] ?? "").trim();
+      try { name = JSON.parse(name); } catch {}
+      const rawArr = rhs(a[1]);
+      const inner = rawArr.startsWith("[") && rawArr.endsWith("]") ? ouSplitArgs(rawArr.slice(1, -1)).map((q) => rhs(q)) : [];
+      const pts = inner.map((q) => {
+        const pt = /^Point\s*\(([^,]+),\s*([^)]+)\)$/.exec(String(q).trim());
+        return pt ? [Number(pt[1]), Number(pt[2])] : [NaN, NaN];
+      });
+      return { name, points: pts };
+    });
+    return { component: "ScatterChart", labels: [], series: [], datasets };
+  }
+  if (["PieChart", "RadialChart", "SingleStackedBarChart"].includes(cl.name)) {
+    const values = arr(cl.args[1]) ?? [];
+    let component = cl.name;
+    if (cl.name === "PieChart" || cl.name === "RadialChart") {
+      const sum = values.reduce((a, b) => a + b, 0);
+      const percentCue = labels.some((l) => /%|percent/i.test(String(l)));
+      if ((percentCue && sum > 100) || (values.every((v) => v >= 0 && v <= 100) && sum > 101)) {
+        return { component: "HorizontalBarChart", variant: "grouped", labels, series: [{ name: "Value", values }], convertedFrom: cl.name };
+      }
+    }
+    return { component, labels, values, series: [] };
+  }
+  if (cl.name === "RadarChart") {
+    return { component: "RadarChart", labels, series: parseSeries(cl.args[1]), variant: "line" };
+  }
+  const variant = cl.args[2] ? JSON.parse(cl.args[2]) : null;
+  return { component: cl.name, labels, series: parseSeries(cl.args[1]), variant };
+}
+
 const OU_STREAM_PROGRAMS = OU_STREAM_INDICES.map((i) => OU_GALLERY[i].program);
 DATA[OU_STREAM_REF_ID] = OU_STREAM_PROGRAMS.flatMap((program, i) => [
   { seq: 2 * i, role: "user", text: "Stream case " + i },
@@ -2367,7 +2472,7 @@ async function measureOpenUICase(args) {
     seq, drawn: Boolean(block && !fallback), fallback: Boolean(fallback), fallbackText: fallback ? norm(fallback.textContent).slice(0, 160) : "",
     note: Boolean(turn && turn.querySelector(".ou-note")), partial: /Partial reply/.test(turn ? turn.innerText : ""),
     missingTurn: !turn, expect: [], values: [], lowContrast: [], overlaps: [], overflow: [], small: [],
-    images: [], gates: [], queries: [], loadButtons: [], queryStates: [], textCount: 0,
+    images: [], gates: [], queries: [], loadButtons: [], queryStates: [], chartProblems: [], controlProblems: [], textCount: 0,
   };
   if (!block) return out;
   const hiddenAncestor = (el) => {
@@ -2542,6 +2647,370 @@ async function measureOpenUICase(args) {
     out.values.push({ v, ok: tokens.some((t) => Math.abs(t - n) < 1e-9) });
   }
 
+  // ---- chart drawing geometry: bars, points, slices, zero/negative and palette ----
+  if (args.chart) {
+    const spec = args.chart;
+    const problems = [];
+    const crect = (el) => { const r = el.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height, right: r.right, bottom: r.bottom, cx: r.left + r.width / 2, cy: r.top + r.height / 2 }; };
+    const near = (a, b, tol) => Math.abs(a - b) <= tol;
+    const parseNum = (s) => {
+      const str = String(s).replace(/\u2212/g, "-").trim();
+      if (!/^[-+]?\d[\d,]*(?:\.\d+)?\s*[kKmM%]?$/.test(str)) return null;
+      let n = Number(str.replace(/[kKmM%]\s*$/, "").replace(/,/g, ""));
+      if (!Number.isFinite(n)) return null;
+      if (/[kK]$/.test(str)) n *= 1000;
+      else if (/[mM]$/.test(str)) n *= 1_000_000;
+      return n;
+    };
+    const fit = (pts, key) => {
+      if (pts.length < 2) return null;
+      const xs = pts.map((p) => p.value), ys = pts.map((p) => p[key]);
+      const vals = [...new Set(xs)].sort((a, b) => a - b);
+      if (vals.length < 2) return null;
+      const mx = xs.reduce((a, b) => a + b, 0) / xs.length, my = ys.reduce((a, b) => a + b, 0) / ys.length;
+      let num = 0, den = 0;
+      for (let i = 0; i < xs.length; i++) { num += (xs[i] - mx) * (ys[i] - my); den += (xs[i] - mx) ** 2; }
+      if (!den) return null;
+      const b = num / den, a = my - b * mx;
+      const err = Math.max(...ys.map((y, i) => Math.abs(y - (a + b * xs[i]))));
+      return { a, b, err, span: Math.max(...ys) - Math.min(...ys) };
+    };
+    const tickPoint = (el) => {
+      const m = el.getScreenCTM();
+      const x = Number(el.getAttribute("x") || 0), y = Number(el.getAttribute("y") || 0);
+      if (m && Number.isFinite(x) && Number.isFinite(y) && (el.hasAttribute("x") || el.hasAttribute("y"))) {
+        const pt = new DOMPoint(x, y).matrixTransform(m);
+        return { x: pt.x, y: pt.y };
+      }
+      const r = crect(el);
+      return { x: r.cx, y: r.cy };
+    };
+    const allTicks = () => [...block.querySelectorAll("svg text")].map((el) => {
+      const v = parseNum(el.textContent);
+      if (v === null) return null;
+      const r = crect(el);
+      if (!(r.w > 0 && r.h > 0)) return null;
+      const p = tickPoint(el);
+      return { value: v, x: p.x, y: p.y, cls: String(el.getAttribute("class") || "") };
+    }).filter(Boolean);
+    const colorOf = (el) => {
+      const cs = getComputedStyle(el);
+      return { fill: cs.fill, stroke: cs.stroke, bg: cs.backgroundColor };
+    };
+    const visibleSlicePaths = (sel) => [...block.querySelectorAll("svg path")].filter((p) => {
+      if (p.classList.contains("openui-pie-chart-track")) return false;
+      if (sel === ".pie" && !p.closest(".openui-pie-chart, .openui-pie-chart-container")) return false;
+      if (sel === ".radial" && !p.closest(".openui-radial-chart-svg-wrapper, .openui-radial-chart-container")) return false;
+      const cs = getComputedStyle(p);
+      const f = cs.fill;
+      return typeof p.getTotalLength === "function" && f && f !== "none" && f !== "rgba(0, 0, 0, 0)" && f !== "transparent";
+    });
+    const arcSpan = (path) => {
+      const len = path.getTotalLength();
+      if (!(len > 0.5)) return 0;
+      const n = 180;
+      const angs = [];
+      for (let i = 0; i <= n; i++) {
+        const pt = path.getPointAtLength((len * i) / n);
+        const rad = Math.hypot(pt.x, pt.y);
+        if (rad < 2) continue;
+        angs.push(Math.atan2(pt.y, pt.x));
+      }
+      if (angs.length < 2) return 0;
+      angs.sort((a, b) => a - b);
+      let maxGap = 0;
+      for (let i = 0; i < angs.length; i++) {
+        const a = angs[i], b = angs[(i + 1) % angs.length] + (i + 1 === angs.length ? 2 * Math.PI : 0);
+        maxGap = Math.max(maxGap, b - a);
+      }
+      return Math.max(0, 2 * Math.PI - maxGap);
+    };
+    const samplePoints = (d) => {
+      const toks = String(d || "").match(/[A-Za-z]|-?\d*\.?\d+(?:e[-+]?\d+)?/g) || [];
+      let i = 0, cmd = "", cx = 0, cy = 0, sx = 0, sy = 0;
+      const pts = [];
+      while (i < toks.length) {
+        if (/[A-Za-z]/.test(toks[i])) cmd = toks[i++];
+        const rel = cmd === cmd.toLowerCase();
+        const C = cmd.toUpperCase();
+        const next = () => Number(toks[i++]);
+        if (C === "M" || C === "L") {
+          let x = next(), y = next();
+          if (rel) { x += cx; y += cy; }
+          cx = x; cy = y; if (C === "M") { sx = x; sy = y; }
+          pts.push([cx, cy]);
+        } else if (C === "H") {
+          let x = next(); if (rel) x += cx; cx = x; pts.push([cx, cy]);
+        } else if (C === "V") {
+          let y = next(); if (rel) y += cy; cy = y; pts.push([cx, cy]);
+        } else if (C === "C") {
+          next(); next(); next(); next(); let x = next(), y = next();
+          if (rel) { x += cx; y += cy; }
+          cx = x; cy = y; pts.push([cx, cy]);
+        } else if (C === "S" || C === "Q") {
+          next(); next(); let x = next(), y = next();
+          if (rel) { x += cx; y += cy; }
+          cx = x; cy = y; pts.push([cx, cy]);
+        } else if (C === "T") {
+          let x = next(), y = next(); if (rel) { x += cx; y += cy; } cx = x; cy = y; pts.push([cx, cy]);
+        } else if (C === "A") {
+          next(); next(); next(); next(); next(); let x = next(), y = next();
+          if (rel) { x += cx; y += cy; }
+          cx = x; cy = y; pts.push([cx, cy]);
+        } else if (C === "Z") {
+          cx = sx; cy = sy;
+        } else { i++; }
+      }
+      return pts;
+    };
+    const marks = [];
+    const addMark = (el, which) => {
+      const c = colorOf(el);
+      const val = which === "bg" ? c.bg : c[which];
+      if (val && val !== "none" && val !== "rgba(0, 0, 0, 0)" && val !== "transparent") marks.push({ color: val, el });
+    };
+    if (spec.component === "BarChart" || spec.component === "HorizontalBarChart") {
+      const horiz = spec.component === "HorizontalBarChart";
+      const sel = horiz ? ".openui-horizontal-bar-chart-bar" : ".openui-bar-chart-bar";
+      const bars = [...block.querySelectorAll(sel)];
+      const rowMajor = [];
+      for (let i = 0; i < spec.labels.length; i++) for (const s of spec.series) rowMajor.push(s.values[i]);
+      const seriesMajor = [];
+      for (const s of spec.series) for (let i = 0; i < spec.labels.length; i++) seriesMajor.push(s.values[i]);
+      const expected = !horiz && spec.variant === "stacked" ? seriesMajor : rowMajor;
+      if (bars.length !== expected.length) problems.push("bar count " + bars.length + " != " + expected.length);
+      bars.forEach((b, i) => {
+        addMark(b, "fill");
+        if (i >= expected.length) return;
+        const v = Number(expected[i]);
+        const val = Number.isFinite(v) ? v : 0;
+        const r = crect(b);
+        const neg = b.classList.contains("openui-bar-chart-bar--negative") || b.classList.contains("openui-horizontal-bar-chart-bar--negative");
+        if (val < 0 && !neg) problems.push("bar " + i + " negative sign class missing");
+        if (val >= 0 && neg) problems.push("bar " + i + " positive has negative class");
+        if (Math.abs(val) < 1e-9) {
+          if ((horiz ? r.w : r.h) > 2) problems.push("zero bar " + i + " draws " + (horiz ? r.w : r.h).toFixed(1) + "px");
+        }
+      });
+      const tickKey = horiz ? "x" : "y";
+      const ticks = (() => {
+        const t = allTicks();
+        return horiz ? t.filter((x) => /x-tick/.test(x.cls) || !/y-tick/.test(x.cls)) : t.filter((x) => /y-tick/.test(x.cls) || !/x-tick/.test(x.cls));
+      })();
+      const tf = fit(ticks, tickKey);
+      if (!tf || tf.err > Math.max(4, tf.span * 0.03)) problems.push("axis ticks not linear: " + JSON.stringify({ err: tf?.err, span: tf?.span, n: ticks.length }));
+      else if ((horiz && tf.b <= 0) || (!horiz && tf.b >= 0)) problems.push("axis direction wrong: " + tf.b);
+      if (tf) {
+        const scale = Math.abs(tf.b);
+        const zero = horiz ? tf.a : tf.a;
+        let base = null;
+        bars.forEach((b, i) => {
+          const v = Number(expected[i]);
+          const val = Number.isFinite(v) ? v : 0;
+          if (Math.abs(val) < 1e-9) return;
+          const r = crect(b);
+          const dim = horiz ? r.w : r.h;
+          const want = scale * Math.abs(val);
+          if (!near(dim, want, Math.max(2.5, want * 0.06))) problems.push("bar " + i + " " + (horiz ? "width" : "height") + " " + dim.toFixed(1) + " != " + want.toFixed(1) + " for " + val + " scale=" + scale.toFixed(3) + " ticks=" + ticks.map((t) => t.value + "@" + Math.round(horiz ? t.x : t.y)).join(",") + " r=" + [r.x, r.y, r.w, r.h].map((x) => Math.round(x)).join("/"));
+          if (spec.variant !== "stacked") {
+            const bLine = horiz ? (val > 0 ? r.x : r.right) : (val > 0 ? r.bottom : r.y);
+            if (base === null) base = bLine;
+            else if (!near(base, bLine, 3)) problems.push("bar " + i + " baseline " + bLine.toFixed(1) + " != " + base.toFixed(1));
+            if (!near(base, zero, 5)) problems.push("bars baseline " + base.toFixed(1) + " != axis zero " + zero.toFixed(1));
+          }
+        });
+      }
+    } else if (spec.component === "LineChart" || spec.component === "AreaChart") {
+      const isArea = spec.component === "AreaChart";
+      const lines = [...block.querySelectorAll(isArea ? ".openui-area-chart-area-line" : ".openui-line-chart-line")];
+      if (lines.length !== spec.series.length) problems.push("series lines " + lines.length + " != " + spec.series.length);
+      lines.forEach((p) => { addMark(p, "stroke"); });
+      const ticks = allTicks();
+      const tf = fit(ticks, "y");
+      if (!tf || tf.err > Math.max(4, tf.span * 0.03) || tf.b >= 0) problems.push("y axis ticks not linear/up: " + JSON.stringify({ err: tf?.err, b: tf?.b, n: ticks.length }));
+      const expectedPts = [];
+      for (const s of spec.series) for (let i = 0; i < spec.labels.length; i++) expectedPts.push({ s: s.name, i, value: s.values[i] });
+      // Both charts draw one line path per series; transform its endpoints to client coordinates and
+      // check every value is present, y matches the axis, and x is in label order.
+      lines.forEach((p, si) => {
+        // AreaChart stacks its series: each drawn point is the running sum up to this series.
+        const rawVals = spec.series[si]?.values ?? [];
+        const vals = rawVals.map((_, i) => {
+          if (!isArea) return rawVals[i];
+          let sum = 0;
+          for (let k = 0; k <= si; k++) {
+            const v = spec.series[k]?.values[i];
+            if (Number.isFinite(v)) sum += v;
+          }
+          return sum;
+        });
+        const finiteVals = vals.filter((v) => Number.isFinite(v));
+        const m = p.getScreenCTM();
+        const toClient = ([x, y]) => {
+          if (!m) return [x, y];
+          const pt = new DOMPoint(x, y).matrixTransform(m);
+          return [pt.x, pt.y];
+        };
+        const local = samplePoints(p.getAttribute("d")).map(toClient);
+        const dots = [...block.querySelectorAll(isArea ? ".openui-area-chart-dot" : ".openui-line-chart-dot")].filter((d) => d.closest("svg"));
+        let actual = local;
+        if (!isArea && dots.length) {
+          const group = dots.slice(si * spec.labels.length, (si + 1) * spec.labels.length).map((d) => {
+            addMark(d, "fill");
+            const r = crect(d);
+            return [r.cx, r.cy];
+          });
+          if (group.length === finiteVals.length) actual = group;
+        }
+        let prevX = -Infinity;
+        actual.forEach((q, i) => {
+          if (q[0] < prevX - 0.5) problems.push((isArea ? "area" : "line") + " series " + si + " point " + i + " out of left-to-right order");
+          prevX = q[0];
+        });
+        if (actual.length === finiteVals.length) {
+          actual.forEach((q, i) => {
+            const v = finiteVals[i];
+            if (tf && Number.isFinite(v)) {
+              const wantY = tf.a + tf.b * v;
+              if (!near(q[1], wantY, Math.max(4, Math.abs(tf.span) * 0.04))) problems.push((isArea ? "area" : "line") + " series " + si + " point " + i + " y " + q[1].toFixed(1) + " != " + wantY.toFixed(1) + " for " + v);
+            }
+          });
+        } else {
+          if (actual.length < finiteVals.length) problems.push((isArea ? "area" : "line") + " series " + si + " point count " + actual.length + " < " + finiteVals.length);
+          if (isArea) {
+            finiteVals.forEach((v, i) => {
+              if (!tf || !Number.isFinite(v)) return;
+              const wantY = tf.a + tf.b * v;
+              if (!actual.some((q) => near(q[1], wantY, Math.max(5, Math.abs(tf.span) * 0.05)))) problems.push("area series " + si + " value " + i + " (" + v + ") missing from drawing");
+            });
+          }
+        }
+      });
+    } else if (spec.component === "ScatterChart") {
+      const dots = [...block.querySelectorAll(".openui-scatter-chart-dot")];
+      const expected = [];
+      for (const ds of spec.datasets) for (const pt of ds.points) expected.push({ ds: ds.name, x: pt[0], y: pt[1] });
+      if (dots.length !== expected.length) problems.push("scatter point count " + dots.length + " != " + expected.length);
+      const yt = fit(allTicks().filter((t) => /y-tick/.test(t.cls)), "y");
+      const xt = fit(allTicks().filter((t) => /x-tick/.test(t.cls)), "x");
+      if (!yt) problems.push("scatter y ticks missing");
+      if (!xt) problems.push("scatter x ticks missing");
+      dots.forEach((d, i) => {
+        addMark(d, "fill");
+        const e = expected[i];
+        if (!e) return;
+        const r = crect(d);
+        if (xt && !near(r.cx, xt.a + xt.b * e.x, Math.max(4, Math.abs(xt.span) * 0.04))) problems.push("scatter point " + i + " x " + r.cx.toFixed(1) + " != " + (xt.a + xt.b * e.x).toFixed(1) + " xticks=" + allTicks().filter((t) => /x-tick/.test(t.cls)).map((t) => t.value + "@" + Math.round(t.x)).join(",") + " r=" + Math.round(r.cx) + "/" + Math.round(r.w));
+        if (yt && !near(r.cy, yt.a + yt.b * e.y, Math.max(4, Math.abs(yt.span) * 0.04))) problems.push("scatter point " + i + " y " + r.cy.toFixed(1) + " != " + (yt.a + yt.b * e.y).toFixed(1));
+      });
+    } else if (spec.component === "RadarChart") {
+      const polys = [...block.querySelectorAll(".openui-radar-chart-polygon-stroke")];
+      const areas = [...block.querySelectorAll(".openui-radar-chart-polygon-area")];
+      if (polys.length !== spec.series.length) problems.push("radar series " + polys.length + " != " + spec.series.length);
+      const use = polys.length ? polys : areas;
+      const radii = [];
+      use.forEach((p, si) => {
+        addMark(p, polys.length ? "stroke" : "fill");
+        const pts = (p.getAttribute("points") || "").trim().split(/\s+/).map((q) => q.split(",").map(Number)).filter((q) => q.length === 2 && q.every(Number.isFinite));
+        if (pts.length !== spec.labels.length) problems.push("radar series " + si + " vertices " + pts.length + " != " + spec.labels.length);
+        pts.forEach((q, i) => {
+          const val = spec.series[si]?.values[i];
+          if (Number.isFinite(val)) radii.push({ value: val, r: Math.hypot(q[0], q[1]), si, i });
+        });
+        if (pts.length > 1) {
+          const angs = pts.map((q) => Math.hypot(q[0], q[1]) < 1 ? null : Math.atan2(q[1], q[0]));
+          let steps = 0, prev = null;
+          for (const a of angs) {
+            if (a === null) continue;
+            if (prev !== null) {
+              let d = a - prev; while (d < 0) d += 2 * Math.PI;
+              if (d > 0.01) steps++;
+            }
+            prev = a;
+          }
+          const present = angs.filter((a) => a !== null).length;
+          if (steps !== Math.max(0, present - 1) && present > 1) problems.push("radar series " + si + " vertices not in axis order");
+        }
+      });
+      const rfit = fit(radii, "r");
+      if (rfit && rfit.err > Math.max(4, rfit.span * 0.04)) problems.push("radar radii not proportional to values");
+    } else if (spec.component === "PieChart" || spec.component === "RadialChart") {
+      const allPiePaths = visibleSlicePaths(spec.component === "PieChart" ? ".pie" : ".radial");
+      // Pie and Radial draw the slices sorted by value (largest first).
+      const vals = [...(spec.values || [])].sort((a, b) => b - a);
+      const sum = vals.reduce((a, b) => a + Math.max(0, b), 0);
+      const maxVal = Math.max(0, ...vals);
+      if (allPiePaths.length !== vals.length) problems.push(spec.component + " slices " + allPiePaths.length + " != " + vals.length);
+      allPiePaths.forEach((p, i) => {
+        addMark(p, "fill");
+        const span = arcSpan(p);
+        const v = vals[i] ?? 0;
+        const want = spec.component === "PieChart" ? (sum > 0 && v > 0 ? (v / sum) * 2 * Math.PI : 0) : (maxVal > 0 && v > 0 ? (v / maxVal) * 2 * Math.PI : 0);
+        const tol = Math.max(0.16, want * 0.1);
+        if (Math.abs(span - want) > tol) problems.push(spec.component + " slice " + i + " angle " + span.toFixed(2) + " != " + want.toFixed(2) + " for " + v);
+      });
+    } else if (spec.component === "SingleStackedBarChart") {
+      const segs = [...block.querySelectorAll(".openui-segmented-bar-segment")];
+      const vals = spec.values || [];
+      if (segs.length !== vals.length) problems.push("segmented segments " + segs.length + " != " + vals.length);
+      const total = vals.reduce((a, b) => a + Math.max(0, b), 0);
+      segs.forEach((s, i) => {
+        addMark(s, "bg");
+        const pct = parseFloat(s.style.width || s.getAttribute("style")?.match(/width:\s*([\d.]+)%/)?.[1] || "0");
+        const v = vals[i] ?? 0;
+        const want = total > 0 ? (Math.max(0, v) / total) * 100 : 0;
+        if (!near(pct, want, Math.max(1.5, want * 0.05))) problems.push("segment " + i + " width " + pct.toFixed(1) + "% != " + want.toFixed(1) + "%");
+      });
+    }
+    if (marks.length) {
+      const parseC = (str) => {
+        if (!str) return null;
+        let m = /rgba?\(([^)]+)\)/.exec(str);
+        if (m) {
+          const p = m[1].split(/[ ,/]+/).filter(Boolean).map(Number);
+          if (p.length >= 3 && p.slice(0, 3).every((x) => Number.isFinite(x))) return [p[0], p[1], p[2], p[3] === undefined ? 1 : p[3]];
+        }
+        m = /color\(srgb\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)(?:\s*\/\s*([\d.]+))?\)/.exec(str);
+        if (m) return [Number(m[1]) * 255, Number(m[2]) * 255, Number(m[3]) * 255, m[4] === undefined ? 1 : Number(m[4])];
+        return null;
+      };
+      const hexC = (str) => {
+        const h = String(str || "").trim();
+        let m = /^#([0-9a-f]{6})$/i.exec(h);
+        if (m) return [parseInt(m[1].slice(0, 2), 16), parseInt(m[1].slice(2, 4), 16), parseInt(m[1].slice(4, 6), 16), 1];
+        m = /^#([0-9a-f]{3})$/i.exec(h);
+        return m ? [...m[1]].map((c) => parseInt(c + c, 16)).concat(1) : parseC(h);
+      };
+      const rootCS = getComputedStyle(document.documentElement);
+      const palette = [1, 2, 3, 4, 5].map((n) => hexC(rootCS.getPropertyValue("--chart-" + n))).filter(Boolean);
+      for (const m of marks) {
+        const c = parseC(m.color);
+        if (!c || c[3] < 0.5) continue;
+        if (!palette.some((p) => Math.abs(p[0] - c[0]) <= 2 && Math.abs(p[1] - c[1]) <= 2 && Math.abs(p[2] - c[2]) <= 2)) {
+          problems.push("chart mark colour " + m.color + " is not in the app chart palette");
+        }
+      }
+      const card = block.querySelector(".openui-card") || block;
+      let bg = parseC(getComputedStyle(card).backgroundColor);
+      if (!bg || bg[3] < 0.5) bg = parseC(getComputedStyle(document.body).backgroundColor) || [255, 255, 255, 1];
+      const lum = (c) => {
+        const f = (v) => { const s = v / 255; return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4); };
+        return 0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2]);
+      };
+      const ratio = (fg, bgc) => { const l1 = lum(fg), l2 = lum(bgc); return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05); };
+      for (const m of marks) {
+        const c = parseC(m.color);
+        if (!c || c[3] < 0.5) continue;
+        const cr = ratio(c, bg);
+        if (cr < 3) problems.push("chart colour " + m.color + " contrast " + cr.toFixed(2) + " < 3 on " + bg.slice(0, 3).map((x) => Math.round(x)).join(","));
+      }
+      const colors = [...new Set(marks.map((m) => m.color))];
+      const expectedSeries = spec.series?.length || spec.datasets?.length || (spec.component === "PieChart" || spec.component === "RadialChart" || spec.component === "SingleStackedBarChart" ? Math.min(5, (spec.values || []).filter((v) => v > 0).length) : 0);
+      if (expectedSeries > 1 && colors.length < Math.min(expectedSeries, 2) && expectedSeries === 2) problems.push("chart series colours not distinct: " + colors.join(", "));
+    }
+    out.chartProblems = [...new Set(problems)].slice(0, 12);
+  }
+
   // ---- no page or card sideways overflow; a native carousel or code block may scroll inside itself ----
   const pageOverflow = Math.max(
     0,
@@ -2656,6 +3125,41 @@ async function measureOpenUICase(args) {
     }
     out.small = out.small.slice(0, 12);
   }
+
+  // ---- touch controls keep a 20px visual mark inside a 44px hit area; fields keep labels close; full-width buttons centre text ----
+  const controlProblems = [];
+  for (const el of block.querySelectorAll(".openui-checkbox-item-root, .openui-radio-item-root, .openui-switch-item-root")) {
+    if (!visible(el)) continue;
+    const r = el.getBoundingClientRect();
+    if (r.width < 43.5 || r.height < 43.5) controlProblems.push(ouDescribe(el) + " hit area " + Math.round(r.width) + "x" + Math.round(r.height));
+    if (el.classList.contains("openui-checkbox-item-root") || el.classList.contains("openui-switch-item-root")) {
+      const before = getComputedStyle(el, "::before");
+      const bw = parseFloat(before.width), bh = parseFloat(before.height);
+      if (el.classList.contains("openui-checkbox-item-root") && (Math.round(bw) !== 20 || Math.round(bh) !== 20)) controlProblems.push("checkbox visual box " + bw + "x" + bh);
+      if (el.classList.contains("openui-switch-item-root") && !(bh >= 18 && bh <= 22 && bw >= 30 && bw <= 44)) controlProblems.push("switch visual " + bw + "x" + bh);
+    } else {
+      const svg = el.querySelector("svg");
+      if (svg) {
+        const sr = svg.getBoundingClientRect();
+        if (Math.round(sr.width) !== 20 || Math.round(sr.height) !== 20) controlProblems.push("radio visual " + Math.round(sr.width) + "x" + Math.round(sr.height));
+      }
+    }
+  }
+  for (const fc of block.querySelectorAll(".openui-form-control")) {
+    const label = fc.querySelector(":scope > .openui-label");
+    if (!label) continue;
+    const field = label.nextElementSibling;
+    if (!field) continue;
+    const lr = label.getBoundingClientRect(), fr = field.getBoundingClientRect();
+    const gap = fr.top - lr.bottom;
+    if (gap > 12) controlProblems.push("form label gap " + gap.toFixed(1) + "px");
+  }
+  for (const b of block.querySelectorAll(".openui-buttons-vertical .openui-button-base")) {
+    if (!visible(b)) continue;
+    const cs = getComputedStyle(b);
+    if (cs.justifyContent !== "center" || cs.textAlign !== "center") controlProblems.push("full-width button text not centred: " + cs.justifyContent + "/" + cs.textAlign);
+  }
+  out.controlProblems = controlProblems.slice(0, 8);
 
   // ---- text / value rectangles must not overlap ----
   const rects = [];
@@ -2778,7 +3282,7 @@ async function openuiGallery(browser) {
       await page.waitForTimeout(cfg.large ? 250 : 120);
       const results = [];
       for (const c of g.cases) {
-        const m = await page.evaluate(measureOpenUICase, { seq: c.seq, expectText: c.expectText || [], expectValues: c.expectValues || [], safe: c.safe, touch: cfg.touch, devW: cfg.w });
+        const m = await page.evaluate(measureOpenUICase, { seq: c.seq, expectText: c.expectText || [], expectValues: c.expectValues || [], safe: c.safe, touch: cfg.touch, devW: cfg.w, chart: ouChartSpec(c) });
         m.mode = c.mode || "";
         m.component = c.component;
         m.kind = c.kind;
@@ -2800,10 +3304,12 @@ async function openuiGallery(browser) {
         if (m.note || m.partial) fail(tag, "unexpected Partial reply/source note");
         for (const e of m.expect) if (!e.ok) fail(tag, "expectText not visible/not clipped: " + JSON.stringify(e.target) + " (" + e.why + ")");
         for (const v of m.values) if (!v.ok) fail(tag, "chart value missing from DOM/accessible text: " + v.v);
+        for (const p of m.chartProblems || []) fail(tag, "chart drawing: " + p);
         if (m.pageOverflow > 0.5) fail(tag, "page sideways overflow " + m.pageOverflow + "px");
         if (m.overflow.length) fail(tag, "card sideways overflow: " + m.overflow.join("; "));
         for (const ctr of m.lowContrast) fail(tag, "contrast " + ctr.ratio + " <4.5 for " + JSON.stringify(ctr.text) + " " + ctr.color + " on " + ctr.bg);
         for (const s of m.small) fail(tag, "touch target <44px: " + s.el + " " + s.w + "x" + s.h);
+        for (const p of m.controlProblems || []) fail(tag, "control layout: " + p);
         for (const o of m.overlaps) fail(tag, "text overlaps " + JSON.stringify(o.a) + " / " + JSON.stringify(o.b) + " by " + o.ox + "x" + o.oy);
         if (c.mode === "image" || c.mode === "markdown-image") {
           if (!m.images.some((im) => im.src.includes("url=") && im.complete && im.nw > 0 && im.visible)) fail(tag, "trusted picture did not load: " + JSON.stringify(m.images));
@@ -2838,6 +3344,45 @@ async function openuiGallery(browser) {
       }
       groupsOut.push({ id: g.id, results });
     }
+    const jumpClear = await page.evaluate(() => {
+      const b = document.querySelector(".jump-slot button, .vjump button");
+      if (!b) return { present: false };
+      const br = b.getBoundingClientRect();
+      const log = document.querySelector(".log");
+      if (!log) return { present: true, clear: true };
+      const lr = log.getBoundingClientRect();
+      const overlap = !(br.bottom <= lr.top + 1 || br.top >= lr.bottom - 1 || br.right <= lr.left + 1 || br.left >= lr.right - 1);
+      return { present: true, clear: !overlap, br: [br.left, br.top, br.right, br.bottom].map(Math.round), lr: [lr.left, lr.top, lr.right, lr.bottom].map(Math.round) };
+    });
+    check("openui-gallery " + cfg.name + ": scroll down button does not cover the conversation text", !jumpClear.present || jumpClear.clear, JSON.stringify(jumpClear));
+    const paletteCheck = await page.evaluate(() => {
+      const cs = getComputedStyle(document.documentElement);
+      const hex = (v) => {
+        const h = String(v).trim();
+        let m = /^#([0-9a-f]{6})$/i.exec(h);
+        if (m) return [parseInt(m[1].slice(0, 2), 16), parseInt(m[1].slice(2, 4), 16), parseInt(m[1].slice(4, 6), 16)];
+        m = /^#([0-9a-f]{3})$/i.exec(h);
+        if (m) return [...m[1]].map((c) => parseInt(c + c, 16));
+        return null;
+      };
+      const card = hex(cs.getPropertyValue("--card")) || (cs.colorScheme.includes("dark") ? [33, 32, 28] : [255, 255, 255]);
+      const cols = [1, 2, 3, 4, 5].map((n) => hex(cs.getPropertyValue("--chart-" + n))).filter(Boolean);
+      const lum = (c) => { const f = (v) => { const s = v / 255; return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4); }; return 0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2]); };
+      const ratio = (a, b) => { const l1 = lum(a), l2 = lum(b); return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05); };
+      const deut = ([r, g, b]) => [0.625 * r + 0.375 * g, 0.7 * r + 0.3 * g, 0.3 * g + 0.7 * b];
+      const prot = ([r, g, b]) => [0.567 * r + 0.433 * g, 0.558 * r + 0.442 * g, 0.242 * g + 0.758 * b];
+      const dist = (a, b) => Math.sqrt(a.reduce((s, x, i) => s + (x - b[i]) ** 2, 0));
+      const contrasts = cols.map((c) => ratio(c, card));
+      const minCvd = Math.min(...[deut, prot].map((fn) => {
+        const sim = cols.map(fn);
+        let min = 999;
+        for (let i = 0; i < sim.length; i++) for (let j = i + 1; j < sim.length; j++) min = Math.min(min, dist(sim[i], sim[j]));
+        return min;
+      }));
+      return { n: cols.length, contrasts: contrasts.map((x) => Number(x.toFixed(2))), minCvd: Number(minCvd.toFixed(1)) };
+    });
+    check("openui-gallery " + cfg.name + ": chart palette is 5 tones, >=3:1 on the card and distinguishable for colour-blind readers",
+      paletteCheck.n === 5 && paletteCheck.contrasts.every((c) => c >= 3) && paletteCheck.minCvd >= 12, JSON.stringify(paletteCheck));
     const csp = await page.evaluate(() => window.__csp || []);
     const cspInfo = await page.evaluate(() => window.__cspInfo || []);
     const unexpected = unexpectedMessages(consoleErrors, csp);
