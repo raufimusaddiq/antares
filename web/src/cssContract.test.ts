@@ -78,13 +78,21 @@ describe("assets obey img-src 'self'", () => {
 });
 
 describe("one set of tokens in both themes", () => {
-  const colour = ["--canvas", "--rail", "--card", "--ink", "--ink-2", "--hair", "--cobalt", "--cobalt-ink", "--peri", "--mint", "--blush", "--code", "--mark-ink", "--focus"];
+  const colour = ["--canvas", "--rail", "--card", "--ink", "--ink-2", "--hair", "--field-edge", "--danger", "--cobalt", "--cobalt-ink", "--peri", "--mint", "--blush", "--code", "--mark", "--mark-fill", "--mark-ink", "--focus"];
   it("the dark theme reassigns every colour the contract names", () => {
     for (const t of colour) {
       expect(light[t], `${t} (light)`).toMatch(/^#[0-9a-f]{6}$/);
       expect(dark[t] ?? light[t], `${t} (dark)`).toMatch(/^#[0-9a-f]{6}$/);
     }
-    for (const t of ["--canvas", "--rail", "--card", "--ink", "--ink-2", "--cobalt", "--cobalt-ink", "--peri", "--mint", "--blush"]) expect(dark[t], `${t} must be redefined for dark`).toBeDefined();
+    for (const t of ["--canvas", "--rail", "--card", "--ink", "--ink-2", "--field-edge", "--danger", "--cobalt", "--cobalt-ink", "--peri", "--mint", "--blush", "--mark-fill"]) expect(dark[t], `${t} must be redefined for dark`).toBeDefined();
+  });
+  it("the explicit dark theme carries the same new tokens", () => {
+    const explicit = tokens(block(':root[data-theme="dark"]'));
+    for (const t of ["--field-edge", "--danger", "--mark-fill"]) expect(explicit[t], `${t} in explicit dark`).toBe(dark[t]);
+  });
+  it("defines the spacing scale", () => {
+    const spaces: Record<string, string> = { "--space-4": "0.25rem", "--space-8": "0.5rem", "--space-12": "0.75rem", "--space-16": "1rem", "--space-20": "1.25rem", "--space-24": "1.5rem", "--space-32": "2rem" };
+    for (const [name, value] of Object.entries(spaces)) expect(light[name], name).toBe(value);
   });
 });
 
@@ -101,6 +109,7 @@ describe("contrast the contract promises (WCAG AA 4.5:1 for text)", () => {
   const pairs: [string, string][] = [
     ["--ink", "--canvas"], ["--ink", "--card"], ["--ink", "--rail"], ["--ink-2", "--canvas"], ["--ink-2", "--card"], ["--ink-2", "--rail"],
     ["--cobalt-ink", "--cobalt"], ["--mark-ink", "--mark"], ["--ink", "--peri"], ["--ink", "--mint"], ["--ink", "--blush"], ["--code-ink", "--code"], ["--cobalt", "--canvas"],
+    ["--danger", "--card"], ["--danger", "--canvas"], ["--danger", "--rail"],
   ];
   for (const [name, theme] of [["light", light], ["dark", { ...light, ...dark }]] as const) {
     for (const [fg, bg] of pairs) {
@@ -119,6 +128,17 @@ describe("contrast the contract promises (WCAG AA 4.5:1 for text)", () => {
     expect(topbarRules.length).toBeGreaterThanOrEqual(2);
     for (const rule of [...topbarRules, ...titleRules]) expect(rule).not.toMatch(/display:\s*none/);
   });
+});
+
+describe("contrast of essential boundaries and focus", () => {
+  const edges = [["--field-edge", "--card"], ["--field-edge", "--canvas"], ["--field-edge", "--rail"], ["--focus", "--card"], ["--focus", "--canvas"], ["--focus", "--rail"], ["--mark-fill", "--rail"]];
+  for (const [name, theme] of [["light", light], ["dark", { ...light, ...dark }]] as const) {
+    for (const [fg, bg] of edges) {
+      it(`${name}: ${fg} on ${bg} is at least 3:1`, () => {
+        expect(ratio(theme[fg], theme[bg]), `${theme[fg]} on ${theme[bg]}`).toBeGreaterThanOrEqual(3);
+      });
+    }
+  }
 });
 
 describe("accessibility fallbacks", () => {
@@ -260,6 +280,83 @@ describe("one size scale", () => {
       } else sel += ch;
     }
     expect([...new Set(repeats)], `a later rule repeats an earlier one's property: ${[...new Set(repeats)].join(", ")}`).toEqual([]);
+  });
+});
+
+describe("shared controls, fields and motion", () => {
+  it("defaults buttons to the secondary surface with 8px corners and 14/20 text", () => {
+    const base = block("a.btn, button:where(:not(.openui-root *)) {");
+    expect(base).toMatch(/background: var\(--card\)/);
+    expect(base).toMatch(/border-radius: var\(--r-sm\)/);
+    expect(base).not.toMatch(/var\(--r-pill\)/);
+    expect(base).toMatch(/font-size: var\(--fs-body-sm\)/);
+    expect(base).toMatch(/line-height: 1\.25rem/);
+    expect(base).toMatch(/padding: 0\.375rem var\(--space-12\)/);
+  });
+  it("keeps one primary class and destructive error ink", () => {
+    const primary = block("a.btn, button.btn:where(:not(.openui-root *)) {");
+    expect(primary).toMatch(/background: var\(--cobalt\)/);
+    expect(primary).toMatch(/color: var\(--cobalt-ink\)/);
+    const danger = block("button.danger:where(:not(.openui-root *)) { background: var(--card)");
+    expect(danger).toMatch(/color: var\(--danger\)/);
+    expect(danger).not.toMatch(/var\(--blush\)/);
+    expect(css).not.toMatch(/:is\(\.chat-app,[^}]*button\.btn/);
+  });
+  it("gives fields the shared edge, type role and 8px corners", () => {
+    for (const header of [
+      "select:where(:not(.openui-root *)) {",
+      'input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="search"]):where(:not(.openui-root *)) {',
+      'input[type="search"]:where(:not(.openui-root *)) {',
+      "textarea:where(:not(.openui-root *)) {",
+      ".settings-body :is(select, input:not([type=\"checkbox\"]):not([type=\"radio\"]):not([type=\"file\"]), textarea) {",
+      ".composer { position: relative",
+      ".blog-search { display: flex;",
+      ".model-menu input[type=\"search\"] {",
+      ".blog-title {",
+      ".purpose-row select {",
+      ".confirm textarea {",
+      "input.switch {",
+    ]) {
+      const rule = block(header);
+      expect(rule, header).toMatch(/border[^;]*var\(--field-edge\)/);
+    }
+    expect(block("select:where(:not(.openui-root *)) {")).toMatch(/font-size: var\(--fs-body\)/);
+  });
+  it("uses --focus at 2px/2px on focus-within field wrappers and switches", () => {
+    for (const header of [".composer:focus-within {", ".blog-search:focus-within {"]) expect(block(header)).toMatch(/outline: 2px solid var\(--focus\); outline-offset: 2px;/);
+    expect(block("input.switch:focus-visible {")).toMatch(/outline: 2px solid var\(--focus\)/);
+    expect(block("input.switch:focus-visible {")).not.toMatch(/--focus-halo/);
+    expect(block("@media (forced-colors: active)")).toMatch(/outline: 2px solid Highlight/);
+  });
+  it("paints lists and cards at once with no hover or press translation", () => {
+    expect(css).not.toMatch(/\.side ul > li[^{]*\{[^}]*animation/);
+    expect(css).not.toMatch(/\.stat-tile[^{]*\{[^}]*animation/);
+    expect(css).not.toMatch(/card-in/);
+    expect(css).not.toMatch(/\.latest-posts li[^{]*\{[^}]*animation/);
+    const moves = [...css.matchAll(/([^{}]+)\{[^}]*transform:\s*translateY\(/g)].map((m) => m[1].trim()).filter((s) => /:hover|:active/.test(s));
+    expect(moves, `interactive translation: ${moves.join(", ")}`).toEqual([]);
+  });
+  it("gives coarse pointers 44px targets across chat, settings, blog and admin", () => {
+    expect(css).toMatch(/@media \(max-width: 40rem\), \(pointer: coarse\), \(any-pointer: coarse\)/);
+    expect(css).toMatch(/@media \(pointer: coarse\), \(any-pointer: coarse\)/);
+    for (const selector of [
+      ".chat-app button",
+      ".chat-app .side li.archive-toggle button",
+      ".settings-dialog > header button",
+      ".settings-body :is(select",
+      ".model-menu label",
+      ".blog-public-head :is(a, button).btn.plain",
+      ".blog-menu-list [role=\"menuitem\"]",
+      ".admin-app .admin-nav a.navlink",
+      ".admin-main button",
+    ]) expect(css).toContain(selector);
+    expect(css).toMatch(/\.admin-app button, \.admin-app a\.btn[^}]*min-height: var\(--ctl-lg\)/);
+    expect(css).toMatch(/label:has\(> input\[type="checkbox"\], > input\[type="radio"\]\) \{ min-height: var\(--ctl-lg\); \}/);
+  });
+  it("keeps functional labels in sentence case", () => {
+    for (const header of [".quota-title {", ".side li.side-group {", ".admin-table thead th {", ".stat-tile dt {", ".chip {", ".codehead .label {", ".blog-brand .label {", ".suggestion-old .label, .suggestion-new .label {"]) {
+      expect(block(header), header).not.toMatch(/text-transform:\s*uppercase/);
+    }
   });
 });
 
