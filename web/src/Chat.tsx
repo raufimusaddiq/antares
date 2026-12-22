@@ -50,7 +50,7 @@ import { SearchPanel } from "./Search";
 import { ChatList, type ChatActions } from "./ChatList";
 import { MessageBody } from "./MessageBody";
 import { Markdown } from "./Markdown";
-import { MAX_REPLY, ReplyContext } from "./openui/reply";
+import { MAX_REPLY, ReplyContext, toolResultTexts, trustedAddresses } from "./openui/reply";
 import { Artifacts } from "./Artifacts";
 import { ChatNotesPanel } from "./ChatNotes";
 import { ExportChat } from "./ExportChat";
@@ -789,6 +789,20 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
   chatsRef.current = chats;
   const openTitle = useRef(""); // title of the open chat, kept when it leaves the list (archived)
   const [run, dispatch] = useReducer(runReducer, null);
+  // Real tool result previews seen while a run is live, kept per chat for this session so a finished reply can
+  // still load an address that came from a tool result after the streamed text is replaced by history.
+  const [toolResults, setToolResults] = useState<Record<string, string[]>>({});
+  useEffect(() => {
+    const chatId = current;
+    if (!chatId || !run) return;
+    const done = toolResultTexts(run.tools);
+    if (done.length === 0) return;
+    setToolResults((prev) => {
+      const old = prev[chatId] ?? [];
+      const merged = [...new Set([...old, ...done])];
+      return merged.length === old.length ? prev : { ...prev, [chatId]: merged };
+    });
+  }, [run, current]);
   const [promptTick, setPromptTick] = useState(0);
   const [pending, setPending] = useState<Pending | null>(null);
   const [draft, setDraft] = useState("");
@@ -1911,7 +1925,16 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
   );
   const transcriptBlock = (
     <>
-          <ReplyContext.Provider value={addToDraft}>
+          <ReplyContext.Provider
+            value={{
+              reply: addToDraft,
+              trusted: trustedAddresses(turns, [
+                ...(current ? (toolResults[current] ?? []) : []),
+                ...toolResultTexts(run?.tools ?? []),
+              ]),
+              live: true,
+            }}
+          >
           <Transcript
             key={current ?? "new"}
             chatId={current ?? undefined}

@@ -2,6 +2,7 @@ import "./zodConfig"; // must stay first: see that file
 import { createElement } from "react";
 import { createLibrary, defineComponent } from "@openuidev/react-lang";
 import { openuiChatLibrary } from "@openuidev/react-ui/genui-lib";
+import { libraryWith } from "./media";
 
 // The read-only OpenUI library for published posts (specs T061). A reader can sort, expand and hover; a reader can not act. So
 // this library holds only components that show: content, tables, charts, lists, sections and tags. Not in it, and therefore
@@ -42,3 +43,7 @@ export const readerLibrary = createLibrary({
   components: READER_COMPONENTS.filter((n) => n === "Card" || chat[n]).map((n) => (n === "Card" ? ReaderCard : chat[n])),
   root: "Card",
 });
+
+export const readerDisplayLibrary = libraryWith(READER_COMPONENTS, [
+  "Image", "ImageBlock", "ImageGallery", "ImageText", "ImageTextLarge", "ContextCardBlock", "ContextCardItem", "VisualCardBlock", "VisualCardItem",
+]);

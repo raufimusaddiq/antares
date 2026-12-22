@@ -5,6 +5,7 @@ import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
 import { outsideUrl } from "./actions";
+import { canonicalHttps } from "./reply";
 
 // Gate in front of the renderer for a finished reply (PRD §7.4), over OpenUI's own chat library. The parser
 // checks every component and argument against the library's schema; on top of that a block is rendered only if
@@ -23,18 +24,20 @@ export const MAX_STATEMENTS = 300;
 export const MAX_ARRAY = 200;
 export const MAX_TEXT = 20_000;
 
-// A component with an image address makes the browser fetch it with the reader's cookies (CSP allows same-origin
-// images), so no image is accepted: no image field (src, bgImageSrc, a gallery's or list item's image) and no Markdown
-// image. Every address the reader can follow must pass outsideUrl: absolute http(s), no user or password, never
-// Antares itself. That covers url/href fields (a Card's sources) and every Markdown link, found by parsing each string
-// the way the library's renderer does (remark + GFM), so inline, reference, <autolink> and bare-URL links are all seen;
-// a mailto: link is also allowed there. While streaming, an address that is still only a prefix of "https://" is let
-// through until more of it arrives.
+// An image field (src, bgImageSrc, a gallery's or list item's image) and every Markdown image may only name an
+// absolute https address outside Antares, with no user or password: the gate rewrites it to the same-origin
+// /api/reply-image?url=... route, which fetches with no cookies and serves a validated raster; the strict CSP keeps
+// img-src 'self'. http, data:, relative and same-origin addresses stay refused. Other addresses the reader can follow
+// (url/href fields and Markdown links) must pass outsideUrl: absolute http(s), no user or password, never Antares
+// itself; a mailto: link is also allowed there. Links and images are found by parsing each string the way the
+// library's renderer does (remark + GFM), so inline, reference, <autolink> and bare-URL links are all seen. While
+// streaming, an address that is still only a prefix of "https://" is let through until more arrives.
 const IMAGE_FIELD = /^src$|Src$/;
 const URL_FIELD = /^url$|Url$|^href$/;
 const markdown = unified().use(remarkParse).use(remarkGfm);
 // Only text with one of these can hold a Markdown link or image; anything else skips the parse.
 const MAY_LINK = /[[<:]|www\./i;
+const IMAGE_BAD = "images must be absolute https addresses outside Antares";
 
 function urlOk(url: string, partial: boolean): boolean {
   const u = url.toLowerCase();
@@ -42,19 +45,77 @@ function urlOk(url: string, partial: boolean): boolean {
   return outsideUrl(url) !== null;
 }
 
+function imageUrlOk(url: string, partial: boolean): boolean {
+  const raw = url.trim();
+  if (raw === "") return true; // Image's optional src may be absent/empty
+  const lower = raw.toLowerCase();
+  if (partial) {
+    if ("https://".startsWith(lower)) return true;
+    if (!lower.startsWith("https://")) return false;
+    try {
+      const u = new URL(raw);
+      if (u.username || u.password || u.origin === window.location.origin) return false;
+    } catch {
+      // still arriving
+    }
+    return true;
+  }
+  return canonicalHttps(raw) !== null;
+}
+
+export function proxyImageUrl(raw: string): string {
+  return `/api/reply-image?url=${encodeURIComponent(raw)}`;
+}
+
+interface MdPos { start?: { offset?: number }; end?: { offset?: number } }
 interface MdNode {
   type: string;
   url?: string;
+  identifier?: string;
+  alt?: string;
+  position?: MdPos;
   children?: MdNode[];
+}
+
+const mdIdentifier = (n: MdNode) => (n.identifier ?? "").toLowerCase();
+
+/** Every image node and definition used by an image reference, with its address. */
+function markdownImageNodes(tree: MdNode): { nodes: MdNode[]; defs: Set<string> } {
+  const refs = new Set<string>();
+  const all: MdNode[] = [];
+  const walk = (n: MdNode) => {
+    if (n.type === "image" && typeof n.url === "string") all.push(n);
+    if (n.type === "imageReference") refs.add(mdIdentifier(n));
+    for (const c of n.children ?? []) walk(c);
+  };
+  walk(tree);
+  const imageDefs = new Set<string>();
+  const nodes = [...all];
+  const walkDef = (n: MdNode) => {
+    if (n.type === "definition" && typeof n.url === "string" && refs.has(mdIdentifier(n))) {
+      nodes.push(n);
+      imageDefs.add(mdIdentifier(n));
+    }
+    for (const c of n.children ?? []) walkDef(c);
+  };
+  walkDef(tree);
+  return { nodes, defs: imageDefs };
 }
 
 /** The first thing wrong with the links and images of a piece of Markdown, or null. */
 function markdownProblem(text: string, partial: boolean): string | null {
   if (!MAY_LINK.test(text)) return null;
+  const tree = markdown.runSync(markdown.parse(text)) as MdNode;
+  const { nodes } = markdownImageNodes(tree);
+  for (const n of nodes) {
+    if (typeof n.url === "string" && !imageUrlOk(n.url, partial)) return IMAGE_BAD;
+  }
   const walk = (n: MdNode): string | null => {
-    if (n.type === "image" || n.type === "imageReference") return "images are not allowed";
-    if ((n.type === "link" || n.type === "definition") && typeof n.url === "string") {
+    if (n.type === "link" && typeof n.url === "string") {
       if (!/^mailto:/i.test(n.url) && !urlOk(n.url, partial)) return "links must be absolute http(s) addresses outside Antares";
+    } else if (n.type === "definition" && typeof n.url === "string") {
+      const isImage = nodes.includes(n);
+      if (!isImage && !/^mailto:/i.test(n.url) && !urlOk(n.url, partial)) return "links must be absolute http(s) addresses outside Antares";
     }
     for (const c of n.children ?? []) {
       const bad = walk(c);
@@ -62,7 +123,60 @@ function markdownProblem(text: string, partial: boolean): string | null {
     }
     return null;
   };
-  return walk(markdown.runSync(markdown.parse(text)) as MdNode);
+  return walk(tree);
+}
+
+/** Replace the image destination inside one Markdown node slice. */
+function rewriteMdNode(text: string, n: MdNode): { start: number; end: number; text: string } | null {
+  const start = n.position?.start?.offset;
+  const end = n.position?.end?.offset;
+  if (typeof start !== "number" || typeof end !== "number" || typeof n.url !== "string") return null;
+  const proxy = proxyImageUrl(n.url);
+  const slice = text.slice(start, end);
+  const at = (needle: string, from = 0) => slice.indexOf(needle, from);
+  const destStart = (() => {
+    if (n.type === "definition") {
+      const i = at("]:");
+      if (i >= 0) return i + 2;
+    } else {
+      const i = at("](");
+      if (i >= 0) return i + 2;
+      const j = at("](<");
+      if (j >= 0) return j + 3;
+    }
+    return -1;
+  })();
+  if (destStart >= 0) {
+    let from = destStart;
+    while (from < slice.length && /\s/.test(slice[from])) from++;
+    if (slice[from] === "<") from++;
+    const found = slice.indexOf(n.url, from);
+    if (found >= 0) {
+      return { start, end, text: text.slice(start, start + found) + proxy + text.slice(start + found + n.url.length, end) };
+    }
+  }
+  return null;
+}
+
+/** Rewrite every Markdown image URL to the same-origin image route; links are untouched. */
+export function rewriteMarkdownImages(text: string): string {
+  if (!text.includes("![")) return text;
+  let tree: MdNode;
+  try {
+    tree = markdown.runSync(markdown.parse(text)) as MdNode;
+  } catch {
+    return text;
+  }
+  const { nodes } = markdownImageNodes(tree);
+  const edits: Array<{ start: number; end: number; text: string }> = [];
+  for (const n of nodes) {
+    const edit = rewriteMdNode(text, n);
+    if (edit) edits.push(edit);
+  }
+  edits.sort((a, b) => b.start - a.start);
+  let out = text;
+  for (const e of edits) out = out.slice(0, e.start) + e.text + out.slice(e.end);
+  return out;
 }
 
 /** Parser errors about one argument's shape, which OpenUI handles by leaving that value out. */
@@ -75,6 +189,135 @@ export interface GateLibrary {
   toJSONSchema(): Parameters<typeof createParser>[0];
   root?: string;
   components: Record<string, unknown>;
+}
+
+interface Ast {
+  k?: string;
+  v?: unknown;
+  n?: string;
+  name?: string;
+  args?: Ast[];
+  els?: Ast[];
+  entries?: Array<[string, Ast]>;
+}
+
+const QUERY_TOOL = "public_json";
+
+function queryUrlOk(raw: string, partial: boolean): boolean {
+  if (partial) {
+    const lower = raw.trim().toLowerCase();
+    if ("https://".startsWith(lower)) return true;
+    if (!lower.startsWith("https://")) return false;
+    try {
+      const u = new URL(raw.trim());
+      if (u.username || u.password || u.origin === window.location.origin) return false;
+    } catch {
+      // still arriving
+    }
+    return true;
+  }
+  return canonicalHttps(raw) !== null;
+}
+
+function astDataProblem(node: Ast | null | undefined, partial: boolean, depth = 0, count = { n: 0 }): string | null {
+  if (!node || typeof node !== "object") return null;
+  if (++count.n > MAX_NODES) return "too many components";
+  if (depth > MAX_DEPTH) return "nested too deeply";
+  switch (node.k) {
+    case "Str": {
+      const v = typeof node.v === "string" ? node.v : "";
+      if (v.length > MAX_TEXT) return "text too long";
+      return markdownProblem(v, partial);
+    }
+    case "Arr": {
+      const els = Array.isArray(node.els) ? node.els : [];
+      if (els.length > MAX_ARRAY) return "list too long";
+      for (const el of els) {
+        const bad = astDataProblem(el, partial, depth + 1, count);
+        if (bad) return bad;
+      }
+      return null;
+    }
+    case "Obj": {
+      const entries = Array.isArray(node.entries) ? node.entries : [];
+      if (entries.length > MAX_ARRAY) return "list too long";
+      for (const [, val] of entries) {
+        const bad = astDataProblem(val, partial, depth + 1, count);
+        if (bad) return bad;
+      }
+      return null;
+    }
+    default:
+      return null;
+  }
+}
+
+/** Why the queries of a program are refused, or null. Only Query("public_json", {url: literal https}, defaults, refresh). */
+function queryProblem(statements: readonly any[], partial: boolean): string | null {
+  for (const q of statements) {
+    const tool = q.toolAST as Ast | null;
+    if (!tool) {
+      if (partial) continue;
+      return "only public_json queries are allowed";
+    }
+    if (tool.k !== "Str" || typeof tool.v !== "string") return "only public_json queries are allowed";
+    if (partial ? !QUERY_TOOL.startsWith(tool.v) : tool.v !== QUERY_TOOL) return "only public_json queries are allowed";
+    const args = q.argsAST as Ast | null;
+    if (!args) {
+      if (!partial) return "query args must name a literal https url";
+    } else if (args.k !== "Obj") {
+      if (!partial) return "query args must name a literal https url";
+    } else {
+      const entries = Array.isArray(args.entries) ? args.entries : [];
+      if (partial) {
+        for (const [k, node] of entries) {
+          if (k && k !== "url") return "query args must be {url: literal https address}";
+          if (k === "url" && node?.k === "Str" && typeof node.v === "string" && !queryUrlOk(node.v, true)) {
+            return "query url must be an absolute https address outside Antares";
+          }
+        }
+        continue;
+      }
+      if (entries.length !== 1 || entries[0]?.[0] !== "url") return "query args must be {url: literal https address}";
+      const urlNode = entries[0][1];
+      if (!urlNode || urlNode.k !== "Str" || typeof urlNode.v !== "string") return "query args must name a literal https url";
+      if (!queryUrlOk(urlNode.v, false)) return "query url must be an absolute https address outside Antares";
+    }
+    if (partial) {
+      const refresh = q.refreshAST as Ast | null;
+      if (refresh && refresh.k === "Num" && typeof refresh.v === "number" && refresh.v < 0) {
+        return "query refresh must be a number of seconds";
+      }
+      continue;
+    }
+    const defaultsBad = astDataProblem(q.defaultsAST as Ast | null, false);
+    if (defaultsBad) return defaultsBad;
+    const refresh = q.refreshAST as Ast | null;
+    if (refresh) {
+      if (refresh.k !== "Num" || typeof refresh.v !== "number" || !Number.isFinite(refresh.v) || refresh.v < 0) {
+        return "query refresh must be a number of seconds";
+      }
+    }
+  }
+  return null;
+}
+
+/** The source-level part of "literal https url": a query argument cannot hide behind a named value. */
+function sourceQueryProblem(source: string): string | null {
+  for (const call of findCalls(source, new Set(["Query"]))) {
+    const args = splitTop(source, call.open + 1, call.end);
+    if (args.length < 2 || args.length > 4) return "query needs a literal tool and args";
+    if (stringLiteral(args[0].text) !== QUERY_TOOL) return "only public_json queries are allowed";
+    const obj = args[1].text.trim();
+    if (!obj.startsWith("{") || matchBracket(obj, 0) !== obj.length - 1) return "query args must be a literal {url: https address}";
+    const inner = splitTop(obj, 1, obj.length - 1);
+    if (inner.length !== 1) return "query args must be {url: literal https address}";
+    const m = /^(?:"url"|url)\s*:\s*([\s\S]+)$/.exec(inner[0].text);
+    if (!m) return "query args must be {url: literal https address}";
+    const url = stringLiteral(m[1].trim());
+    if (url === null || !queryUrlOk(url, false)) return "query url must be an absolute https address outside Antares";
+  }
+  return null;
 }
 
 const parsers = new WeakMap<object, ReturnType<typeof createParser>>();
@@ -460,7 +703,9 @@ export function check(source: string, partial = false, lib: GateLibrary = openui
     else if (m.orphaned.length > 0) degraded = "a part was not placed in the card";
   }
   if (m.statementCount > MAX_STATEMENTS) return { ok: false, reason: "too many statements" };
-  if (r.queryStatements.length > 0 || r.mutationStatements.length > 0) return { ok: false, reason: "queries and mutations are not allowed" };
+  if (r.mutationStatements.length > 0) return { ok: false, reason: "mutations are not allowed" };
+  const queryBad = queryProblem(r.queryStatements, partial) ?? (partial ? null : sourceQueryProblem(source));
+  if (queryBad) return { ok: false, reason: queryBad };
   if (Object.keys(r.stateDeclarations).length > 0) return { ok: false, reason: "state is not allowed" };
 
   const known = new Set(Object.keys(lib.components));
@@ -468,7 +713,7 @@ export function check(source: string, partial = false, lib: GateLibrary = openui
   const visit = (v: unknown, depth: number, key = ""): string | null => {
     if (typeof v === "string") {
       if (v.length > MAX_TEXT) return "text too long";
-      if (IMAGE_FIELD.test(key) && v.trim() !== "") return "images are not allowed";
+      if (IMAGE_FIELD.test(key) && v.trim() !== "" && !imageUrlOk(v, partial)) return IMAGE_BAD;
       if (URL_FIELD.test(key) && !urlOk(v, partial)) return "links must be absolute http(s) addresses outside Antares";
       const bad = markdownProblem(v, partial);
       if (bad) return bad;
@@ -505,6 +750,139 @@ export function check(source: string, partial = false, lib: GateLibrary = openui
   return degraded ? { ok: true, degraded } : { ok: true };
 }
 
+
+/** Whether a finished program holds a Query() (used to hide projected data on read-only pages). */
+export function hasQueryStatements(source: string, lib: GateLibrary = openuiChatLibrary): boolean {
+  try {
+    return parserFor(lib).parse(source).queryStatements.length > 0;
+  } catch {
+    return false;
+  }
+}
+
+function astImageValues(root: unknown, marker: string | null, out: Set<string>): void {
+  const walk = (v: unknown, key: string) => {
+    if (typeof v === "string") {
+      if (IMAGE_FIELD.test(key) && v.trim() !== "" && (marker === null ? true : v.startsWith(marker))) out.add(v);
+      return;
+    }
+    if (Array.isArray(v)) {
+      for (const x of v) walk(x, key);
+      return;
+    }
+    if (!v || typeof v !== "object") return;
+    const n = v as Record<string, unknown>;
+    if (n.type === "element") {
+      for (const [k, val] of Object.entries((n.props as Record<string, unknown>) ?? {})) walk(val, k);
+      return;
+    }
+    for (const [k, val] of Object.entries(n)) walk(val, k);
+  };
+  walk(root, "");
+}
+
+/**
+ * The validated program the native Renderer gets: image-field addresses and Markdown image URLs become the
+ * same-origin image transport, and automatic refresh can be no faster than 60 seconds. Links are left alone.
+ */
+export function rewriteForReply(source: string, lib: GateLibrary = openuiChatLibrary): string {
+  let imageUrls = new Set<string>();
+  try {
+    astImageValues(parserFor(lib).parse(source).root, null, imageUrls);
+  } catch {
+    imageUrls = new Set();
+  }
+  const literals = [...source.matchAll(LITERAL)].map((m) => {
+    let value: string | null = null;
+    try {
+      value = JSON.parse(m[0]) as string;
+    } catch {
+      value = null;
+    }
+    return { index: m.index!, raw: m[0], value };
+  });
+  const candidates = new Map<number, { index: number; value: string }>();
+  let markerSource = source;
+  let offset = 0;
+  for (const lit of literals) {
+    if (lit.value !== null && imageUrls.has(lit.value)) {
+      const id = candidates.size;
+      const marker = `__ou_image_${id}__`;
+      candidates.set(id, { index: lit.index, value: lit.value });
+      const raw = JSON.stringify(marker);
+      markerSource = markerSource.slice(0, lit.index + offset) + raw + markerSource.slice(lit.index + offset + lit.raw.length);
+      offset += raw.length - lit.raw.length;
+    }
+  }
+  const markers = new Set<string>();
+  if (markers.size === 0 && candidates.size > 0) {
+    try {
+      astImageValues(parserFor(lib).parse(markerSource).root, "__ou_image_", markers);
+    } catch {
+      markers.clear();
+    }
+  }
+  const imageRewrite = new Map<number, string>();
+  for (const [id, c] of candidates) {
+    if (markers.has(`__ou_image_${id}__`)) imageRewrite.set(c.index, JSON.stringify(proxyImageUrl(c.value)));
+  }
+  let out = "";
+  let last = 0;
+  for (const lit of literals) {
+    out += source.slice(last, lit.index);
+    const rewritten = imageRewrite.get(lit.index);
+    if (rewritten !== undefined) out += rewritten;
+    else if (lit.value !== null && lit.value.includes("![")) {
+      const md = rewriteMarkdownImages(lit.value);
+      out += md === lit.value ? lit.raw : JSON.stringify(md);
+    } else out += lit.raw;
+    last = lit.index + lit.raw.length;
+  }
+  out += source.slice(last);
+  // Clamp a faster automatic refresh to 60 seconds at the source.
+  const edits: Array<{ start: number; end: number; text: string }> = [];
+  for (const call of findCalls(out, new Set(["Query"]))) {
+    const args = splitTop(out, call.open + 1, call.end);
+    if (args.length !== 4) continue;
+    const raw = args[3].text.trim();
+    if (!/^\d+(?:\.\d+)?$/.test(raw)) continue;
+    const n = Number(raw);
+    if (n > 0 && n < 60) edits.push({ start: args[3].start, end: args[3].end, text: "60" });
+  }
+  edits.sort((a, b) => b.start - a.start);
+  for (const e of edits) out = out.slice(0, e.start) + e.text + out.slice(e.end);
+  return out;
+}
+
+/** Validate fetched query data against the same text, link and image rules before the Renderer sees it. */
+export function sanitizeQueryData(data: unknown): unknown {
+  let count = 0;
+  const walk = (v: unknown, depth: number): unknown => {
+    if (++count > MAX_NODES) throw new Error("Live data is too large");
+    if (depth > MAX_DEPTH) throw new Error("Live data is nested too deeply");
+    if (typeof v === "string") {
+      if (v.length > MAX_TEXT) throw new Error("Live data text is too long");
+      if (/^(?:javascript|data|vbscript|file):\S/i.test(v.trim())) throw new Error("Live data was refused");
+      const bad = markdownProblem(v, false);
+      if (bad) throw new Error("Live data was refused");
+      return rewriteMarkdownImages(v);
+    }
+    if (typeof v === "number" || typeof v === "boolean" || v === null) return v;
+    if (Array.isArray(v)) {
+      if (v.length > MAX_ARRAY) throw new Error("Live data list is too long");
+      return v.map((x) => walk(x, depth + 1));
+    }
+    if (typeof v === "object") {
+      const entries = Object.entries(v as Record<string, unknown>);
+      if (entries.length > MAX_ARRAY) throw new Error("Live data list is too long");
+      const out: Record<string, unknown> = {};
+      for (const [k, val] of entries) out[k] = walk(val, depth + 1);
+      return out;
+    }
+    return null;
+  };
+  return walk(data, 0);
+}
 
 // ---------------------------------------------------------------------------
 // Finished-reply recovery (audit package C). Structural repair happens on the

@@ -235,6 +235,22 @@ function parseTools(v: unknown): ToolNote[] {
   return out;
 }
 
+export interface ReplyQueryResult {
+  data: unknown;
+  fetchedAt: string;
+}
+
+function parseReplyQuery(v: unknown): ReplyQueryResult | null {
+  const o = obj(v);
+  if (!o || !Object.hasOwn(o, "data") || typeof o.fetchedAt !== "string" || o.fetchedAt === "") return null;
+  return { data: o.data, fetchedAt: o.fetchedAt };
+}
+
+/** POST /api/reply-query: the only read-only tool, public_json for a literal https url. */
+export function queryReply(url: string, signal?: AbortSignal) {
+  return call("POST", "/api/reply-query", parseReplyQuery, { tool: "public_json", args: { url } }, undefined, signal);
+}
+
 export function parseHistory(v: unknown): HistoryPage | null {
   const o = obj(v);
   if (!o || !Array.isArray(o.messages)) return null;

@@ -49,8 +49,6 @@ describe("the reader renderer", () => {
     ["a form", `root = Card([f])\nf = Form("f", b, [])\nb = Buttons([])`],
     ["a button with an action", card('Buttons([Button("Go", @OpenUrl("https://example.org/"))])')],
     ["a button that would reach an admin route", card('Button("x", @ToAssistant("/admin/users"))')],
-    ["an image", card('Image("alt", "https://example.org/a.png")')],
-    ["an image in a list item", card('ListBlock([ListItem("t", "s", {src: "https://example.org/a.png", alt: "a"})])')],
     ["a follow-up", card('FollowUpBlock([FollowUpItem("tell me more")])')],
     ["a carousel", card('Carousel([[TextContent("a")]])')],
     ["a query", `root = Card([x])\nx = TextContent(q.text)\nq = Query("tool", {}, {})`],

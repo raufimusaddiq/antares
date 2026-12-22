@@ -14,7 +14,19 @@ interface Node {
   props?: Record<string, unknown>;
 }
 
-const SKIP = new Set(["FollowUpBlock", "Buttons", "Button", "IconButton", "Form", "Image", "ImageBlock", "ImageGallery", "Icon"]);
+const SKIP = new Set(["FollowUpBlock", "Buttons", "Button", "IconButton", "Form", "Icon"]);
+function hostOf(raw: string): string {
+  try {
+    return new URL(raw).hostname;
+  } catch {
+    return "";
+  }
+}
+function imageLine(alt: string, src: string): Block[] {
+  const host = hostOf(src);
+  const text = alt && host ? `${alt} — ${host}` : alt || host;
+  return text ? muted(text) : [];
+}
 // Fields that hold an id, an action or a picture rather than words.
 const NOT_WORDS = /^(id|value|name|action|actionLabel|image|alt|src|url|href|rules|defaultValue|visible|disabled|bold)$|(Src|Alt|Color|Url)$/;
 
@@ -36,6 +48,14 @@ function node(v: unknown): Block[] {
   if (!isNode(v)) return [];
   const t = String(v.typeName);
   const p = v.props ?? {};
+  if (t === "Image" || t === "ImageBlock") return imageLine(str(p.alt), str(p.src));
+  if (t === "ImageGallery") {
+    return list(p.images).flatMap((img) => imageLine(str(propsOf(img).alt), str(propsOf(img).src)));
+  }
+  if (t === "ImageText" || t === "ImageTextLarge") {
+    const words = [...imageLine(str(p.alt) || str(p.title), str(p.src)), ...para(str(p.title), true), ...muted(str(p.subtitle))];
+    return words;
+  }
   if (SKIP.has(t)) return [];
   if (t.endsWith("Chart")) return chart(t, p);
   switch (t) {
@@ -155,8 +175,10 @@ export function openuiBlocks(source: string): Block[] | null {
     );
   }
   try {
-    const root = parser.parse(repair(source).program).root;
-    return root ? node(root) : null;
+    const parsed = parser.parse(repair(source).program);
+    if (!parsed.root) return null;
+    const blocks = node(parsed.root);
+    return parsed.queryStatements.length > 0 ? [...blocks, ...muted("Live data is available in the chat.")] : blocks;
   } catch {
     return null;
   }

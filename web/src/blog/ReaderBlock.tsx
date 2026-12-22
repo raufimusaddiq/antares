@@ -3,8 +3,8 @@ import "@openuidev/react-ui/defaults.css";
 import "@openuidev/react-ui/components.css";
 import { Component, useMemo, type ReactNode } from "react";
 import { Renderer } from "@openuidev/react-lang";
-import { readerLibrary } from "../openui/readerLibrary";
-import { check, repair } from "../openui/validate";
+import { readerDisplayLibrary } from "../openui/readerLibrary";
+import { check, hasQueryStatements, repair, rewriteForReply } from "../openui/validate";
 
 // A block on a published post, drawn for a reader. Readers can sort, expand and hover; they cannot act: there is no
 // reply, no link out and no call to any API. That holds three ways: the library is the read-only one (readerLibrary.ts:
@@ -35,13 +35,21 @@ class Boundary extends Component<{ fallback: string; children: ReactNode }, { fa
 const PARTIAL = false;
 
 export default function ReaderBlock({ markup, fallback }: { markup: string; fallback: string }) {
-  const program = useMemo(() => repair(markup, readerLibrary).program, [markup]);
-  const verdict = useMemo(() => check(program, PARTIAL, readerLibrary), [program]);
+  const program = useMemo(() => repair(markup, readerDisplayLibrary).program, [markup]);
+  const verdict = useMemo(() => check(program, PARTIAL, readerDisplayLibrary), [program]);
+  const rendered = useMemo(() => (verdict.ok ? rewriteForReply(program, readerDisplayLibrary) : program), [program, verdict]);
   if (!verdict.ok) return <Plain text={fallback} />;
+  if (hasQueryStatements(program, readerDisplayLibrary)) {
+    return (
+      <div className="ou-block openui-root">
+        <p className="label ou-query-quiet">Live data is available in the chat.</p>
+      </div>
+    );
+  }
   return (
     <Boundary fallback={fallback}>
       <div className="ou-block openui-root">
-        <Renderer.Root response={program} library={readerLibrary} isStreaming={false} onAction={() => {}}>
+        <Renderer.Root response={rendered} library={readerDisplayLibrary} isStreaming={false} onAction={() => {}}>
           <Renderer.Content />
         </Renderer.Root>
       </div>

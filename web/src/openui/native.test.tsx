@@ -25,10 +25,8 @@ const examples = openuiChatExamples.map((e) => e.slice(e.indexOf("root =")).spli
 
 describe("the gate over the chat library", () => {
   it("accepts OpenUI's own example programs", () => {
-    // Some examples show pictures, which Antares refuses (see the image test); every other one is accepted.
     const verdicts = examples.map((src) => check(src));
     for (const [i, v] of verdicts.entries()) {
-      if (!v.ok && v.reason === "images are not allowed") continue;
       expect(v, examples[i].slice(0, 60)).toEqual({ ok: true });
     }
     expect(verdicts.filter((v) => v.ok).length).toBeGreaterThanOrEqual(2);
@@ -247,7 +245,7 @@ describe("rendering", () => {
     }
     expect(fetchSpy).not.toHaveBeenCalled();
   });
-  it("never renders an image: no image address, gallery, background or Markdown image, final or streaming", () => {
+  it("refuses non-https or same-origin image addresses in image fields, galleries, lists and Markdown, final or streaming", () => {
     const fetchSpy = vi.fn();
     vi.stubGlobal("fetch", fetchSpy);
     const images = [
@@ -256,10 +254,10 @@ describe("rendering", () => {
       'root = Card([ImageGallery([{src: "/api/admin/users", alt: "x"}])])',
       'root = Card([ListBlock([ListItem("t", "s", {src: "/api/me", alt: "x"})])])',
       'root = Card([TextContent("see ![x](/api/admin/users)")])',
-      'root = Card([MarkDownRenderer("![x](https://example.com/a.png)")])',
+      'root = Card([MarkDownRenderer("![x](http://example.com/a.png)")])',
     ];
     for (const source of images) {
-      expect(check(source), source).toEqual({ ok: false, reason: "images are not allowed" });
+      expect(check(source).ok, source).toBe(false);
       expect(check(source + "\nmore = TextContent(\"y", true).ok, source).toBe(false);
       const { container, unmount } = render(<RichBlock source={source} />);
       expect(container.querySelector("img"), source).toBeNull();

@@ -1,0 +1,400 @@
+// @vitest-environment jsdom
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import RichBlock from "./Block";
+import { ReplyContext, toolResultTexts, trustedAddresses, textAddresses } from "./reply";
+import { check, rewriteForReply, sanitizeQueryData } from "./validate";
+import ReaderBlock from "../blog/ReaderBlock";
+import { SharedChat } from "../SharedChat";
+import { answerBlocks } from "../shareImage";
+import { toMarkdown } from "../chatExport";
+
+beforeAll(() => {
+  globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as never;
+  globalThis.IntersectionObserver ??= class { observe() {} unobserve() {} disconnect() {} takeRecords() { return []; } } as never;
+});
+
+const json = (status: number, body?: unknown) =>
+  new Response(body === undefined ? null : JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+
+const withReply = (node: React.ReactNode, trusted: string[] = [], live = true) =>
+  render(<ReplyContext.Provider value={{ reply: null, trusted, live }}>{node}</ReplyContext.Provider>);
+
+const imgProgram = (url: string, alt = "A picture") => `root = Card([i])\ni = Image(${JSON.stringify(alt)}, ${JSON.stringify(url)})`;
+const queryProgram = (url: string, defaults = '{title: "default title"}', refresh = "") =>
+  `root = Card([t])\nq = Query("public_json", {url: ${JSON.stringify(url)}}, ${defaults}${refresh ? ", " + refresh : ""})\nt = TextContent(q.title)`;
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  document.body.innerHTML = "";
+});
+
+describe("the image gate", () => {
+  const img = "https://images.example.com/cat.png";
+  it("accepts https image fields and Markdown images and rewrites them to the image transport", () => {
+    const fields = [
+      `root = Card([x])\nx = Image("cat", "${img}")`,
+      `root = Card([x])\nx = ImageBlock("${img}", "cat")`,
+      `root = Card([x])\nx = ImageGallery([{src: "${img}", alt: "cat"}])`,
+      `root = Card([x])\nx = ImageText("${img}", "cat", "Title")`,
+      `root = Card([x])\nx = ImageTextLarge("${img}", "cat", "Title")`,
+      `root = Card([x])\nx = ContextCardBlock([h1, h2], "grid", true)\nh1 = ContextCardItem("a", "A", "one", "gray", "${img}")\nh2 = ContextCardItem("b", "B", "two", "gray")`,
+      `root = Card([x])\nx = VisualCardBlock([v1, v2], "grid", true)\nv1 = VisualCardItem(BoldText("text", "A"), "a", "${img}")\nv2 = VisualCardItem(BoldText("text", "B"), "b")`,
+      `root = Card([x])\nx = ListBlock([ListItem("T", "S", {src: "${img}", alt: "cat"})], "image")`,
+      `root = Card([x])\nx = TextContent("see ![cat](${img})")`,
+    ];
+    for (const source of fields) {
+      expect(check(source), source).toEqual({ ok: true });
+      const rendered = rewriteForReply(source);
+      const encoded = encodeURIComponent(img);
+      expect(rendered, source).toContain(`/api/reply-image?url=${encoded}`);
+      expect(rendered, source).not.toContain(`"${img}"`);
+    }
+    const md = rewriteForReply('root = Card([x])\nx = TextContent("see ![cat](https://images.example.com/cat.png)")');
+    expect(md).toContain(`![cat](/api/reply-image?url=${encodeURIComponent(img)})`);
+  });
+
+  it("refuses http, data, relative, same-origin and credential image addresses everywhere", () => {
+    const own = `${window.location.origin}/api/admin/users`;
+    const bad = [
+      "http://images.example.com/cat.png",
+      "data:image/png;base64,AAAA",
+      "/api/admin/users",
+      "images/cat.png",
+      "https://user:pass@images.example.com/cat.png",
+      own,
+    ];
+    for (const url of bad) {
+      for (const source of [
+        `root = Card([x])\nx = Image("cat", ${JSON.stringify(url)})`,
+        `root = Card([x])\nx = ImageBlock(${JSON.stringify(url)}, "cat")`,
+        `root = Card([x])\nx = ImageGallery([{src: ${JSON.stringify(url)}, alt: "cat"}])`,
+        `root = Card([x])\nx = TextContent("![cat](${url})")`,
+      ]) {
+        expect(check(source).ok, source).toBe(false);
+      }
+    }
+    expect(check('root = Card([x])\nx = Image("cat", "https://")', false).ok).toBe(false);
+    expect(check('root = Card([x])\nx = Image("cat", "https://ex', true).ok).toBe(true);
+  });
+
+  it("does not rewrite links that merely share the image address", () => {
+    const source = 'root = Card([x, i])\nx = TextContent("[page](https://example.com/page)")\ni = Image("a", "https://example.com/image.png")';
+    const out = rewriteForReply(source);
+    expect(out).toContain('https://example.com/page');
+    expect(out).not.toContain('/api/reply-image?url=' + encodeURIComponent('https://example.com/page'));
+    expect(out).toContain('/api/reply-image?url=' + encodeURIComponent('https://example.com/image.png'));
+  });
+});
+
+describe("native image loading and safety", () => {
+  it("loads a trusted https address automatically through /api/reply-image and shows failure quietly with reserved space", async () => {
+    const url = "https://images.example.com/a.png";
+    const { container } = withReply(<RichBlock source={imgProgram(url, "A cat")} />, [url]);
+    const img = await screen.findByRole("img", { name: "A cat" });
+    expect(img.getAttribute("src")).toBe(`/api/reply-image?url=${encodeURIComponent(url)}`);
+    fireEvent.error(img);
+    await waitFor(() => expect(container.textContent).toContain("Picture unavailable"));
+    expect(container.textContent).toContain("A cat");
+    expect(container.textContent).toContain("images.example.com");
+    expect(container.querySelector("img")).toBeNull();
+    expect(container.querySelector(".ou-media-frame[data-reserve]")).not.toBeNull();
+  });
+
+  it("waits for a tap when the address is not in the reader's messages or a real tool result", async () => {
+    const url = "https://images.example.com/secret.png?token=very-secret-looking-query";
+    const fetchSpy = vi.fn();
+    vi.stubGlobal("fetch", fetchSpy);
+    const { container } = withReply(<RichBlock source={imgProgram(url, "Secret")} />, []);
+    expect(container.querySelector("img")).toBeNull();
+    const button = screen.getByRole("button", { name: "Load picture" });
+    expect(container.textContent).toContain("images.example.com");
+    expect(fetchSpy).not.toHaveBeenCalled();
+    fireEvent.click(button);
+    const img = await screen.findByRole("img", { name: "Secret" });
+    expect(img.getAttribute("src")).toBe(`/api/reply-image?url=${encodeURIComponent(url)}`);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("a prefix or a different query of a trusted address does not count", () => {
+    const user = "look at https://images.example.com/a.png?token=abc";
+    const trusted = trustedAddresses([{ role: "user", text: user }], []);
+    for (const { node, live } of [
+      { node: <RichBlock source={imgProgram("https://images.example.com/a.png?token=abc123")} />, live: true },
+      { node: <RichBlock source={imgProgram("https://images.example.com/a.png")} />, live: true },
+      { node: <RichBlock source={imgProgram("https://images.example.com/a.png?token=abc&x=1")} />, live: true },
+    ]) {
+      const { container, unmount } = withReply(node, trusted, live);
+      expect(container.querySelector("img")).toBeNull();
+      expect(screen.getByRole("button", { name: /Load picture/ })).toBeTruthy();
+      unmount();
+    }
+    const { container } = withReply(<RichBlock source={imgProgram("https://images.example.com/a.png?token=abc")} />, trusted);
+    expect(container.querySelector("img")?.getAttribute("src")).toBe(
+      `/api/reply-image?url=${encodeURIComponent("https://images.example.com/a.png?token=abc")}`,
+    );
+  });
+
+  it("never counts assistant text, a sources list or tool arguments; finished tool results count", () => {
+    const url = "https://api.example.com/data.json?x=1";
+    expect(trustedAddresses([{ role: "assistant", text: url }], [])).toEqual([]);
+    expect(trustedAddresses([{ role: "user", text: "no url" }], [url])).toEqual([url]);
+    expect(textAddresses("See (https://example.com/a?b=1).")).toEqual(["https://example.com/a?b=1"]);
+    expect(toolResultTexts([{ state: "done", summary: url, detail: "https://wrong.example.com/arg" }])).toEqual([url]);
+    expect(toolResultTexts([{ state: "failed", summary: url, detail: url }, { state: "running", summary: url }])).toEqual([]);
+    const source = `root = Card([i], [{title: "t", sourceName: "s", url: "${url}"}])\ni = Image("a", "${url}")`;
+    const { container, unmount } = withReply(<RichBlock source={source} />, []);
+    expect(container.querySelector('img[src*="/api/reply-image"]')).toBeNull();
+    expect(screen.getByRole("button", { name: "Load picture" })).toBeTruthy();
+    unmount();
+  });
+
+  it("loads nothing while streaming until the address and reply are complete", async () => {
+    const url = "https://images.example.com/streamed.png";
+    const source = imgProgram(url);
+    const { container, rerender } = render(<RichBlock source={source} streaming />);
+    expect(container.querySelector("img")).toBeNull();
+    expect(screen.queryByRole("button", { name: /Load picture/ })).toBeNull();
+    rerender(
+      <ReplyContext.Provider value={{ reply: null, trusted: [url], live: true }}>
+        <RichBlock source={source} streaming={false} />
+      </ReplyContext.Provider>,
+    );
+    expect((await screen.findByRole("img")).getAttribute("src")).toContain("/api/reply-image?url=");
+  });
+
+  it("renders all 12 gallery pictures through the image transport", async () => {
+    const urls = Array.from({ length: 12 }, (_, i) => `https://images.example.com/${i + 1}.png`);
+    const source = `root = Card([g])\ng = ImageGallery([${urls.map((u, i) => `{src: ${JSON.stringify(u)}, alt: "Pic ${i + 1}"}`).join(", ")}])`;
+    const { container } = withReply(<RichBlock source={source} />, urls);
+    await screen.findByRole("button", { name: "Show All" });
+    expect(container.querySelectorAll("img").length).toBe(5);
+    fireEvent.click(screen.getByRole("button", { name: "Show All" }));
+    await screen.findByText("All Photos");
+    const imgs = [...document.querySelectorAll("img")];
+    expect(imgs.length).toBeGreaterThanOrEqual(12);
+    for (const u of urls) expect(imgs.some((img) => img.getAttribute("src") === `/api/reply-image?url=${encodeURIComponent(u)}`)).toBe(true);
+  });
+});
+
+describe("the Query gate and transport", () => {
+  const url = "https://api.example.com/data.json";
+  const defaults = '{title: "default title"}';
+
+  it("allows only Query(public_json, literal https url, defaults, refresh) and clamps refresh to 60s", () => {
+    expect(check(queryProgram(url))).toEqual({ ok: true });
+    expect(check(queryProgram(url, defaults, "30"))).toEqual({ ok: true });
+    expect(rewriteForReply(queryProgram(url, defaults, "30"))).toContain(", 60)");
+    expect(check(queryProgram(url, defaults, "60"))).toEqual({ ok: true });
+    expect(check(queryProgram(url, defaults, "-1")).ok).toBe(false);
+    for (const bad of [
+      `root = Card([t])\nq = Query("other_tool", {url: "${url}"}, {})\nt = TextContent(q.title)`,
+      `root = Card([t])\nq = Query("public_json", {url: "http://api.example.com/data"}, {})\nt = TextContent(q.title)`,
+      `root = Card([t])\nu = "${url}"\nq = Query("public_json", {url: u}, {})\nt = TextContent(q.title)`,
+      `root = Card([t])\nq = Query("public_json", {url: "${url}", extra: 1}, {})\nt = TextContent(q.title)`,
+      `root = Card([t])\nq = Query("public_json", {url: "${url}"}, {text: "[x](javascript:alert(1))"})\nt = TextContent(q.title)`,
+      `root = Card([t])\nq = Mutation("public_json", {url: "${url}"})\nt = TextContent(q.title)`,
+      `$s = "x"\nroot = Card([t])\nq = Query("public_json", {url: "${url}"}, {})\nt = TextContent(q.title)`,
+    ]) {
+      expect(check(bad).ok, bad).toBe(false);
+    }
+  });
+
+  it("shows loading, never defaults as live, then fetched data and when it was fetched", async () => {
+    let resolve!: (r: Response) => void;
+    const fetchMock = vi.fn(() => new Promise<Response>((r) => (resolve = r)));
+    vi.stubGlobal("fetch", fetchMock);
+    const { container } = withReply(<RichBlock source={queryProgram(url, defaults)} />, [url]);
+    expect(container.textContent).toContain("Loading live data");
+    expect(container.textContent).not.toContain("default title");
+    expect(container.querySelector("img")).toBeNull();
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    const [path, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(path).toBe("/api/reply-query");
+    expect(init.method).toBe("POST");
+    expect(init.credentials).toBe("same-origin");
+    expect(JSON.parse(String(init.body))).toEqual({ tool: "public_json", args: { url } });
+    await act(async () => resolve(json(200, { data: { title: "Live title" }, fetchedAt: "2026-12-22T10:00:00Z" })));
+    await waitFor(() => expect(container.textContent).toContain("Live title"));
+    expect(container.textContent).toContain("Fetched at");
+    expect(container.textContent).toContain("2026-12-22T10:00:00Z");
+  });
+
+  it("renders expressions over query results, bounded and sanitised", async () => {
+    const program = `root = Card([c])\nq = Query("public_json", {url: "${url}"}, {items: []})\nc = TextContent(@Count(q.items))`;
+    const fetchMock = vi.fn(async () => json(200, { data: { items: [1, 2, 3] }, fetchedAt: "2026-12-22T10:00:00Z" }));
+    vi.stubGlobal("fetch", fetchMock);
+    const { container } = withReply(<RichBlock source={program} />, [url]);
+    await waitFor(() => expect(container.textContent).toContain("3"));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("accepts query results with built-in expressions, but sanitises their text, links and images", () => {
+    const program = `root = Card([c])\nq = Query("public_json", {url: "${url}"}, {items: []})\nc = TextContent(@Count(q.items))`;
+    expect(check(program)).toEqual({ ok: true });
+    expect(sanitizeQueryData({ text: "live", items: [1, 2] })).toEqual({ text: "live", items: [1, 2] });
+    expect(() => sanitizeQueryData({ text: "[x](javascript:alert(1))" })).toThrow();
+    expect(() => sanitizeQueryData({ text: "![x](http://example.com/a.png)" })).toThrow();
+    expect(sanitizeQueryData({ text: "![x](https://example.com/a.png)" })).toEqual({
+      text: "![x](/api/reply-image?url=" + encodeURIComponent("https://example.com/a.png") + ")",
+    });
+    expect(() => sanitizeQueryData({ text: "x".repeat(20_001) })).toThrow();
+  });
+
+  it("shows the Load data gate for an untrusted address, makes no request, and loads after the tap", async () => {
+    const secret = "https://api.example.com/data.json?token=super-long-secret-looking-query";
+    const fetchMock = vi.fn(async () => json(200, { data: { title: "After tap" }, fetchedAt: "2026-12-22T10:00:00Z" }));
+    vi.stubGlobal("fetch", fetchMock);
+    const { container } = withReply(<RichBlock source={queryProgram(secret, defaults)} />, []);
+    const button = screen.getByRole("button", { name: "Load data" });
+    expect(container.textContent).toContain("api.example.com");
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(container.textContent).not.toContain("default title");
+    fireEvent.click(button);
+    await waitFor(() => expect(container.textContent).toContain("After tap"));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("loads trusted queries with refresh no faster than 60 seconds, only while visible, and stops on unmount", async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn(async () => json(200, { data: { title: "Tick" }, fetchedAt: "2026-12-22T10:00:00Z" }));
+    vi.stubGlobal("fetch", fetchMock);
+    const { unmount } = withReply(<RichBlock source={queryProgram(url, defaults, "30")} />, [url]);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(59_000);
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1_000);
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000);
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
+    unmount();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(180_000);
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("shows error and empty states with Retry and never the defaults", async () => {
+    let calls = 0;
+    const fetchMock = vi.fn(async () => {
+      calls++;
+      if (calls === 1) return json(502, { error: { code: "QUERY_FAILED", message: "nope" } });
+      return json(200, { data: { title: "Recovered" }, fetchedAt: "2026-12-22T10:00:00Z" });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const { container } = withReply(<RichBlock source={queryProgram(url, defaults)} />, [url]);
+    await waitFor(() => expect(container.textContent).toContain("Live data unavailable."));
+    expect(container.textContent).not.toContain("default title");
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(container.textContent).toContain("Recovered"));
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("shows an empty state with Retry", async () => {
+    const fetchMock = vi.fn(async () => json(200, { data: [], fetchedAt: "2026-12-22T10:00:00Z" }));
+    vi.stubGlobal("fetch", fetchMock);
+    const { container } = withReply(<RichBlock source={queryProgram(url, defaults)} />, [url]);
+    await waitFor(() => expect(container.textContent).toContain("No live data."));
+    expect(container.textContent).not.toContain("default title");
+    expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+  });
+
+  it("loads nothing while streaming until the reply is complete", async () => {
+    const fetchMock = vi.fn(async () => json(200, { data: { title: "Done" }, fetchedAt: "2026-12-22T10:00:00Z" }));
+    vi.stubGlobal("fetch", fetchMock);
+    const source = queryProgram(url, defaults);
+    const { rerender, container } = render(
+      <ReplyContext.Provider value={{ reply: null, trusted: [url], live: true }}>
+        <RichBlock source={source} streaming />
+      </ReplyContext.Provider>,
+    );
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(container.textContent).not.toContain("default title");
+    rerender(
+      <ReplyContext.Provider value={{ reply: null, trusted: [url], live: true }}>
+        <RichBlock source={source} streaming={false} />
+      </ReplyContext.Provider>,
+    );
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(container.textContent).toContain("Done"));
+  });
+});
+
+describe("read-only pages, share pictures, copy and export", () => {
+  const url = "https://images.example.com/a.png";
+  const queryUrl = "https://api.example.com/live.json";
+
+  it("shows alt and host for pictures and a quiet note for live data, with no request", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const a = render(<RichBlock source={imgProgram(url, "Alt words")} />);
+    expect(a.container.textContent).toContain("Alt words");
+    expect(a.container.textContent).toContain("images.example.com");
+    expect(a.container.querySelector("img")).toBeNull();
+    a.unmount();
+    const b = render(<RichBlock source={queryProgram(queryUrl)} />);
+    expect(b.container.textContent).toContain("Live data is available in the chat.");
+    expect(b.container.textContent).not.toContain("default title");
+    expect(fetchMock).not.toHaveBeenCalled();
+    b.unmount();
+  });
+
+  it("the blog reader and shared page make no image or query request", async () => {
+    const fetchMock = vi.fn(async (path: string) => {
+      if (String(path).startsWith("/api/shared/")) {
+        return json(200, {
+          title: "Shared",
+          sharedAt: "2026-12-22T00:00:00Z",
+          turns: [
+            { role: "assistant", text: queryProgram(queryUrl) },
+            { role: "assistant", text: imgProgram(url, "Shared pic") },
+          ],
+        });
+      }
+      return json(404, {});
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const r = render(<ReaderBlock markup={imgProgram(url, "Blog pic")} fallback="plain" />);
+    expect(r.container.textContent).toContain("Blog pic");
+    expect(r.container.textContent).toContain("images.example.com");
+    expect(r.container.querySelector("img")).toBeNull();
+    r.unmount();
+    const q = render(<ReaderBlock markup={queryProgram(queryUrl)} fallback="plain" />);
+    expect(q.container.textContent).toContain("Live data is available in the chat.");
+    q.unmount();
+    const s = render(<SharedChat token={"A".repeat(40) + "b-_"} />);
+    await screen.findByRole("heading", { name: "Shared" });
+    expect(await screen.findByText(/Live data is available in the chat/)).toBeTruthy();
+    expect(screen.getByText(/Shared pic/)).toBeTruthy();
+    expect(screen.getByText(/images.example.com/)).toBeTruthy();
+    const calls = fetchMock.mock.calls.map(([p]) => String(p));
+    expect(calls.every((p) => p.startsWith("/api/shared/"))).toBe(true);
+    expect(s.container.querySelector("img")).toBeNull();
+    s.unmount();
+  });
+
+  it("share pictures render alt and host and live-data note; copy/export fetch nothing", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    expect(await answerBlocks(imgProgram(url, "Pic alt"))).toEqual([{ kind: "para", runs: [{ text: "Pic alt — images.example.com" }], muted: true }]);
+    expect(await answerBlocks(queryProgram(queryUrl))).toEqual(
+      expect.arrayContaining([{ kind: "para", runs: [{ text: "Live data is available in the chat." }], muted: true }]),
+    );
+    const md = toMarkdown("Chat", [{ seq: 0, role: "assistant", text: imgProgram(url, "Pic alt") }], new Date("2026-12-22T00:00:00Z"));
+    expect(md).toContain("https://images.example.com/a.png");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
