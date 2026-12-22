@@ -269,6 +269,105 @@ describe("Memory & Skills", () => {
     expect(screen.getByRole("button", { name: "Forget Planned release" })).toBeTruthy();
   });
 
+  it("shows short skill actions while keeping the skill name in the accessible name", async () => {
+    const long = "research-skill-" + "x".repeat(80);
+    vi.stubGlobal(
+      "fetch",
+      withMemory(async (path: string) => {
+        if (path === "/api/capabilities") {
+          return json(200, {
+            capabilities: [{ id: "skills", label: "Skills", status: "available" }],
+            toolsets: [],
+            providers: [],
+            skills: [{ name: long, description: "Search", category: "builtin", enabled: true, toggleable: true }],
+          });
+        }
+        return json(200, { text: "", max: 2000 });
+      }),
+    );
+    const { container } = render(<MemorySkillsPanel />);
+    open(container);
+    await screen.findByText(long);
+    const button = screen.getByRole("button", { name: `Disable ${long}` });
+    expect(button.textContent).toBe("Disable");
+    expect(button.hasAttribute("aria-pressed")).toBe(false);
+  });
+
+  it("retries only a failed memory read", async () => {
+    let fail = true;
+    const calls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (path: string) => {
+        calls.push(path);
+        if (path === "/api/me/memory") {
+          return fail ? json(503, { error: { code: "BACKEND_UNAVAILABLE", message: "x" } }) : json(200, { user: ["Always use SQLite"], memory: [], partial: [] });
+        }
+        if (path === "/api/capabilities") return json(200, inventory);
+        return json(200, { text: "", max: 2000 });
+      }),
+    );
+    const { container } = render(<MemorySkillsPanel />);
+    open(container);
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("unavailable");
+    fail = false;
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await screen.findByText("Always use SQLite");
+    expect(calls.filter((p) => p === "/api/me/memory")).toHaveLength(2);
+    expect(calls.filter((p) => p === "/api/capabilities")).toHaveLength(1);
+    expect(calls.filter((p) => p === "/api/me/personality")).toHaveLength(1);
+  });
+
+  it("retries only a failed capabilities read", async () => {
+    let fail = true;
+    const calls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (path: string) => {
+        calls.push(path);
+        if (path === "/api/capabilities") {
+          return fail ? json(503, { error: { code: "BACKEND_UNAVAILABLE", message: "x" } }) : json(200, inventory);
+        }
+        if (path === "/api/me/memory") return json(200, memory);
+        return json(200, { text: "", max: 2000 });
+      }),
+    );
+    const { container } = render(<MemorySkillsPanel />);
+    open(container);
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("unavailable");
+    fail = false;
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await screen.findByText("arxiv");
+    expect(calls.filter((p) => p === "/api/capabilities")).toHaveLength(2);
+    expect(calls.filter((p) => p === "/api/me/memory")).toHaveLength(1);
+    expect(calls.filter((p) => p === "/api/me/personality")).toHaveLength(1);
+  });
+
+  it("retries only a failed instructions read", async () => {
+    let fail = true;
+    const calls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (path: string) => {
+        calls.push(path);
+        if (path === "/api/capabilities") return json(200, inventory);
+        if (path === "/api/me/memory") return json(200, memory);
+        return fail ? json(503, { error: { code: "BACKEND_UNAVAILABLE", message: "x" } }) : json(200, { text: "Stored instructions", max: 2000 });
+      }),
+    );
+    const { container } = render(<MemorySkillsPanel />);
+    open(container);
+    await screen.findByRole("alert");
+    fail = false;
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect((screen.getByLabelText("Instructions") as HTMLTextAreaElement).value).toBe("Stored instructions"));
+    expect(calls.filter((p) => p === "/api/me/personality")).toHaveLength(2);
+    expect(calls.filter((p) => p === "/api/capabilities")).toHaveLength(1);
+    expect(calls.filter((p) => p === "/api/me/memory")).toHaveLength(1);
+  });
+
   it("marks skills with missing tools or binaries unavailable and disables enabling them", async () => {
     vi.stubGlobal(
       "fetch",

@@ -4,6 +4,11 @@ import { describe, expect, it, vi } from "vitest";
 import { KnowledgePanel } from "./Knowledge";
 
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+const open = (c: HTMLElement) => {
+  const d = c.querySelector("details")!;
+  d.open = true;
+  fireEvent(d, new Event("toggle"));
+};
 
 describe("KnowledgePanel", () => {
   it("loads nothing until opened, then creates, adds a note, searches, and deletes", async () => {
@@ -38,13 +43,14 @@ describe("KnowledgePanel", () => {
 
     const { container } = render(<KnowledgePanel />);
     expect(calls).toEqual([]);
-    const d = container.querySelector("details")!;
-    d.open = true;
-    fireEvent(d, new Event("toggle"));
+    open(container);
 
     await screen.findByText("Docs");
-    fireEvent.click(screen.getByRole("button", { name: "Documents" }));
+    expect(screen.getByRole("button", { name: "Delete Docs" }).textContent).toBe("Delete");
+    fireEvent.click(screen.getByRole("button", { name: "Show documents in Docs" }));
     await screen.findByText("Readme");
+    expect(screen.getByRole("button", { name: "Hide documents in Docs" }).textContent).toBe("Hide");
+    expect(screen.getByRole("button", { name: "Remove Readme from Docs" }).textContent).toBe("Remove");
 
     fireEvent.change(screen.getByLabelText("Note title"), { target: { value: "memo" } });
     fireEvent.change(screen.getByLabelText("Content"), { target: { value: "Memo body" } });
@@ -62,5 +68,59 @@ describe("KnowledgePanel", () => {
     vi.stubGlobal("confirm", () => true);
     fireEvent.click(screen.getByRole("button", { name: "Delete Docs" }));
     await waitFor(() => expect(calls).toContain("DELETE /api/me/knowledge/col_1"));
+  });
+
+  it("offers a scoped retry when collections fail to load", async () => {
+    let fail = true;
+    const calls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (path: string) => {
+        calls.push(path);
+        if (path === "/api/me/knowledge") {
+          return fail ? json(503, { error: { code: "RATE_LIMITED", message: "slow" } }) : json(200, { collections: [] });
+        }
+        return json(404, { error: { code: "NOT_FOUND", message: "missing" } });
+      }),
+    );
+    const { container } = render(<KnowledgePanel />);
+    open(container);
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("Too many requests");
+    fail = false;
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await screen.findByText("No knowledge collections yet.");
+    expect(calls.filter((p) => p === "/api/me/knowledge")).toHaveLength(2);
+  });
+
+  it("offers a scoped retry when documents fail to load, instead of an empty collection", async () => {
+    let fail = true;
+    let docsCalls = 0;
+    const calls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (path: string) => {
+        calls.push(path);
+        if (path === "/api/me/knowledge") return json(200, { collections: [{ id: "col_1", name: "Docs", description: "", documents: 1, sections: 0 }] });
+        if (path === "/api/me/knowledge/col_1/documents") {
+          docsCalls += 1;
+          if (fail) return json(503, { error: { code: "BACKEND_UNAVAILABLE", message: "x" } });
+          return json(200, { documents: [{ path: "readme.md", title: "Readme", status: "indexed", bytes: 12 }] });
+        }
+        return json(404, { error: { code: "NOT_FOUND", message: "missing" } });
+      }),
+    );
+    const { container } = render(<KnowledgePanel />);
+    open(container);
+    await screen.findByText("Docs");
+    fireEvent.click(screen.getByRole("button", { name: "Show documents in Docs" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("unavailable");
+    expect(screen.queryByText("No documents in this collection yet.")).toBeNull();
+    fail = false;
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await screen.findByText("Readme");
+    expect(docsCalls).toBe(2);
+    expect(calls.filter((p) => p === "/api/me/knowledge")).toHaveLength(1);
   });
 });

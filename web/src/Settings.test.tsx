@@ -82,6 +82,40 @@ describe("diagnostics", () => {
     expect([...new Set(asked)].sort()).toEqual(["/api/version", "/readyz", "/source-hash.txt"]);
   });
 
+  it("keeps the initial loading label, then the previous values while a recheck is pending", async () => {
+    let version = "111111111111";
+    let readyCalls = 0;
+    let releaseFirst!: () => void;
+    let releaseSecond!: () => void;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (path: string) => {
+        if (path === "/readyz") {
+          readyCalls += 1;
+          if (readyCalls === 1) return new Promise<Response>((r) => (releaseFirst = () => r(new Response("ok", { status: 200 }))));
+          if (readyCalls === 2) return new Promise<Response>((r) => (releaseSecond = () => r(new Response("ok", { status: 200 }))));
+          return new Response("ok", { status: 200 });
+        }
+        if (path === "/api/version") return new Response(JSON.stringify({ revision: version }), { status: 200 });
+        return new Response("aaaaaaaaaaaa", { status: 200 });
+      }),
+    );
+    const { container } = render(<DiagnosticsPanel />);
+    openPanel(container);
+    expect(container.textContent).toContain("Checking…");
+    releaseFirst();
+    await waitFor(() => expect(container.textContent).toContain("111111111111"));
+    version = "222222222222";
+    fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+    const button = screen.getByRole("button", { name: "Refreshing…" }) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    expect(container.textContent).toContain("111111111111");
+    expect(container.textContent).not.toContain("222222222222");
+    releaseSecond();
+    await waitFor(() => expect(container.textContent).toContain("222222222222"));
+    expect(screen.getByRole("button", { name: "Check again" }).hasAttribute("disabled")).toBe(false);
+  });
+
   it("says unknown or unreachable instead of guessing", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => Promise.reject(new TypeError("offline"))));
     const { container } = render(<DiagnosticsPanel />);

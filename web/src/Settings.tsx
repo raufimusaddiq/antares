@@ -1,5 +1,5 @@
 import { Panel } from "./Panel";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { applyAppearance, loadAppearance, saveAppearance, type Appearance } from "./appearance";
 
 // The account menu's two device panels (#113): appearance, and diagnostics that show the build and the connection
@@ -61,10 +61,17 @@ interface Diag {
 export function DiagnosticsPanel({ page = false }: { page?: boolean } = {}) {
   const [open, setOpen] = useState(page);
   const [d, setD] = useState<Diag | null>(null);
+  const [pending, setPending] = useState(false);
   const [tick, setTick] = useState(0);
+  const req = useRef(0);
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setPending(false);
+      return;
+    }
+    const seq = ++req.current;
     let live = true;
+    setPending(true);
     void (async () => {
       const text = async (path: string) => {
         try {
@@ -95,7 +102,9 @@ export function DiagnosticsPanel({ page = false }: { page?: boolean } = {}) {
         const reg = await navigator.serviceWorker.getRegistration().catch(() => undefined);
         worker = !reg ? "not installed" : reg.waiting ? "an update is ready (reload to use it)" : reg.active ? "active, up to date" : "installing";
       }
-      if (live) setD({ revision: revision.slice(0, 12), bundle, online: navigator.onLine, ready, latencyMs, streams: typeof EventSource !== "undefined", worker });
+      if (!live || seq !== req.current) return;
+      setD({ revision: revision.slice(0, 12), bundle, online: navigator.onLine, ready, latencyMs, streams: typeof EventSource !== "undefined", worker });
+      setPending(false);
     })();
     return () => {
       live = false;
@@ -125,8 +134,8 @@ export function DiagnosticsPanel({ page = false }: { page?: boolean } = {}) {
         </dl>
       )}
       {open && (
-        <button type="button" className="quiet" onClick={() => setTick((n) => n + 1)}>
-          Check again
+        <button type="button" className="quiet" disabled={pending} onClick={() => setTick((n) => n + 1)}>
+          {pending ? (d ? "Refreshing…" : "Checking…") : "Check again"}
         </button>
       )}
     </Panel>

@@ -1,5 +1,5 @@
 import { Panel } from "./Panel";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { createJob, deleteJob, describeJobCode, jobAction, listJobRuns, listJobs, type Job, type JobRun } from "./chatApi";
 import { formatWhen } from "./format";
 
@@ -14,6 +14,8 @@ export const when = (s: string | null) => {
   return Number.isNaN(d.getTime()) ? "—" : formatWhen(s);
 };
 
+type History = { status: "loading" } | { status: "ready"; runs: JobRun[] } | { status: "error"; code: string };
+
 export function JobsPanel({ page = false }: { page?: boolean } = {}) {
   const [open, setOpen] = useState(page);
   const [jobs, setJobs] = useState<Job[] | null>(null);
@@ -22,8 +24,8 @@ export function JobsPanel({ page = false }: { page?: boolean } = {}) {
   const [busy, setBusy] = useState(false);
   const [draft, setDraft] = useState({ name: "", schedule: "", prompt: "" });
   const [openHistoryId, setOpenHistoryId] = useState<string | null>(null);
-  const [runsByJob, setRunsByJob] = useState<Record<string, JobRun[]>>({});
-  const [historyLoading, setHistoryLoading] = useState("");
+  const [historyByJob, setHistoryByJob] = useState<Record<string, History>>({});
+  const historySeq = useRef<Record<string, number>>({});
 
   const reload = async () => {
     const r = await listJobs();
@@ -56,20 +58,22 @@ export function JobsPanel({ page = false }: { page?: boolean } = {}) {
     void act(() => createJob(draft)).then((ok) => ok && setDraft({ name: "", schedule: "", prompt: "" }));
   };
 
-  const toggleHistory = async (id: string) => {
+  const loadHistory = async (id: string) => {
+    const seq = (historySeq.current[id] ?? 0) + 1;
+    historySeq.current[id] = seq;
+    setHistoryByJob((prev) => ({ ...prev, [id]: { status: "loading" } }));
+    const r = await listJobRuns(id);
+    if (historySeq.current[id] !== seq) return;
+    setHistoryByJob((prev) => ({ ...prev, [id]: r.ok ? { status: "ready", runs: r.value.runs } : { status: "error", code: r.code } }));
+  };
+
+  const toggleHistory = (id: string) => {
     if (openHistoryId === id) {
       setOpenHistoryId(null);
       return;
     }
     setOpenHistoryId(id);
-    setHistoryLoading(id);
-    const r = await listJobRuns(id);
-    setHistoryLoading("");
-    if (r.ok) {
-      setRunsByJob((prev) => ({ ...prev, [id]: r.value.runs }));
-    } else {
-      setError(describeJobCode(r.code));
-    }
+    void loadHistory(id);
   };
 
   return (
@@ -84,50 +88,60 @@ export function JobsPanel({ page = false }: { page?: boolean } = {}) {
             <p className="label">No scheduled tasks.</p>
           ) : (
             <ul className="jobs">
-              {jobs.map((j) => (
-                <li key={j.id}>
-                  <strong>{j.name}</strong> · {j.schedule} · {j.paused ? "paused" : j.state}
-                  <br />
-                  <span className="label">
-                    Next {when(j.nextRunAt)} · last ran {when(j.lastRunAt)}
-                    {j.lastStatus ? ` (${j.lastStatus})` : ""}
-                  </span>
-                  <div className="actions">
-                    <button type="button" className="quiet" disabled={busy} onClick={() => void act(() => jobAction(j.id, j.paused ? "resume" : "pause"))}>
-                      {j.paused ? "Resume" : "Pause"} {j.name}
-                    </button>
-                    <button type="button" className="quiet" disabled={busy} onClick={() => void act(() => jobAction(j.id, "run"))}>
-                      Run {j.name} now
-                    </button>
-                    <button type="button" className="quiet" aria-expanded={openHistoryId === j.id} onClick={() => void toggleHistory(j.id)}>
-                      History
-                    </button>
-                    <button type="button" className="quiet" disabled={busy} onClick={() => window.confirm(`Delete the task "${j.name}"?`) && void act(() => deleteJob(j.id))}>
-                      Delete {j.name}
-                    </button>
-                  </div>
-                  {openHistoryId === j.id && (
-                    <div className="job-history">
-                      {historyLoading === j.id ? (
-                        <p className="label">Loading history…</p>
-                      ) : (runsByJob[j.id] ?? []).length === 0 ? (
-                        <p className="label">No runs recorded yet.</p>
-                      ) : (
-                        <ul>
-                          {(runsByJob[j.id] ?? []).map((run) => (
-                            <li key={run.id}>
-                              <span className="label">
-                                {when(run.startedAt)} · {run.status}
-                              </span>
-                              <p>{run.result || "No output"}</p>
-                            </li>
-                          ))}
-                        </ul>
-                      )}
+              {jobs.map((j) => {
+                const history = historyByJob[j.id];
+                return (
+                  <li key={j.id}>
+                    <strong>{j.name}</strong> · {j.schedule} · {j.paused ? "paused" : j.state}
+                    <br />
+                    <span className="label">
+                      Next {when(j.nextRunAt)} · last ran {when(j.lastRunAt)}
+                      {j.lastStatus ? ` (${j.lastStatus})` : ""}
+                    </span>
+                    <div className="actions">
+                      <button type="button" className="quiet" aria-label={`${j.paused ? "Resume" : "Pause"} ${j.name}`} disabled={busy} onClick={() => void act(() => jobAction(j.id, j.paused ? "resume" : "pause"))}>
+                        {j.paused ? "Resume" : "Pause"}
+                      </button>
+                      <button type="button" className="quiet" aria-label={`Run ${j.name} now`} disabled={busy} onClick={() => void act(() => jobAction(j.id, "run"))}>
+                        Run now
+                      </button>
+                      <button type="button" className="quiet" aria-expanded={openHistoryId === j.id} aria-label={`History of ${j.name}`} onClick={() => void toggleHistory(j.id)}>
+                        History
+                      </button>
+                      <button type="button" className="quiet" aria-label={`Delete ${j.name}`} disabled={busy} onClick={() => window.confirm(`Delete the task "${j.name}"?`) && void act(() => deleteJob(j.id))}>
+                        Delete
+                      </button>
                     </div>
-                  )}
-                </li>
-              ))}
+                    {openHistoryId === j.id && (
+                      <div className="job-history">
+                        {!history || history.status === "loading" ? (
+                          <p className="label">Loading history…</p>
+                        ) : history.status === "error" ? (
+                          <p className="notice" role="alert">
+                            {describeJobCode(history.code)}{" "}
+                            <button type="button" className="quiet" onClick={() => void loadHistory(j.id)}>
+                              Try again
+                            </button>
+                          </p>
+                        ) : history.runs.length === 0 ? (
+                          <p className="label">No runs recorded yet.</p>
+                        ) : (
+                          <ul>
+                            {history.runs.map((run) => (
+                              <li key={run.id}>
+                                <span className="label">
+                                  {when(run.startedAt)} · {run.status}
+                                </span>
+                                <p>{run.result || "No output"}</p>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
+                    )}
+                  </li>
+                );
+              })}
             </ul>
           )}
           {jobs !== null && jobs.length < max && (
