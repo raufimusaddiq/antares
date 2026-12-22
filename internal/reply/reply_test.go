@@ -428,3 +428,83 @@ func TestQueryPublicJSONAndErrors(t *testing.T) {
 		t.Fatal("cross-site query reached upstream")
 	}
 }
+
+func webpChunk(fourcc string, payload []byte, truncate int) []byte {
+	var b bytes.Buffer
+	b.WriteString("RIFF")
+	_ = binary.Write(&b, binary.LittleEndian, uint32(4+8+len(payload)))
+	b.WriteString("WEBP")
+	b.WriteString(fourcc)
+	_ = binary.Write(&b, binary.LittleEndian, uint32(len(payload)))
+	b.Write(payload)
+	out := b.Bytes()
+	if truncate >= 0 && truncate < len(out) {
+		return out[:truncate]
+	}
+	return out
+}
+
+func webpVP8(w, h uint16) []byte {
+	p := make([]byte, 10)
+	p[3], p[4], p[5] = 0x9d, 0x01, 0x2a
+	binary.LittleEndian.PutUint16(p[6:8], w&0x3fff)
+	binary.LittleEndian.PutUint16(p[8:10], h&0x3fff)
+	return webpChunk("VP8 ", p, -1)
+}
+
+func webpVP8L(w, h uint32) []byte {
+	p := make([]byte, 5)
+	p[0] = 0x2f
+	bits := (w - 1) & 0x3fff
+	bits |= ((h - 1) & 0x3fff) << 14
+	binary.LittleEndian.PutUint32(p[1:5], bits)
+	return webpChunk("VP8L", p, -1)
+}
+
+func putU24(dst []byte, v uint32) {
+	dst[0], dst[1], dst[2] = byte(v), byte(v>>8), byte(v>>16)
+}
+
+func webpVP8X(w, h uint32) []byte {
+	p := make([]byte, 10)
+	putU24(p[4:7], w-1)
+	putU24(p[7:10], h-1)
+	return webpChunk("VP8X", p, -1)
+}
+
+func TestImageWebPHeaderDimensionsAndTruncation(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		data []byte
+		ok   bool
+	}{
+		{"vp8 ok", webpVP8(1920, 1080), true},
+		{"vp8l ok", webpVP8L(1920, 1080), true},
+		{"vp8x ok", webpVP8X(1920, 1080), true},
+		{"vp8 too many pixels", webpVP8(10000, 5000), false},
+		{"vp8l too many pixels", webpVP8L(10000, 5000), false},
+		{"vp8x too many pixels", webpVP8X(10000, 5000), false},
+		{"vp8x too wide", webpVP8X(100001, 1), false},
+		{"vp8 zero width", webpVP8(0, 10), false},
+		{"vp8 truncated header", webpVP8(10, 10)[:29], false},
+		{"vp8l truncated header", webpVP8L(10, 10)[:23], false},
+		{"vp8x truncated header", webpVP8X(10, 10)[:29], false},
+		{"unknown chunk", webpChunk("JUNK", make([]byte, 20), -1), false},
+		{"truncated riff", []byte("RIFF\x00\x00\x00\x00WEBP"), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := saneImage("image/webp", tc.data); got != tc.ok {
+				t.Fatalf("saneImage(webp) = %v, want %v", got, tc.ok)
+			}
+		})
+	}
+}
+
+func TestImageAVIFSizeLimit(t *testing.T) {
+	if saneImage("image/avif", make([]byte, 4<<20+1)) {
+		t.Fatal("AVIF over 4 MiB accepted")
+	}
+	if !saneImage("image/avif", make([]byte, 4<<20)) {
+		t.Fatal("AVIF under 4 MiB refused")
+	}
+}

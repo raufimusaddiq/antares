@@ -29,6 +29,7 @@ const (
 	fetchTimeout    = 10 * time.Second
 	maxRedirects    = 3
 	maxImageBytes   = 8 << 20
+	maxAVIFBytes    = 4 << 20
 	maxQueryBytes   = 512 << 10
 	maxQueryRequest = 16 << 10
 	maxImagePixels  = 40_000_000
@@ -234,6 +235,39 @@ func isAVIF(b []byte) bool {
 	return false
 }
 
+func webpSize(b []byte) (int, int, bool) {
+	if len(b) < 20 || string(b[:4]) != "RIFF" || string(b[8:12]) != "WEBP" {
+		return 0, 0, false
+	}
+	chunkSize := int64(binary.LittleEndian.Uint32(b[16:20]))
+	if chunkSize > int64(len(b)-20) {
+		return 0, 0, false
+	}
+	switch string(b[12:16]) {
+	case "VP8 ":
+		if chunkSize < 10 || b[23] != 0x9d || b[24] != 0x01 || b[25] != 0x2a {
+			return 0, 0, false
+		}
+		w := int(binary.LittleEndian.Uint16(b[26:28]) & 0x3fff)
+		h := int(binary.LittleEndian.Uint16(b[28:30]) & 0x3fff)
+		return w, h, true
+	case "VP8L":
+		if chunkSize < 5 || b[20] != 0x2f {
+			return 0, 0, false
+		}
+		bits := binary.LittleEndian.Uint32(b[21:25])
+		return int(bits&0x3fff) + 1, int((bits>>14)&0x3fff) + 1, true
+	case "VP8X":
+		if chunkSize < 10 {
+			return 0, 0, false
+		}
+		w := int(uint32(b[24])|uint32(b[25])<<8|uint32(b[26])<<16) + 1
+		h := int(uint32(b[27])|uint32(b[28])<<8|uint32(b[29])<<16) + 1
+		return w, h, true
+	}
+	return 0, 0, false
+}
+
 func saneImage(ctype string, b []byte) bool {
 	var width, height int
 	switch ctype {
@@ -255,6 +289,14 @@ func saneImage(ctype string, b []byte) bool {
 			return false
 		}
 		width, height = c.Width, c.Height
+	case "image/webp":
+		w, h, ok := webpSize(b)
+		if !ok {
+			return false
+		}
+		width, height = w, h
+	case "image/avif":
+		return len(b) <= maxAVIFBytes
 	default:
 		return true
 	}
