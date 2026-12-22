@@ -150,25 +150,25 @@ describe("My posts: row actions", () => {
     mount();
     await screen.findByText("Draft one");
     const pub = menuOf("Published one");
-    expect(pub.getAllByRole("menuitem").map((m) => m.textContent)).toEqual(["Open", "View post", "Duplicate", "Unpublish", "Delete"]);
+    expect(pub.getAllByRole("menuitem").map((m) => m.textContent)).toEqual(["View post", "Duplicate", "Unpublish", "Delete"]);
     expect(pub.getByRole("menuitem", { name: "View post" }).getAttribute("href")).toBe("/b/published-one");
     fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
     for (const t of ["Draft one", "Checking one", "Ready one", "Unpublished one"]) {
       const m = menuOf(t);
-      expect(m.getAllByRole("menuitem").map((x) => x.textContent)).toEqual(["Open", "Duplicate", "Delete"]);
+      expect(m.getAllByRole("menuitem").map((x) => x.textContent)).toEqual(["Duplicate", "Delete"]);
+      expect(m.queryByRole("menuitem", { name: "Open" })).toBeNull();
       fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
     }
   });
 
-  it("opens a post with its Open button, or from the menu", async () => {
+  it("opens a post with its visible Open button, not a duplicate menu item", async () => {
     serve(() => FIVE);
     const { onOpen } = mount();
     await screen.findByText("Ready one");
     fireEvent.click(within(row("Ready one")).getByRole("button", { name: "Open Ready one" }));
     expect(onOpen).toHaveBeenCalledWith("r1");
-    fireEvent.click(menuOf("Draft one").getByRole("menuitem", { name: "Open" }));
-    expect(onOpen).toHaveBeenCalledWith("d1");
-    expect(screen.queryByRole("menu")).toBeNull(); // choosing closes the menu
+    expect(menuOf("Draft one").queryByRole("menuitem", { name: "Open" })).toBeNull();
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
   });
 
   it("unpublishes and duplicates through the right routes, then reloads the list", async () => {

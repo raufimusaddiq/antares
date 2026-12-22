@@ -14,6 +14,8 @@ export function BlogShell({
   onChats,
   onReadBlog,
   onSignOut,
+  signOutBusy = false,
+  signOutError = "",
   children,
 }: {
   email: string;
@@ -21,6 +23,8 @@ export function BlogShell({
   onChats: () => void;
   onReadBlog: () => void;
   onSignOut: (everywhere?: unknown) => void;
+  signOutBusy?: boolean;
+  signOutError?: string;
   children: ReactNode;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
@@ -99,10 +103,11 @@ export function BlogShell({
               >
                 Settings
               </button>
-              <button type="button" className="quiet" data-icon="logout" onClick={() => onSignOut()}>
-                Sign out
+              <button type="button" className="quiet" data-icon="logout" onClick={() => onSignOut()} disabled={signOutBusy} aria-busy={signOutBusy || undefined}>
+                {signOutBusy ? "Signing out…" : "Sign out"}
               </button>
             </div>
+            {signOutError && !settings && <p className="notice" role="alert">{signOutError}</p>}
           </div>
         </header>
         <nav id="blog-rail" className="side" aria-label="Antares">
@@ -180,6 +185,8 @@ export function BlogShell({
             document.querySelector<HTMLElement>(".chat-app .bar-toggle")?.focus();
           }}
           onSignOutEverywhere={() => onSignOut(true)}
+          signOutBusy={signOutBusy}
+          signOutError={signOutError}
         />
       )}
     </>

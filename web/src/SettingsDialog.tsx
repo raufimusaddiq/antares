@@ -22,7 +22,7 @@ export const SETTINGS_TABS: { id: SettingsTab; label: string }[] = [
  * section is mounted, so each one loads when it is shown. Escape or the close button closes it; the caller puts focus
  * back where it was.
  */
-export function SettingsDialog(props: { tab: SettingsTab; jobs: boolean; onClose: () => void; onSignOutEverywhere: () => void; signOutError?: string; onTab?: (tab: SettingsTab) => void }) {
+export function SettingsDialog(props: { tab: SettingsTab; jobs: boolean; onClose: () => void; onSignOutEverywhere: () => void; signOutBusy?: boolean; signOutError?: string; onTab?: (tab: SettingsTab) => void }) {
   const ref = useRef<HTMLDialogElement>(null);
   const [tab, setTab] = useState<SettingsTab>(props.tab);
   const tabs = SETTINGS_TABS.filter((t) => t.id !== "jobs" || props.jobs);
@@ -61,8 +61,8 @@ export function SettingsDialog(props: { tab: SettingsTab; jobs: boolean; onClose
               <Notifications page />
               <h3>Sessions</h3>
               <p className="label">Ends this account's sessions on every device; each one has to sign in again.</p>
-              <button type="button" className="quiet" data-icon="logout" onClick={props.onSignOutEverywhere}>
-                Sign out everywhere
+              <button type="button" className="quiet" data-icon="logout" onClick={props.onSignOutEverywhere} disabled={props.signOutBusy} aria-busy={props.signOutBusy || undefined}>
+                {props.signOutBusy ? "Signing out…" : "Sign out everywhere"}
               </button>
               {props.signOutError && <p role="alert">{props.signOutError}</p>}
             </>

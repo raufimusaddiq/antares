@@ -24,12 +24,16 @@ export function PostList({
   onChats,
   onReadBlog = () => {},
   onSignOut = () => {},
+  signOutBusy = false,
+  signOutError = "",
 }: {
   email: string;
   onOpen: (id: string) => void;
   onChats: () => void;
   onReadBlog?: () => void;
   onSignOut?: (everywhere?: unknown) => void;
+  signOutBusy?: boolean;
+  signOutError?: string;
 }) {
   const [load, setLoad] = useState<Load>({ k: "loading" });
   const [confirm, setConfirm] = useState<PostSummary | null>(null);
@@ -79,7 +83,6 @@ export function PostList({
   };
 
   const actionsOf = (p: PostSummary): RowAction[] => [
-    { label: "Open", run: () => onOpen(p.id) },
     ...(p.status === "published" && p.slug && !p.takedown ? [{ label: "View post", href: `/b/${p.slug}` }] : []),
     { label: "Duplicate", run: () => void act(duplicatePost(p.id), "duplicate") },
     ...(p.status === "published" ? [{ label: "Unpublish", run: () => void act(unpublish(p.id), "unpublish") }] : []),
@@ -87,7 +90,7 @@ export function PostList({
   ];
 
   return (
-    <BlogShell email={email} onNewPost={() => void create()} onChats={onChats} onReadBlog={onReadBlog} onSignOut={onSignOut}>
+    <BlogShell email={email} onNewPost={() => void create()} onChats={onChats} onReadBlog={onReadBlog} onSignOut={onSignOut} signOutBusy={signOutBusy} signOutError={signOutError}>
     <main className="blog-list">
       <header className="blog-bar">
         <div>

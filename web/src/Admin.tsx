@@ -83,7 +83,7 @@ const ADMIN_TITLES: Record<AdminRoute["kind"], string> = {
   unknown: "Admin",
 };
 
-export function AdminShell({ email, route, onNavigate, onSignOut, children }: { email: string; route: AdminRoute; onNavigate: (path: string) => void; onSignOut: () => void; children: ReactNode }) {
+export function AdminShell({ email, route, onNavigate, onSignOut, signOutBusy = false, signOutError = "", children }: { email: string; route: AdminRoute; onNavigate: (path: string) => void; onSignOut: () => void; signOutBusy?: boolean; signOutError?: string; children: ReactNode }) {
   const link = (path: string, label: string, current: boolean) => (
     <a href={path} className={current ? "navlink current" : "navlink"} aria-current={current ? "page" : undefined} onClick={(e) => go(e, onNavigate, path)}>
       {label}
@@ -117,9 +117,10 @@ export function AdminShell({ email, route, onNavigate, onSignOut, children }: { 
           {link("/", "Back to chat", false)}
         </nav>
         <span className="who-am-i">{email}</span>
-        <button type="button" className="quiet" onClick={onSignOut}>
-          Sign out
+        <button type="button" className="quiet" onClick={onSignOut} disabled={signOutBusy} aria-busy={signOutBusy || undefined}>
+          {signOutBusy ? "Signing out…" : "Sign out"}
         </button>
+        {signOutError && <p className="notice" role="alert">{signOutError}</p>}
       </header>
       <main className="admin-main">{children}</main>
     </div>
