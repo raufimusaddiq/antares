@@ -223,6 +223,42 @@ func TestNoDailyLimitsByDefault(t *testing.T) {
 	}
 }
 
+func TestVideoResultStatesClipLengthUsedForPricing(t *testing.T) {
+	const models = `{"data":[{"id":"muse-video-2","endpoints":["videos"],"modalities":{"input":["text"]},"video_durations":[10],"video_resolutions":["720p"],"pricing_lines":[{"billable":"output_video","endpoint":"videos","micro_idr":300000000,"unit":"second","variant":"720p"}]}]}`
+	const noLengths = `{"data":[{"id":"test-video","endpoints":["videos"],"modalities":{"input":["text"]},"video_resolutions":["720p"],"pricing_lines":[{"billable":"output_video","endpoint":"videos","micro_idr":500000000,"unit":"second","variant":"720p"}]}]}`
+	for _, c := range []struct {
+		name, list, want, forbid string
+		args                     map[string]any
+	}{
+		{"nearest listed clip length", models, "\nClip length: 10s.\nModel: muse-video-2. Estimated cost: Rp 3.000.", "", map[string]any{"prompt": "a cat", "duration": 5}},
+		{"unknown length is silent", noLengths, "\nModel: test-video. Estimated cost: unknown.", "Clip length", map[string]any{"prompt": "a cat"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			mux := http.NewServeMux()
+			mux.HandleFunc("GET /models", func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(c.list)) })
+			mux.HandleFunc("POST /videos/generations", func(w http.ResponseWriter, r *http.Request) {
+				writeJSON(w, http.StatusOK, map[string]any{"id": "vid_1"})
+			})
+			mux.HandleFunc("GET /videos/{id}", func(w http.ResponseWriter, r *http.Request) {
+				writeJSON(w, http.StatusOK, map[string]any{"status": "done"})
+			})
+			mux.HandleFunc("GET /videos/{id}/content", func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "video/mp4")
+				_, _ = w.Write(sampleMP4)
+			})
+			h := newHarnessWithOptions(t, mux, KenariOptions{})
+			tok, err := MintTenantToken(testTokenSecret, alice)
+			if err != nil {
+				t.Fatal(err)
+			}
+			text, isErr, _ := callTool(t, h.ts.URL, tok, "video_generate", c.args)
+			if isErr || !strings.HasPrefix(text, "Generated video: MEDIA:/u_alice001/") || !strings.Contains(text, c.want) || (c.forbid != "" && strings.Contains(text, c.forbid)) {
+				t.Fatalf("result = %q", text)
+			}
+		})
+	}
+}
+
 func TestUnclearCreationOutcomeCounts(t *testing.T) {
 	const imageCost = int64(125_000_000)
 	const videoCost = int64(4_000_000_000)

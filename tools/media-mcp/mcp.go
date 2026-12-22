@@ -205,16 +205,18 @@ func logMediaJob(slug, kind, model, result string, start time.Time, bytes int, j
 
 // jobBill is what one job costs, for its result text and log line.
 type jobBill struct {
-	model  string // the one picked for this job
-	charge *mediaCharge
-	cost   int64
-	known  bool
+	model       string // the one picked for this job
+	clipSeconds int    // known clip length used for pricing; 0 when unknown
+	charge      *mediaCharge
+	cost        int64
+	known       bool
 }
 
 func (b *jobBill) hooks(s *Store, slug, kind string) jobHooks {
 	return jobHooks{
 		MustPrice: s.dailyIDR > 0,
 		Picked:    func(model string) { b.model = model },
+		Length:    func(seconds int) { b.clipSeconds = seconds },
 		Reserve: func(cost int64, known bool) error {
 			c, err := s.ReserveCharge(slug, kind, cost, known)
 			var se *SpendLimitError
@@ -417,7 +419,11 @@ func (m *MCPHandler) runVideo(ctx context.Context, w http.ResponseWriter, id jso
 		return
 	}
 	result = reasonOK
-	writeToolSuccess(w, id, "Generated video: MEDIA:/"+slug+"/"+filename+"\n"+bill.line())
+	msg := "Generated video: MEDIA:/" + slug + "/" + filename + "\n"
+	if bill.clipSeconds > 0 {
+		msg += "Clip length: " + strconv.Itoa(bill.clipSeconds) + "s.\n"
+	}
+	writeToolSuccess(w, id, msg+bill.line())
 }
 
 func (m *MCPHandler) createSession(slug string) (string, error) {

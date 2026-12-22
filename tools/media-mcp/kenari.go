@@ -443,6 +443,7 @@ func createOutcomeCounts(status int, err error) bool {
 // jobHooks tie a job to the tenant's limits. Any of them may be nil.
 type jobHooks struct {
 	Picked    func(model string)
+	Length    func(seconds int)                  // clip length known and used for pricing
 	MustPrice bool                               // a rupiah limit is set, so a video whose cost is unknown must not start
 	Reserve   func(cost int64, known bool) error // before the provider is called; an error stops the job
 	Accepted  func()                             // the provider took the job
@@ -459,6 +460,12 @@ func (h jobHooks) reserve(cost int64, known bool) error {
 func (h jobHooks) picked(model string) {
 	if h.Picked != nil {
 		h.Picked(model)
+	}
+}
+
+func (h jobHooks) length(seconds int) {
+	if h.Length != nil {
+		h.Length(seconds)
 	}
 }
 
@@ -566,6 +573,9 @@ func (k *KenariClient) GenerateVideoJob(ctx context.Context, prompt, aspectRatio
 		return nil, "", "", err
 	}
 	hooks.picked(pick.id)
+	if pick.durationKnown {
+		hooks.length(pick.duration)
+	}
 	body := map[string]any{
 		"model":        pick.id,
 		"prompt":       prompt,
