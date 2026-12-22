@@ -274,3 +274,46 @@ func TestHiddenBlockedModelSurvivesEditsAndReturnsWhenOfferedAgain(t *testing.T)
 		t.Errorf("switching back on left %d blocked rows", n)
 	}
 }
+
+func TestRefusingToSwitchOffADefaultUsesTheSavedDefaultsNotTheList(t *testing.T) {
+	for name, cat := range map[string]fakeCatalogue{
+		"readable":       {models: []kenari.Model{{ID: "deepseek", Name: "DeepSeek", Endpoints: []string{"chat"}}, {ID: "glm", Name: "GLM", Endpoints: []string{"chat"}}}},
+		"unreadable":     {err: kenari.ErrUnavailable},
+		"no longer list": {models: []kenari.Model{{ID: "glm", Name: "GLM", Endpoints: []string{"chat"}}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, admin, _ := modelsHarness(t)
+			if c := admin.send("PUT", "/api/admin/model-defaults", `{"chat":"deepseek"}`, sameOriginHdr).Code; c != 200 {
+				t.Fatalf("save default: %d", c)
+			}
+			h.a.catalogue = cat
+			h.exec(`INSERT INTO model_blocked (model_id, blocked_by, created_at) VALUES ('hidden', ?, 'x')`, h.userID("adm"))
+			w := admin.send("PUT", "/api/admin/model-policy", `{"blocked":["deepseek","glm"]}`, sameOriginHdr)
+			if w.Code != 409 || !strings.Contains(w.Body.String(), "MODEL_IS_DEFAULT") || !strings.Contains(w.Body.String(), `"purposes":["chat"]`) {
+				t.Fatalf("switching off the saved default: %d %s", w.Code, w.Body)
+			}
+			if n := h.count(`SELECT COUNT(*) FROM model_blocked WHERE model_id IN ('deepseek','glm')`); n != 0 {
+				t.Errorf("a refused switch-off stored %d rows", n)
+			}
+			if w := admin.send("PUT", "/api/admin/model-policy", `{"blocked":["glm"]}`, sameOriginHdr); w.Code != 200 {
+				t.Fatalf("switching off another model: %d %s", w.Code, w.Body)
+			}
+			for _, id := range []string{"glm", "hidden"} {
+				if n := h.count(`SELECT COUNT(*) FROM model_blocked WHERE model_id = ?`, id); n != 1 {
+					t.Errorf("blocked %s missing", id)
+				}
+			}
+		})
+	}
+}
+
+func TestADefaultAlreadyOffDoesNotRefuseAnotherSave(t *testing.T) {
+	h, admin, _ := modelsHarness(t)
+	if c := admin.send("PUT", "/api/admin/model-defaults", `{"chat":"deepseek"}`, sameOriginHdr).Code; c != 200 {
+		t.Fatalf("save default: %d", c)
+	}
+	h.exec(`INSERT INTO model_blocked (model_id, blocked_by, created_at) VALUES ('deepseek', ?, 'x')`, h.userID("adm"))
+	if w := admin.send("PUT", "/api/admin/model-policy", `{"blocked":["glm"]}`, sameOriginHdr); w.Code != 200 {
+		t.Fatalf("save with an already-off default: %d %s", w.Code, w.Body)
+	}
+}

@@ -317,7 +317,9 @@ func (s *Service) jobAction(action string) http.HandlerFunc {
 			}
 			uid, _ := user(r)
 			if err := s.hardLimitRefusal(r.Context(), uid); err != nil {
-				writeHardLimit(w, err)
+				if !writeHardLimit(w, err) {
+					internalError(w, "spending", err)
+				}
 				return
 			}
 		}

@@ -135,19 +135,15 @@ func (a *Auth) adminModels(w http.ResponseWriter, r *http.Request) {
 
 // refuseDefaults answers 409 MODEL_IS_DEFAULT, naming the purposes, when any of ids is the model a purpose runs. It reports whether it answered.
 func (a *Auth) refuseDefaults(w http.ResponseWriter, r *http.Request, ids []string) bool {
-	v, err := a.modelsView(r.Context())
+	defaults, err := store.ModelDefaults(r.Context(), a.db)
 	if err != nil {
 		a.apiError(w, r, http.StatusInternalServerError, "INTERNAL", "Something went wrong")
 		return true
 	}
 	hit := []string{}
-	for _, m := range v.Models {
-		if slices.Contains(ids, m.ID) {
-			for _, p := range m.DefaultFor {
-				if !slices.Contains(hit, p) {
-					hit = append(hit, p)
-				}
-			}
+	for _, p := range purposeOrder {
+		if id := defaults[p]; id != "" && slices.Contains(ids, id) {
+			hit = append(hit, p)
 		}
 	}
 	if len(hit) == 0 {

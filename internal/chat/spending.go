@@ -177,7 +177,10 @@ func (s *Service) HardLimitReached(ctx context.Context, uid string) (bool, error
 	}
 	spent, err := s.daySpend(ctx, uid, s.now())
 	if err != nil {
-		return false, ErrSpendingUnknown
+		if errors.Is(err, literouter.ErrUnavailable) {
+			return false, ErrSpendingUnknown
+		}
+		return false, err
 	}
 	return spent >= lim.DailyHard, nil
 }
@@ -189,7 +192,7 @@ var errSpendLimit = errors.New("chat: daily hard spending limit reached")
 func (s *Service) hardLimitRefusal(ctx context.Context, uid string) error {
 	reached, err := s.HardLimitReached(ctx, uid)
 	if err != nil {
-		return ErrSpendingUnknown
+		return err
 	}
 	if reached {
 		return errSpendLimit
@@ -218,10 +221,13 @@ func (s *Service) prepareHardLimitGate(ctx context.Context, uid string) (func(co
 		return nil, err
 	}
 	var fetched float64
-	known := false
+	fetchErr := ErrSpendingUnknown
 	if lim.DailyHard > 0 {
-		if spend, ferr := s.daySpend(ctx, uid, s.now()); ferr == nil {
-			fetched, known = spend, true
+		spend, ferr := s.daySpend(ctx, uid, s.now())
+		if ferr == nil {
+			fetched, fetchErr = spend, nil
+		} else if !errors.Is(ferr, literouter.ErrUnavailable) {
+			fetchErr = ferr
 		}
 	}
 	return func(ctx context.Context, q store.Querier) error {
@@ -232,8 +238,8 @@ func (s *Service) prepareHardLimitGate(ctx context.Context, uid string) (func(co
 		if l.DailyHard <= 0 {
 			return nil
 		}
-		if !known {
-			return ErrSpendingUnknown
+		if fetchErr != nil {
+			return fetchErr
 		}
 		if fetched >= l.DailyHard {
 			return errSpendLimit

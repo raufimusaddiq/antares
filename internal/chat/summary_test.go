@@ -169,3 +169,20 @@ func TestSummaryModelSendsTheUsersTenantSlug(t *testing.T) {
 		t.Fatalf("summary x-tenant = %q, want %q", header, alice.profile)
 	}
 }
+
+func TestSummaryReturns500WhenSpendingDatabaseFails(t *testing.T) {
+	sum := &fakeSummarizer{reply: "# Cheapest .dev renewal"}
+	a := newApp(t, appOpts{summary: sum})
+	alice := a.user("alice")
+	chat, ref := prepareSummaryTurn(t, a, alice)
+	if _, err := a.db.Exec(`DROP TABLE user_preferences`); err != nil {
+		t.Fatal(err)
+	}
+	w := alice.do("POST", "/api/chats/"+chat+"/messages/1/summary?ref="+ref, nil, nil)
+	if w.Code != 500 || errCode(t, w) != "INTERNAL" {
+		t.Fatalf("spending database failure: %d %s", w.Code, w.Body.String())
+	}
+	if sum.calls != 0 {
+		t.Fatalf("summary model called after a database failure")
+	}
+}

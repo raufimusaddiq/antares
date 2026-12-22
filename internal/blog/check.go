@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/raufimusaddiq/antares/internal/chat"
 	"github.com/raufimusaddiq/antares/internal/modelpolicy"
 	"github.com/raufimusaddiq/antares/internal/nouride"
 	"github.com/raufimusaddiq/antares/internal/store"
@@ -446,7 +447,10 @@ func (s *Service) StartCheck(ctx context.Context, author, postID string) (*Check
 	if s.spend != nil {
 		reached, err := s.spend.HardLimitReached(ctx, author)
 		if err != nil {
-			return nil, fmt.Errorf("%w: %v", ErrSpendUnknown, err)
+			if errors.Is(err, chat.ErrSpendingUnknown) {
+				return nil, fmt.Errorf("%w: %v", ErrSpendUnknown, err)
+			}
+			return nil, err
 		}
 		if reached {
 			return nil, ErrBudget

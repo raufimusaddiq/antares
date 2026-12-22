@@ -80,7 +80,9 @@ func (s *Service) summarizeTurn(w http.ResponseWriter, r *http.Request) {
 	if s.summarizer != nil {
 		uid, _ := user(r)
 		if err := s.hardLimitRefusal(r.Context(), uid); err != nil {
-			writeHardLimit(w, err)
+			if !writeHardLimit(w, err) {
+				internalError(w, "spending", err)
+			}
 			return
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), summaryBudget)
