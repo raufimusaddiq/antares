@@ -1257,6 +1257,9 @@ func TestDBScriptsCopyAndRestore(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(dir, "data"), 0o750); err != nil {
 		t.Fatal(err)
 	}
+	if err := run(keepDBScript); err != nil {
+		t.Fatalf("a tenant without a database must not fail: %v", err)
+	}
 	put("nouride.db", "old")
 	if err := run(restoreDBScript); err == nil {
 		t.Fatal("restore without a copy must fail")
@@ -1271,6 +1274,9 @@ func TestDBScriptsCopyAndRestore(t *testing.T) {
 	put("nouride.db", "migrated")
 	put("nouride.db-wal", "new-wal")
 	put("nouride.db-shm", "new-shm")
+	if err := run(keepDBScript); err != nil {
+		t.Fatalf("keep: %v", err)
+	}
 	for range 2 {
 		if err := run(restoreDBScript); err != nil {
 			t.Fatalf("restore: %v", err)
@@ -1369,5 +1375,48 @@ func TestPolicyIsReappliedAfterFirstStart(t *testing.T) {
 				t.Fatalf("restarts=%d want %d, config:\n%s", restarts, tc.restarts, b)
 			}
 		})
+	}
+}
+
+func TestRotateWithoutContainerCopiesDatabaseAndReappliesPolicy(t *testing.T) {
+	fr := newFakeRunner()
+	slug := "u_nocontnr1"
+	mgr, tenantsDir, _ := newManagerForTest(t, fr)
+	pol, err := ResolvePolicy([]string{"web"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := mgr.seedTenantDir(slug, "old-key", pol, false); err != nil {
+		t.Fatal(err)
+	}
+	cfgPath := filepath.Join(tenantsDir, slug, "agents", "assistant", "config.toml")
+	fr.handlers["inspect"] = func([]string) (string, string, error) {
+		return "", "No such object", errors.New("exit 1")
+	}
+	var steps []string
+	fr.handlers["run"] = func(args []string) (string, string, error) {
+		switch script := callScript(args); {
+		case script == keepDBScript:
+			steps = append(steps, "copy")
+		case script == cleanupDBScript:
+			steps = append(steps, "remove copy")
+		case args[1] == "-d":
+			steps = append(steps, "first start")
+			return "", "", os.WriteFile(cfgPath, []byte(`enabled = ["web_search", "notes", "schedule"]`), 0o640)
+		}
+		return "", "", nil
+	}
+	fr.handlers["start"] = func([]string) (string, string, error) {
+		steps = append(steps, "start again")
+		return "", "", nil
+	}
+	if _, err := mgr.Rotate(context.Background(), slug, pol); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"copy", "first start", "start again", "remove copy"}; !slices.Equal(steps, want) {
+		t.Fatalf("steps=%v want %v", steps, want)
+	}
+	if b, _ := os.ReadFile(cfgPath); strings.Contains(string(b), "schedule") {
+		t.Fatalf("policy not reapplied:\n%s", b)
 	}
 }

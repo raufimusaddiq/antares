@@ -778,10 +778,24 @@ func (m *Manager) Rotate(ctx context.Context, slug string, pol ResolvedPolicy) (
 		return cred, nil
 	}
 	if !upgrade {
+		if oldImageID == "" {
+			// Without a container nothing tells which image ran last, so there is none to fall back
+			// to. The copy is the restore point if this image cannot use the database.
+			if err := m.runTenantHelper(ctx, slug, activeRef, keepDBScript); err != nil {
+				return Credential{}, fmt.Errorf("copy tenant database: %w", err)
+			}
+		}
 		_ = m.stopContainer(ctx, slug)
 		_ = m.forceRemoveContainer(ctx, slug)
 		if err := m.startHealthy(ctx, slug, pol, activeRef); err != nil {
 			return Credential{}, err
+		}
+		// This can be the image's first start for the tenant, after a lost container or a run cut short.
+		if err := m.reapplyPolicy(ctx, slug, key, pol, activeRef); err != nil {
+			return Credential{}, err
+		}
+		if oldImageID == "" {
+			m.removeDBCopy(ctx, slug, activeRef)
 		}
 		return cred, nil
 	}
@@ -922,6 +936,11 @@ for f in nouride.db-wal nouride.db-shm; do
 done
 sync
 mv .nouride-db-backup.tmp .nouride-db-backup`
+	// A tenant that never started has no database, and a copy from an earlier failed try is the
+	// older, better one.
+	keepDBScript = `cd /target
+if [ ! -f data/nouride.db ] || [ -f .nouride-db-backup/nouride.db ]; then exit 0; fi
+` + backupDBScript
 	restoreDBScript = `set -e
 cd /target
 [ -f .nouride-db-backup/nouride.db ]
