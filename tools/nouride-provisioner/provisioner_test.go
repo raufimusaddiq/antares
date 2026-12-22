@@ -515,6 +515,7 @@ func TestDaemonConfigTiersAndFallbacks(t *testing.T) {
 		`fallbacks = [{ provider = "kenari", model = "hy4-flash" }, { provider = "kenari", model = "glm-5-3-flash" }]`,
 		`identify = true`,
 		`headers = { "x-tenant" = "u_alice001" }`,
+		`tool_timeout_ms = 300000`,
 	} {
 		if !strings.Contains(toml, want) {
 			t.Fatalf("renderDaemonConfig missing %s:\n%s", want, toml)

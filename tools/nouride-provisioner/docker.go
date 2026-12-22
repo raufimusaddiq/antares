@@ -1633,6 +1633,7 @@ max_tokens_per_turn = 1048576
 
 [security]
 approvals = %q
+tool_timeout_ms = 300000
 
 [security.access]
 mode = "pair"

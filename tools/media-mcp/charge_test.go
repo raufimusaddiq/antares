@@ -1,0 +1,126 @@
+package main
+
+import (
+	"net/http"
+	"strings"
+	"sync/atomic"
+	"testing"
+)
+
+const alice, bob = "u_alice001", "u_bob00001"
+
+func spent(t *testing.T, s *Store, slug string) tenantUsage {
+	t.Helper()
+	u, err := s.readUsage(slug)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return u
+}
+
+func TestReserveChargeLimits(t *testing.T) {
+	t.Setenv("MEDIA_MCP_DAILY_IDR", "5000")
+	dir := t.TempDir()
+	s, err := NewStore(dir, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const video, image = 4_000_000_000, 125_000_000
+	v, err := s.ReserveCharge(alice, "video", video, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A job still waiting for the provider already holds its amount.
+	if _, err := s.ReserveCharge(alice, "image", 1_100_000_000, true); err == nil || !strings.Contains(err.Error(), "Rp 5.000") {
+		t.Fatalf("over the limit while another job is pending: %v", err)
+	}
+	if _, err := s.ReserveCharge(bob, "video", video, true); err != nil {
+		t.Fatalf("another tenant is not affected: %v", err)
+	}
+	v.Accept()
+	v.Accept()
+	v.Release()
+	if u := spent(t, s, alice); u.Videos != 1 || u.SpentMicroIDR != video {
+		t.Fatalf("after accept: %+v", u)
+	}
+	i, err := s.ReserveCharge(alice, "image", image, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	i.Release() // refused by the provider: nothing is counted or held
+	if len(s.pending) != 1 {
+		t.Fatalf("pending = %v, want bob's only", s.pending)
+	}
+	if u := spent(t, s, alice); u.Images != 0 || u.SpentMicroIDR != video {
+		t.Fatalf("after release: %+v", u)
+	}
+	if _, err := s.ReserveCharge(alice, "video", 0, false); err != nil {
+		t.Fatalf("an unknown price is left to the count limit: %v", err)
+	}
+	reloaded, err := NewStore(dir, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reloaded.ReserveCharge(alice, "video", video, true); err == nil {
+		t.Fatal("the amount spent must survive a restart")
+	}
+	v.Refund()
+	v.Refund()
+	if u := spent(t, s, alice); u.Videos != 0 || u.SpentMicroIDR != 0 {
+		t.Fatalf("after refund: %+v", u)
+	}
+}
+
+func TestSpendLimitStopsTheJobBeforeTheProvider(t *testing.T) {
+	t.Setenv("MEDIA_MCP_DAILY_IDR", "5000")
+	var posts atomic.Int32
+	var failure atomic.Value
+	failure.Store("")
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /models", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"data":[{"id":"veo-3.1-lite","video_durations":[8],"video_resolutions":["720p"],"pricing_lines":[{"billable":"output_video","endpoint":"videos","micro_idr":500000000,"unit":"second","variant":"720p"}]}]}`))
+	})
+	mux.HandleFunc("POST /videos/generations", func(w http.ResponseWriter, r *http.Request) {
+		posts.Add(1)
+		writeJSON(w, http.StatusOK, map[string]any{"id": "vid_1", "status": "rendering"})
+	})
+	mux.HandleFunc("GET /videos/{id}", func(w http.ResponseWriter, r *http.Request) {
+		if code := failure.Load().(string); code != "" {
+			writeJSON(w, http.StatusOK, map[string]any{"status": "failed", "failure_code": code, "failure_reason": "Kapasitas sedang penuh, coba lagi."})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"status": "done"})
+	})
+	mux.HandleFunc("GET /videos/{id}/content", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "video/mp4")
+		_, _ = w.Write([]byte("\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00mp42isom"))
+	})
+	h := newHarnessWithOptions(t, mux, KenariOptions{})
+	tok, err := MintTenantToken(testTokenSecret, alice)
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := map[string]any{"prompt": "a cat"}
+
+	for code, want := range map[string]string{"no_capacity": reasonRateLimited, "content_policy": reasonContentPolicy, "unsupported_input": reasonBadRequest, "timeout": reasonTimedOut, "upstream_error": reasonProviderError, "new_code": reasonUnknown} {
+		failure.Store(code)
+		text, isErr, _ := callTool(t, h.ts.URL, tok, "video_generate", args)
+		if !isErr || text != errorForReason(want).msg {
+			t.Fatalf("failure_code %s: %q", code, text)
+		}
+		if u := spent(t, h.store, alice); u.Videos != 0 || u.SpentMicroIDR != 0 {
+			t.Fatalf("a failed render is refunded: %+v", u)
+		}
+	}
+
+	failure.Store("")
+	text, isErr, _ := callTool(t, h.ts.URL, tok, "video_generate", args)
+	if isErr || !strings.Contains(text, "\nEstimated cost: Rp 4.000.") {
+		t.Fatalf("first video: %q", text)
+	}
+	before := posts.Load()
+	text, isErr, _ = callTool(t, h.ts.URL, tok, "video_generate", args)
+	if !isErr || !strings.Contains(text, "Rp 5.000") || posts.Load() != before {
+		t.Fatalf("second video: err=%v posts=%d->%d %q", isErr, before, posts.Load(), text)
+	}
+}
