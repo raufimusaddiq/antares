@@ -146,6 +146,7 @@ func TestVideoWithUnknownCostIsNotStarted(t *testing.T) {
 		t.Fatal(err)
 	}
 	const noLengths = `{"data":[{"id":"test-video","endpoints":["videos"],"modalities":{"input":["text"]},"video_resolutions":["720p"],"pricing_lines":[{"billable":"output_video","endpoint":"videos","micro_idr":500000000,"unit":"second","variant":"720p"}]}]}`
+	const noPrices = `{"data":[{"id":"test-video","endpoints":["videos"],"modalities":{"input":["text"]},"video_resolutions":["720p"]}]}`
 	for _, c := range []struct {
 		name  string
 		list  func(http.ResponseWriter)
@@ -154,6 +155,7 @@ func TestVideoWithUnknownCostIsNotStarted(t *testing.T) {
 		posts int32
 	}{
 		{"list unreadable", func(w http.ResponseWriter) { w.WriteHeader(http.StatusBadGateway) }, map[string]any{"prompt": "a cat"}, "can't be read right now", 0},
+		{"no priced video model", func(w http.ResponseWriter) { _, _ = w.Write([]byte(noPrices)) }, map[string]any{"prompt": "a cat"}, "lists no model with a price", 0},
 		{"no length anywhere", func(w http.ResponseWriter) { _, _ = w.Write([]byte(noLengths)) }, map[string]any{"prompt": "a cat"}, "can't be worked out", 0},
 		{"over the limit by the given length", func(w http.ResponseWriter) { _, _ = w.Write([]byte(noLengths)) }, map[string]any{"prompt": "a cat", "duration": 12}, "Rp 5.000", 0},
 		{"given length is used", func(w http.ResponseWriter) { _, _ = w.Write([]byte(noLengths)) }, map[string]any{"prompt": "a cat", "duration": 6}, "", 1},
