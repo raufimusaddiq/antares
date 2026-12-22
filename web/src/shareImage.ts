@@ -278,7 +278,6 @@ function chipUnits(ctx: Ctx, items: string[], x: number, width: number): Unit[] 
 
 // The light theme's --chart-1..5 in styles.css: the picture is always on paper, whatever the app's theme.
 export const SHARE_SERIES = ["#45628f", "#a85470", "#367c6c", "#9f6a2e", "#6f5f93"];
-const SERIES = SHARE_SERIES;
 
 /** Bars to scale, in the order given: one row per label, or with several series a label over a bar per series and a key. */
 function barUnits(ctx: Ctx, unit: string, category: string, series: string[], bars: [string, number[]][], x: number, width: number): Unit[] {
@@ -329,7 +328,7 @@ function barUnits(ctx: Ctx, unit: string, category: string, series: string[], ba
       ctx.font = `500 22px ${SANS}`;
       keys.forEach((k, i) => {
         const ky = y + k.line * 36;
-        ctx.fillStyle = SERIES[i];
+        ctx.fillStyle = SHARE_SERIES[i];
         ctx.fillRect(x + k.x, ky + 14, 18, 18);
         ctx.strokeStyle = C.ink;
         ctx.lineWidth = 2;
@@ -341,7 +340,7 @@ function barUnits(ctx: Ctx, unit: string, category: string, series: string[], ba
   };
   const shown = bars.slice(0, many ? 8 : 16);
   const rows = shown.flatMap(([label, vs]): Unit[] =>
-    many ? [...textUnits(ctx, [{ text: label, bold: true }], x, width, 24, 38), ...vs.map((v, i) => bar(label, v, SERIES[i])), gap(8)] : [bar(label, vs[0], SERIES[0])],
+    many ? [...textUnits(ctx, [{ text: label, bold: true }], x, width, 24, 38), ...vs.map((v, i) => bar(label, v, SHARE_SERIES[i])), gap(8)] : [bar(label, vs[0], SHARE_SERIES[0])],
   );
   const more = bars.length - shown.length;
   const note = [category, unit, more > 0 ? `${more} more in the chat` : ""].filter(Boolean).join(" · ");

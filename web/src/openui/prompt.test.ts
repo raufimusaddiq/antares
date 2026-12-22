@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { check } from "./validate";
 // @ts-expect-error -- a plain .mjs build script, no type declarations
-import { ANTARES_RULES, DROPPED_RULES, IMAGE_RULES, examples, generate, library, target } from "../../scripts/openui-prompt.mjs";
+import { ANTARES_RULES, DROPPED_RULES, IMAGE_RULES, UPSTREAM_FIXES, examples, fixUpstreamLines, generate, library, target } from "../../scripts/openui-prompt.mjs";
 
 describe("the Visualize instruction", () => {
   it("is exactly OpenUI's chat prompt for the pinned library (run node web/scripts/openui-prompt.mjs after an upgrade)", () => {
@@ -52,13 +52,36 @@ describe("the Visualize instruction", () => {
     const prompt = generate();
     expect(prompt).toContain("defaults are null or empty lists, never example values");
     expect(prompt).toContain("test for null first");
-    expect(prompt).toContain("no text about defaults, placeholders, loading or refreshing, the app shows that itself");
-    expect(prompt).toContain("no refresh button, the app has one");
+    expect(prompt).toContain("no text about defaults, placeholders, loading or refreshing");
+    expect(prompt).toContain("offers Retry on failure and Load data before an unapproved address; no refresh button.");
     expect(prompt).toContain("a list of rows is data.field");
     expect(prompt).toContain("A series with a missing value, or only two points, is a table and not a chart.");
     expect(prompt).toContain("ask for them first in one or two plain sentences instead of assuming numbers");
     expect(prompt).toContain("never add a period, year, status or cause not given");
     expect(prompt).toContain("Reply in the user's language.");
+  });
+
+  it("matches what the app actually does and leaves no contradictory upstream line", () => {
+    const prompt = generate();
+    expect(prompt).not.toMatch(/Every response is a single Card|automatically send their label|Send a message to the assistant|sends text as user message|sends text to the LLM|Returns defaults instantly|rendered immediately before fetch resolves|defaults resolve immediately|may reference \$bindings|Manual refresh:|Refresh all queries:|@Run|the app has one|two-way binding|\$variable declarations/i);
+    expect(prompt).not.toContain('Button("Refresh"');
+    expect(prompt).toContain("An OpenUI reply is one Card(children)");
+    expect(prompt).toContain("Fetch live data with the one public_json tool.");
+    expect(prompt).toContain('metrics = Query("public_json", {url: "<literal https address>"}, defaults, refreshSeconds?)');
+    expect(prompt).toContain('Second arg: {url: "<literal https address>"} — no variables or bindings');
+    expect(prompt).toContain("Third arg: defaults; fields show — until live data arrives");
+    expect(prompt).toContain("- First arg: tool name (only public_json)");
+    expect(prompt).toContain("Buttons without an action act like @ToAssistant(label).");
+    expect(prompt).toContain("@ToAssistant(message: string, context?: any) — Adds a follow-up message to the message box; optional context is hidden data");
+    expect(prompt).toContain("Buttons, FollowUpItems, ListItems with @ToAssistant and form submits only add text to the message box as a draft; nothing is sent until the reader sends it.");
+    expect(prompt).toContain('Put a space before [n] source markers: "claim [1]", not "claim[1]".');
+    expect(prompt).toContain("the app shows its own status, refreshes automatically, and offers Retry on failure and Load data before an unapproved address; no refresh button.");
+    expect(readFileSync(target, "utf8").length).toBeLessThanOrEqual(39_985);
+  });
+
+  it("fails loudly when an upstream line it corrects changes", () => {
+    expect(UPSTREAM_FIXES.length).toBeGreaterThan(0);
+    expect(() => fixUpstreamLines("")).toThrow(/expected upstream line/);
   });
 
   it("adds the common-mistake lines once without duplicating a library rule", () => {

@@ -55,11 +55,49 @@ export const queryTools = [
 
 // The query tool spec above is the only read-only tool; the app refuses writes and state, so the generated prompt
 // updates only the documented flags: toolCalls on for Query, bindings/builtinFunctions off. The library still emits
-// its Mutation and tool-workflow sections, state-specific examples, the old 30s refresh example, and a tool line
-// recommending realistic mock data. Omit those whole generated sections/lines/fenced blocks, never rewrite prose.
+// its Mutation and tool-workflow sections, state-specific examples, and a tool line recommending realistic mock
+// data. Omit those whole generated sections/lines/fenced blocks, never rewrite prose.
 export const OMITTED_SECTIONS = ["## Mutation — Write Operations", "## Data Workflow"];
-const OMITTED_REFRESH = "Fourth arg (optional): refresh interval in seconds (e.g. 30";
-const UNSAFE_LINE = /mutation|plausible|realistic|picsum\.photos|Fourth arg \(optional\): refresh interval in seconds \(e\.g\. 30/i;
+const UNSAFE_LINE = /mutation|plausible|realistic|picsum\.photos/i;
+
+// Upstream lines that contradict the app, matched as whole lines exactly once: null removes the line, a string
+// states the real app behaviour. Generation fails loudly if an upstream wording change makes a line unfindable.
+export const UPSTREAM_FIXES = [
+  ["Props typed `ActionExpression` accept one @step, or Action([@steps...]) for several. See the Action section for available steps (@Run, @ToAssistant, @OpenUrl).", "Props typed `ActionExpression` accept one @step, or Action([@steps...]) for several. See the Action section for available steps (@ToAssistant, @OpenUrl)."],
+  ["Props marked `$binding<type>` accept a `$variable` reference for two-way binding.", null],
+  ["FollowUpItem(text: string) — Clickable follow-up suggestion — when clicked, sends text as user message", "FollowUpItem(text: string) — Clickable follow-up suggestion"],
+  ["- Clicking a FollowUpItem, or a ListItem with a @ToAssistant action, sends text to the LLM as a user message.", null],
+  ["Fetch data from available tools. Returns defaults instantly, swaps in real data when it arrives.", "Fetch live data with the one public_json tool."],
+  ["metrics = Query(\"tool_name\", {arg1: value, arg2: $binding}, {defaultField: 0, defaultData: []}, refreshInterval?)", "metrics = Query(\"public_json\", {url: \"<literal https address>\"}, defaults, refreshSeconds?)"],
+  ["- First arg: tool name (string)", "- First arg: tool name (only public_json)"],
+  ["- Second arg: arguments object (may reference $bindings — re-fetches automatically on change)", "- Second arg: {url: \"<literal https address>\"} — no variables or bindings"],
+  ["- Third arg: default data (rendered immediately before fetch resolves)", "- Third arg: defaults; fields show — until live data arrives"],
+  ["- Fourth arg (optional): refresh interval in seconds (e.g. 30 for auto-refresh every 30s)", null],
+  ["- Manual refresh: `Button(\"Refresh\", Action([@Run(query1), @Run(query2)]), \"secondary\")` — re-fetches the listed queries", null],
+  ["- Refresh all queries: create Action with @Run for each query", null],
+  ["Buttons without an action automatically send their label to the assistant (equivalent to @ToAssistant(label)).", "Buttons without an action act like @ToAssistant(label)."],
+  ["- @Run(ref: Query | Mutation) — Execute a Mutation or re-fetch a Query (ref must be a declared Query/Mutation)", null],
+  ['- @ToAssistant(message: string, context?: any) — Send a message to the assistant (for conversational buttons like "Tell me more", "Explain this"). The optional context is any value (object, array, string, number) passed to the assistant as hidden data, e.g. @ToAssistant("Show details", {orderId: 42})', '- @ToAssistant(message: string, context?: any) — Adds a follow-up message to the message box; optional context is hidden data, e.g. @ToAssistant("Show details", {orderId: 42})'],
+  ["- @Run(queryRef) re-fetches the query (fire-and-forget, cannot fail)", null],
+  ["2. $variable declarations — state ready for bindings", null],
+  ["3. Query statements — defaults resolve immediately so components render with data", null],
+  ["4. Component definitions — fill in with data already available", "2. Component definitions — fill in with data already available"],
+  ["5. Data values — leaf content last", "3. Data values — leaf content last"],
+  ["- Every response is a single Card(children) — children stack vertically automatically. No layout params are needed on Card.", "- An OpenUI reply is one Card(children) — children stack vertically automatically. No layout params are needed on Card."],
+];
+
+export function fixUpstreamLines(prompt) {
+  const lines = prompt.split("\n");
+  for (const [from, to] of UPSTREAM_FIXES) {
+    const hits = lines.flatMap((line, i) => (line === from ? [i] : []));
+    if (hits.length !== 1) {
+      throw new Error(`openuiChatPromptOptions changed: expected upstream line once (found ${hits.length}): ${from}`);
+    }
+    if (to === null) lines.splice(hits[0], 1);
+    else lines[hits[0]] = to;
+  }
+  return lines.join("\n");
+}
 
 function omitUnsafeLibraryText(prompt) {
   for (const heading of OMITTED_SECTIONS) {
@@ -67,23 +105,21 @@ function omitUnsafeLibraryText(prompt) {
       throw new Error("openuiChatPromptOptions changed: expected library section not found: " + heading);
     }
   }
-  if (!prompt.includes(OMITTED_REFRESH)) {
-    throw new Error("openuiChatPromptOptions changed: expected old refresh example not found");
-  }
   if (!/\brealistic\b/i.test(prompt)) {
     throw new Error("openuiChatPromptOptions changed: expected tool mock-data rule not found");
   }
-  const lines = prompt.split("\n");
-  const kept = [];
+  const sectionLines = [];
   let skipping = false;
+  for (const line of prompt.split("\n")) {
+    if (/^## /.test(line)) skipping = OMITTED_SECTIONS.includes(line);
+    if (!skipping) sectionLines.push(line);
+  }
+  const lines = fixUpstreamLines(sectionLines.join("\n")).split("\n");
+  const kept = [];
   let fence = null;
   let block = [];
   const bad = (s) => UNSAFE_LINE.test(s);
   for (const line of lines) {
-    if (/^## /.test(line)) {
-      skipping = OMITTED_SECTIONS.includes(line);
-      if (skipping) continue;
-    } else if (skipping) continue;
     if (fence !== null) {
       block.push(line);
       if (/^\s*```\s*$/.test(line)) {
@@ -113,9 +149,11 @@ export const ANTARES_RULES = [
   "A short answer or quick status stays short plain Markdown; use OpenUI when structure helps: facts, comparison, categories, trend, metrics, steps, options, alternatives or sources.",
   "An OpenUI reply is only the program: start directly with root = Card(...), no code fence or extra text, and include every statement.",
   "Use FollowUpBlock only when the reader must choose between alternatives; never add routine suggestions or promise to send, schedule or run anything.",
+  "Buttons, FollowUpItems, ListItems with @ToAssistant and form submits only add text to the message box as a draft; nothing is sent until the reader sends it.",
   "When the answer needs personal details not given (weight, budget, allergies), ask for them first in one or two plain sentences instead of assuming numbers.",
   "Addresses (images, links, APIs) must come from the user or a tool result; never build or guess one, even of a well-known public API or picture service; without one, say so in one plain sentence and ask for it (no form).",
   "Links in text must be absolute https:// addresses.",
+  'Put a space before [n] source markers: "claim [1]", not "claim[1]".',
   'Delivering generated media: put MEDIA:<exact path a tool returned in this conversation> in TextContent only then; never claim a picture otherwise.',
   'RadialChart, PieChart and SingleStackedBarChart show shares of one whole only; for independent percentages use HorizontalBarChart or MetricIndicator.',
   "Every name in a children or items array needs a defining line (if you list s5t, write s5t = ...); before finishing, check every listed name is defined and every defined name is listed.",
@@ -129,7 +167,7 @@ export const ANTARES_RULES = [
   "Put code in CodeBlock when it is inside a card.",
   "Use Query only for current data with a public JSON address the user gave or a tool returned and a known shape; read the shape as given (a list of rows is data.field); otherwise write known values.",
   'public_json is the only Query tool: Query("public_json", {url: "<literal https address>"}, defaults, refreshSeconds); defaults are null or empty lists, never example values, and optional refreshSeconds is 60 or more.',
-  'Never write yes/no or status text from a value still missing (test for null first: inStock ? "In stock" : "Out of stock" is wrong while loading); no text about defaults, placeholders, loading or refreshing, the app shows that itself; no refresh button, the app has one.',
+  'Never write yes/no or status text from a value still missing (test for null first: inStock ? "In stock" : "Out of stock" is wrong while loading); no text about defaults, placeholders, loading or refreshing; the app shows its own status, refreshes automatically, and offers Retry on failure and Load data before an unapproved address; no refresh button.',
   "A series with a missing value, or only two points, is a table and not a chart.",
   "Never write, update, delete or change state on the server; only public_json reads data.",
 ];
