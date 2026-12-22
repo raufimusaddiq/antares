@@ -318,12 +318,12 @@ func TestCreationPostIsNeverRetried(t *testing.T) {
 	if videoPosts.Load() != 1 {
 		t.Fatalf("video creation POST count=%d want 1", videoPosts.Load())
 	}
-	// Neither failed creation was accepted, so nothing was counted.
+	// The image was refused (503); the video connection closed after the request, so it may have been accepted.
 	u, err := h.store.readUsage("u_alice001")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if u.Images != 0 || u.Videos != 0 {
+	if u.Images != 0 || u.Videos != 1 {
 		t.Fatalf("failed creations counted: %+v", u)
 	}
 }

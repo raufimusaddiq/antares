@@ -1,11 +1,15 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 const alice, bob = "u_alice001", "u_bob00001"
@@ -216,5 +220,202 @@ func TestNoDailyLimitsByDefault(t *testing.T) {
 		if _, err := h.store.ReserveCharge(alice, kind, 27_000_000_000, true); err != nil {
 			t.Errorf("%s charge: %v", kind, err)
 		}
+	}
+}
+
+func TestUnclearCreationOutcomeCounts(t *testing.T) {
+	const imageCost = int64(125_000_000)
+	const videoCost = int64(4_000_000_000)
+	const models = `{"data":[{"id":"agnes-image-2-5-flash:free","pricing_lines":[{"billable":"output_image","endpoint":"images","micro_idr":125000000,"unit":"image","variant":null}]},{"id":"veo-3.1-lite","video_durations":[8],"video_resolutions":["720p"],"pricing_lines":[{"billable":"output_video","endpoint":"videos","micro_idr":500000000,"unit":"second","variant":"720p"}]}]}`
+	outcomes := []struct {
+		name    string
+		mode    string
+		status  int
+		counted bool
+		want    string
+	}{
+		{"timeout_after_request", "timeout", 0, true, "timed out"},
+		{"connection_closed", "close", 0, true, "provider error"},
+		{"gateway_timeout_504", "status", 504, true, "timed out"},
+		{"bad_gateway_502", "status", 502, true, "provider error"},
+		{"body_cut_after_200", "truncated", 0, true, "provider error"},
+		{"bad_request_400", "status", 400, false, "bad request"},
+		{"rate_limited_429", "status", 429, false, "rate limited or busy"},
+		{"server_error_500", "status", 500, false, "provider error"},
+		{"unavailable_503", "status", 503, false, "rate limited or busy"},
+		{"connection_refused", "refused", 0, false, "provider error"},
+	}
+	for _, kind := range []string{"image", "video"} {
+		for _, oc := range outcomes {
+			t.Run(kind+"/"+oc.name, func(t *testing.T) {
+				t.Setenv("MEDIA_MCP_DAILY_IMAGES", "1")
+				t.Setenv("MEDIA_MCP_DAILY_VIDEOS", "1")
+				t.Setenv("MEDIA_MCP_DAILY_IDR", "5000")
+				var posts atomic.Int32
+				unblock := make(chan struct{})
+				defer close(unblock)
+				mux := http.NewServeMux()
+				mux.HandleFunc("GET /models", func(w http.ResponseWriter, r *http.Request) {
+					_, _ = w.Write([]byte(models))
+				})
+				path := "/images/generations"
+				if kind == "video" {
+					path = "/videos/generations"
+				}
+				mux.HandleFunc("POST "+path, func(w http.ResponseWriter, r *http.Request) {
+					posts.Add(1)
+					switch oc.mode {
+					case "timeout":
+						<-unblock
+					case "close":
+						if hj, ok := w.(http.Hijacker); ok {
+							if conn, _, err := hj.Hijack(); err == nil {
+								_ = conn.Close()
+								return
+							}
+						}
+						w.WriteHeader(http.StatusBadGateway)
+					case "status":
+						w.WriteHeader(oc.status)
+						_, _ = w.Write([]byte(`{"error":{"message":"test"}}`))
+					case "truncated":
+						w.Header().Set("Content-Length", "100")
+						w.WriteHeader(http.StatusOK)
+						_, _ = w.Write([]byte("{"))
+						if f, ok := w.(http.Flusher); ok {
+							f.Flush()
+						}
+					}
+				})
+				var h *harness
+				if oc.mode == "refused" {
+					dead := httptest.NewServer(http.NotFoundHandler())
+					base := dead.URL
+					dead.Close()
+					dir := t.TempDir()
+					store, err := NewStore(dir, "", "")
+					if err != nil {
+						t.Fatal(err)
+					}
+					kenari, err := NewKenariClient(base, testUpstreamKey, KenariOptions{})
+					if err != nil {
+						t.Fatal(err)
+					}
+					srv := NewServer(testTokenSecret, testInternalToken, store, kenari, "testrev")
+					ts := httptest.NewServer(srv)
+					t.Cleanup(ts.Close)
+					h = &harness{srv: srv, store: store, dataDir: dir, ts: ts}
+					if kind == "video" {
+						if cached, ok := parseMediaModels([]byte(models)); ok {
+							h.srv.mcp.kenari.prices.models = cached
+							h.srv.mcp.kenari.prices.next = time.Now().Add(time.Hour)
+						}
+					}
+				} else {
+					opts := KenariOptions{}
+					if oc.mode == "timeout" {
+						opts.CallTimeout = 150 * time.Millisecond
+					}
+					h = newHarnessWithOptions(t, mux, opts)
+				}
+				tok, err := MintTenantToken(testTokenSecret, alice)
+				if err != nil {
+					t.Fatal(err)
+				}
+				tool := kind + "_generate"
+				text, isErr, raw := callTool(t, h.ts.URL, tok, tool, map[string]any{"prompt": "a cat"})
+				if !isErr || strings.HasPrefix(text, "Generated") {
+					t.Fatalf("want failure, got isErr=%v text=%q raw=%s", isErr, text, raw)
+				}
+				if !strings.Contains(strings.ToLower(text), oc.want) {
+					t.Fatalf("message=%q want %q", text, oc.want)
+				}
+				wantPosts := int32(1)
+				if oc.mode == "refused" {
+					wantPosts = 0
+				}
+				if posts.Load() != wantPosts {
+					t.Fatalf("posts=%d want %d", posts.Load(), wantPosts)
+				}
+				wantCount, wantSpent := 0, int64(0)
+				if oc.counted {
+					wantCount = 1
+					if kind == "image" {
+						wantSpent = imageCost
+					} else {
+						wantSpent = videoCost
+					}
+				}
+				u := spent(t, h.store, alice)
+				gotCount := u.Images
+				if kind == "video" {
+					gotCount = u.Videos
+				}
+				if gotCount != wantCount || u.SpentMicroIDR != wantSpent {
+					t.Fatalf("usage=%+v want count=%d spent=%d", u, wantCount, wantSpent)
+				}
+				if oc.counted {
+					text, isErr, _ = callTool(t, h.ts.URL, tok, tool, map[string]any{"prompt": "second"})
+					if !isErr || !strings.Contains(strings.ToLower(text), "daily "+kind+" generation limit") {
+						t.Fatalf("second request: isErr=%v text=%q", isErr, text)
+					}
+					if posts.Load() != wantPosts {
+						t.Fatalf("second request reached provider: posts=%d", posts.Load())
+					}
+				}
+			})
+		}
+	}
+
+	// A TLS certificate failure and a context cancelled before the call never obtained a connection, so nothing counts.
+	for _, kind := range []string{"image", "video"} {
+		t.Run(kind+"/untrusted_tls_cert", func(t *testing.T) {
+			var posts, accepted atomic.Int32
+			srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				posts.Add(1)
+				w.WriteHeader(http.StatusOK)
+			}))
+			defer srv.Close()
+			k, err := NewKenariClient(srv.URL, testUpstreamKey, KenariOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			hooks := jobHooks{Accepted: func() { accepted.Add(1) }}
+			var callErr error
+			if kind == "image" {
+				_, _, callErr = k.GenerateImageJob(context.Background(), "agnes-image-2-5-flash:free", "a cat", "1:1", hooks)
+			} else {
+				_, _, _, callErr = k.GenerateVideoJob(context.Background(), "veo-3.1-lite", "a cat", "16:9", "720p", nil, hooks)
+			}
+			var u unclearCreate
+			if callErr == nil || errors.As(callErr, &u) || accepted.Load() != 0 || posts.Load() != 0 {
+				t.Fatalf("err=%v unclear=%v accepted=%d posts=%d", callErr, errors.As(callErr, &u), accepted.Load(), posts.Load())
+			}
+		})
+		t.Run(kind+"/cancelled_before_call", func(t *testing.T) {
+			var posts, accepted atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				posts.Add(1)
+				w.WriteHeader(http.StatusOK)
+			}))
+			defer srv.Close()
+			k, err := NewKenariClient(srv.URL, testUpstreamKey, KenariOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			hooks := jobHooks{Accepted: func() { accepted.Add(1) }}
+			var callErr error
+			if kind == "image" {
+				_, _, callErr = k.GenerateImageJob(ctx, "agnes-image-2-5-flash:free", "a cat", "1:1", hooks)
+			} else {
+				_, _, _, callErr = k.GenerateVideoJob(ctx, "veo-3.1-lite", "a cat", "16:9", "720p", nil, hooks)
+			}
+			var u unclearCreate
+			if callErr == nil || errors.As(callErr, &u) || accepted.Load() != 0 || posts.Load() != 0 {
+				t.Fatalf("err=%v unclear=%v accepted=%d posts=%d", callErr, errors.As(callErr, &u), accepted.Load(), posts.Load())
+			}
+		})
 	}
 }

@@ -9,9 +9,11 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -354,6 +356,10 @@ func (k *KenariClient) sleep(ctx context.Context, attempt int) error {
 }
 
 func (k *KenariClient) doJSON(ctx context.Context, method, path string, body any, limit int64) (int, []byte, string, error) {
+	var gotConn atomic.Bool
+	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+		GotConn: func(httptrace.GotConnInfo) { gotConn.Store(true) },
+	})
 	var rd io.Reader
 	if body != nil {
 		raw, err := json.Marshal(body)
@@ -373,17 +379,20 @@ func (k *KenariClient) doJSON(ctx context.Context, method, path string, body any
 	resp, err := k.http.Do(req)
 	if err != nil {
 		// Never format url.Error directly because it embeds the upstream URL.
-		if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			return 0, nil, "", errorForReason(reasonTimedOut)
-		}
+		var me *mediaError
 		var ne interface{ Timeout() bool }
-		if errors.As(err, &ne) && ne.Timeout() {
-			return 0, nil, "", errorForReason(reasonTimedOut)
+		switch {
+		case errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded), errors.As(err, &ne) && ne.Timeout():
+			me = errorForReason(reasonTimedOut)
+		case errors.Is(ctx.Err(), context.Canceled):
+			me = errorForReason(reasonCanceled)
+		default:
+			me = errorForReason(reasonProviderError)
 		}
-		if errors.Is(ctx.Err(), context.Canceled) {
-			return 0, nil, "", errorForReason(reasonCanceled)
+		if !gotConn.Load() {
+			return 0, nil, "", me
 		}
-		return 0, nil, "", errorForReason(reasonProviderError)
+		return 0, nil, "", unclearCreate{me}
 	}
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
@@ -400,6 +409,28 @@ func (k *KenariClient) doJSON(ctx context.Context, method, path string, body any
 		return resp.StatusCode, nil, resp.Header.Get("Content-Type"), errorForReason(reasonProviderError)
 	}
 	return resp.StatusCode, raw, resp.Header.Get("Content-Type"), nil
+}
+
+// unclearCreate marks a creation transport failure after the request may have reached the provider.
+type unclearCreate struct{ err error }
+
+func (e unclearCreate) Error() string { return e.err.Error() }
+func (e unclearCreate) Unwrap() error { return e.err }
+
+// createOutcomeCounts reports whether a create response was accepted or may have been.
+func createOutcomeCounts(status int, err error) bool {
+	if status >= 200 && status < 300 {
+		return true
+	}
+	switch status {
+	case http.StatusRequestTimeout, http.StatusBadGateway, http.StatusGatewayTimeout, 520, 521, 522, 523, 524:
+		return true
+	}
+	if status != 0 {
+		return false
+	}
+	var u unclearCreate
+	return errors.As(err, &u)
 }
 
 // jobHooks tie a job to the tenant's limits. Any of them may be nil.
@@ -466,16 +497,15 @@ func (k *KenariClient) GenerateImageJob(ctx context.Context, prompt, aspectRatio
 		"response_format": "b64_json",
 	}
 	status, raw, _, err := k.doJSON(callCtx, http.MethodPost, "/images/generations", reqBody, maxUpstreamJSON)
+	if createOutcomeCounts(status, err) {
+		hooks.accepted()
+	}
 	if err != nil {
-		if status >= 200 && status < 300 {
-			hooks.accepted()
-		}
 		return nil, "", err
 	}
 	if status < 200 || status >= 300 {
 		return nil, "", classifyUpstream(status, raw)
 	}
-	hooks.accepted()
 	var out struct {
 		Data []struct {
 			B64 string `json:"b64_json"`
@@ -549,16 +579,15 @@ func (k *KenariClient) GenerateVideoJob(ctx context.Context, prompt, aspectRatio
 	createCtx, cancelCreate := context.WithTimeout(callCtx, 60*time.Second)
 	status, raw, _, err := k.doJSON(createCtx, http.MethodPost, "/videos/generations", body, 1<<20)
 	cancelCreate()
+	if createOutcomeCounts(status, err) {
+		hooks.accepted()
+	}
 	if err != nil {
-		if status >= 200 && status < 300 {
-			hooks.accepted()
-		}
 		return nil, "", "", err
 	}
 	if status < 200 || status >= 300 {
 		return nil, "", "", classifyUpstream(status, raw)
 	}
-	hooks.accepted()
 	var created struct {
 		ID string `json:"id"`
 	}
