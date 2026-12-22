@@ -10,12 +10,15 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -29,19 +32,20 @@ const (
 	DefaultContainerPref  = "antares-nouride-"
 	DefaultModel          = "gpt-oss-20b"
 	DefaultApprovalsLevel = "careful"
-	opBudget              = 120 * time.Second
-	pullBudget            = 5 * time.Minute
+	opBudget              = 180 * time.Second
+	pullBudget            = 12 * time.Minute
 	writeSlack            = 30 * time.Second
 	imageStateFile        = ".nouride-image"
 )
 
-// pullCommandBudget keeps writeSlack of the pull budget for the inspect, persist and activate
-// steps that follow it, so a pull that uses its whole slice can still activate.
-const pullCommandBudget = pullBudget - writeSlack
+// pullCommandBudget leaves four minutes of pullBudget for the inspect, preflight, persist and
+// activate steps that follow a slow pull.
+const pullCommandBudget = 8 * time.Minute
 
 var (
-	ErrKeyExists = errors.New("profile already exists")
-	ErrNoProfile = errors.New("profile not found")
+	ErrKeyExists        = errors.New("profile already exists")
+	ErrNoProfile        = errors.New("profile not found")
+	ErrImageCheckFailed = errors.New("new nouride image failed its compatibility check")
 
 	networkNameRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 	prefixRE      = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
@@ -198,11 +202,26 @@ type Manager struct {
 	httpClient  *http.Client
 	mu          sync.RWMutex
 	activeImage string
+	lastUpdate  *ImageLastUpdate
+	upgrading   map[string]string
+	stateMu     sync.Mutex
+}
+
+// ImageLastUpdate records the outcome of the latest image update attempt.
+type ImageLastUpdate struct {
+	At      string `json:"at"`
+	Outcome string `json:"outcome"`
+	Reason  string `json:"reason"`
 }
 
 type imageState struct {
-	Configured string `json:"configured"`
-	Active     string `json:"active"`
+	Configured string           `json:"configured"`
+	Active     string           `json:"active"`
+	LastUpdate *ImageLastUpdate `json:"lastUpdate,omitempty"`
+	// Upgrading maps a tenant to the image ID it ran before an upgrade that has not settled yet.
+	// While an entry exists its database copy is complete and nobody has used the new image, so
+	// putting the copy back loses nothing.
+	Upgrading map[string]string `json:"upgrading,omitempty"`
 }
 
 // ContainerSummary reports aggregate managed Nouride container counts.
@@ -221,6 +240,7 @@ type ImageStatus struct {
 	Digest      string           `json:"digest"`
 	CreatedAt   string           `json:"createdAt"`
 	Containers  ContainerSummary `json:"containers"`
+	LastUpdate  *ImageLastUpdate `json:"lastUpdate,omitempty"`
 }
 
 // ImageUpdateResult is returned by POST /image/update.
@@ -272,16 +292,22 @@ func NewManager(cfg Config, r Runner, hc *http.Client) (*Manager, error) {
 	_ = probe.Close()
 	_ = os.Remove(probeName)
 	active := cfg.Image
+	var lastUpdate *ImageLastUpdate
+	var upgrading map[string]string
 	if root, err := os.OpenRoot(cfg.TenantsDir); err == nil {
 		if b, err := root.ReadFile(imageStateFile); err == nil {
 			var st imageState
-			if json.Unmarshal(b, &st) == nil && st.Configured == cfg.Image && st.Active != "" && !strings.ContainsAny(st.Active, " \r\n\t") {
-				active = st.Active
+			if json.Unmarshal(b, &st) == nil {
+				upgrading = st.Upgrading
+				if st.Configured == cfg.Image && st.Active != "" && !strings.ContainsAny(st.Active, " \r\n\t") {
+					active = st.Active
+					lastUpdate = st.LastUpdate
+				}
 			}
 		}
 		_ = root.Close()
 	}
-	return &Manager{cfg: cfg, runner: r, httpClient: hc, activeImage: active}, nil
+	return &Manager{cfg: cfg, runner: r, httpClient: hc, activeImage: active, lastUpdate: lastUpdate, upgrading: upgrading}, nil
 }
 
 // ActiveImage returns the image reference used for provisioning and recreating tenant containers.
@@ -289,6 +315,78 @@ func (m *Manager) ActiveImage() string {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	return m.activeImage
+}
+
+func (m *Manager) LastUpdate() *ImageLastUpdate {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if m.lastUpdate == nil {
+		return nil
+	}
+	cp := *m.lastUpdate
+	return &cp
+}
+
+func nowRFC3339() string {
+	return time.Now().UTC().Format(time.RFC3339)
+}
+
+// updateState applies fn to the persisted state, writing the file before memory changes.
+func (m *Manager) updateState(fn func(*imageState)) error {
+	m.stateMu.Lock()
+	defer m.stateMu.Unlock()
+	m.mu.RLock()
+	st := imageState{Configured: m.cfg.Image, Active: m.activeImage, LastUpdate: m.lastUpdate, Upgrading: maps.Clone(m.upgrading)}
+	m.mu.RUnlock()
+	fn(&st)
+
+	root, err := os.OpenRoot(m.cfg.TenantsDir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	data, err := json.Marshal(st)
+	if err != nil {
+		return err
+	}
+	if err := writeRootFileAtomic(root, imageStateFile, append(data, '\n'), 0o640); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	m.activeImage, m.lastUpdate, m.upgrading = st.Active, st.LastUpdate, st.Upgrading
+	m.mu.Unlock()
+	return nil
+}
+
+func (m *Manager) recordLastUpdate(outcome, reason string) {
+	if err := m.updateState(func(st *imageState) {
+		st.LastUpdate = &ImageLastUpdate{At: nowRFC3339(), Outcome: outcome, Reason: reason}
+	}); err != nil {
+		log.Printf("record image update outcome %s/%s: %v", outcome, reason, err)
+	}
+}
+
+func (m *Manager) unsettledUpgrade(slug string) string {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.upgrading[slug]
+}
+
+// markUpgrade records the image a tenant upgrades from; an empty oldImageID settles the upgrade.
+func (m *Manager) markUpgrade(slug, oldImageID string) error {
+	if m.unsettledUpgrade(slug) == oldImageID {
+		return nil
+	}
+	return m.updateState(func(st *imageState) {
+		if oldImageID == "" {
+			delete(st.Upgrading, slug)
+			return
+		}
+		if st.Upgrading == nil {
+			st.Upgrading = map[string]string{}
+		}
+		st.Upgrading[slug] = oldImageID
+	})
 }
 
 func (m *Manager) ContainerName(slug string) string {
@@ -333,6 +431,7 @@ func (m *Manager) ImageStatus(ctx context.Context) (ImageStatus, error) {
 	st := ImageStatus{
 		PullTarget:  pullTarget(m.cfg.Image),
 		ActiveImage: active,
+		LastUpdate:  m.LastUpdate(),
 	}
 	if id, created, digest, err := m.inspectImage(ctx, active); err == nil {
 		st.ImageID = id
@@ -382,42 +481,44 @@ func (m *Manager) ImageStatus(ctx context.Context) (ImageStatus, error) {
 	return st, nil
 }
 
-// PullImage pulls the configured Nouride pull target, persists its resolved digest, and activates it.
+// PullImage pulls the configured Nouride pull target, preflights it, persists its resolved
+// digest, and activates it.
 func (m *Manager) PullImage(ctx context.Context) (ImageUpdateResult, error) {
 	prevActive := m.ActiveImage()
 
 	target := pullTarget(m.cfg.Image)
 	pctx, cancel := context.WithTimeout(ctx, pullCommandBudget)
-	defer cancel()
-	if _, _, err := m.runner.Run(pctx, "pull", target); err != nil {
+	_, _, err := m.runner.Run(pctx, "pull", target)
+	cancel()
+	if err != nil {
+		m.recordLastUpdate("failed", "pull_failed")
 		return ImageUpdateResult{}, errors.New("failed to pull nouride image")
 	}
 
 	imageID, created, digest, err := m.inspectImage(ctx, target)
 	if err != nil || imageID == "" {
+		m.recordLastUpdate("failed", "inspect_failed")
 		return ImageUpdateResult{}, errors.New("failed to inspect pulled nouride image")
+	}
+	if err := m.preflight(ctx, imageID); err != nil {
+		if ctx.Err() != nil {
+			m.recordLastUpdate("failed", "check_unfinished")
+			return ImageUpdateResult{}, errors.New("nouride image check ran out of time")
+		}
+		log.Printf("nouride image %s rejected: %v", imageID, err)
+		m.recordLastUpdate("failed", "check_failed")
+		return ImageUpdateResult{}, ErrImageCheckFailed
 	}
 	nextActive := digest
 	if nextActive == "" {
 		nextActive = target
 	}
-
-	root, err := os.OpenRoot(m.cfg.TenantsDir)
-	if err != nil {
-		return ImageUpdateResult{}, err
-	}
-	defer root.Close()
-	data, err := json.Marshal(imageState{Configured: m.cfg.Image, Active: nextActive})
-	if err != nil {
-		return ImageUpdateResult{}, err
-	}
-	if err := writeRootFileAtomic(root, imageStateFile, append(data, '\n'), 0o640); err != nil {
+	if err := m.updateState(func(st *imageState) {
+		st.Active = nextActive
+		st.LastUpdate = &ImageLastUpdate{At: nowRFC3339(), Outcome: "ok"}
+	}); err != nil {
 		return ImageUpdateResult{}, fmt.Errorf("persist active image: %w", err)
 	}
-
-	m.mu.Lock()
-	m.activeImage = nextActive
-	m.mu.Unlock()
 
 	return ImageUpdateResult{
 		PullTarget:  target,
@@ -427,6 +528,160 @@ func (m *Manager) PullImage(ctx context.Context) (ImageUpdateResult, error) {
 		CreatedAt:   created,
 		Updated:     nextActive != prevActive,
 	}, nil
+}
+
+const preflightScript = `const tok=(await Bun.file("/app/.nouride/data/.control-token").text()).trim();
+const base="http://127.0.0.1:18254";
+const get=async(p,h)=>{const r=await fetch(base+p,h?{headers:{"x-nouride-token":tok}}:{});let b=null;try{b=await r.json()}catch{}return {code:r.status,body:b}};
+const health=await get("/health",false);
+const status=await get("/api/control/status",true);
+const memory=await get("/api/control/memory/agents/assistant",true);
+console.log(JSON.stringify({health:{code:health.code,body:health.body&&{status:health.body.status,eventProtocol:health.body.eventProtocol}},status:{code:status.code,body:{agents:(status.body&&status.body.agents||[]).map(a=>({id:a.id,enabled:a.enabled===true,everyTool:a.everyTool===true,tools:a.tools||[]}))}},memory:{code:memory.code}}));`
+
+// mergedTools maps the names the provisioner writes to the ones Nouride 0.8.70 merged them into.
+var mergedTools = map[string]string{
+	"memory_read":   "memory",
+	"memory_search": "memory",
+	"person_record": "person",
+	"person_notes":  "person",
+}
+
+// preflightGrantedTools is what the preflight tenant's assistant is given: every offered toolset.
+var preflightGrantedTools = func() []string {
+	pol, err := ResolvePolicy(offeredToolsets)
+	if err != nil {
+		panic(err)
+	}
+	return pol.NourideTools
+}()
+
+// preflightAcceptedTools mirrors what Antares' verifier accepts: the granted tools under either
+// name, the media server's tools, and the tools the daemon hands every agent.
+var preflightAcceptedTools = func() map[string]bool {
+	out := map[string]bool{"media__image_generate": true, "media__video_generate": true}
+	for _, tool := range slices.Concat(preflightGrantedTools, assistantHandedTools, slices.Collect(maps.Values(mergedTools))) {
+		out[tool] = true
+	}
+	return out
+}()
+
+func validatePreflightOutput(raw []byte) error {
+	var out struct {
+		Health struct {
+			Code int `json:"code"`
+			Body struct {
+				Status        string `json:"status"`
+				EventProtocol string `json:"eventProtocol"`
+			} `json:"body"`
+		} `json:"health"`
+		Status struct {
+			Code int `json:"code"`
+			Body struct {
+				Agents []struct {
+					ID        string   `json:"id"`
+					Enabled   bool     `json:"enabled"`
+					EveryTool bool     `json:"everyTool"`
+					Tools     []string `json:"tools"`
+				} `json:"agents"`
+			} `json:"body"`
+		} `json:"status"`
+		Memory struct {
+			Code int `json:"code"`
+		} `json:"memory"`
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return errors.New("probe output is not the expected JSON")
+	}
+	if h := out.Health; h.Code != http.StatusOK || h.Body.Status != "ok" || !strings.HasPrefix(h.Body.EventProtocol, "1.") {
+		return fmt.Errorf("health answered %d with event protocol %q", h.Code, h.Body.EventProtocol)
+	}
+	if out.Status.Code != http.StatusOK {
+		return fmt.Errorf("control status answered %d", out.Status.Code)
+	}
+	assistant := false
+	for _, agent := range out.Status.Body.Agents {
+		if !agent.Enabled {
+			continue
+		}
+		if agent.EveryTool {
+			return fmt.Errorf("agent %q has every tool", agent.ID)
+		}
+		for _, tool := range agent.Tools {
+			if !preflightAcceptedTools[tool] {
+				return fmt.Errorf("agent %q lists unknown tool %q", agent.ID, tool)
+			}
+		}
+		if agent.ID != "assistant" {
+			continue
+		}
+		assistant = true
+		for _, tool := range preflightGrantedTools {
+			if !slices.Contains(agent.Tools, tool) && !slices.Contains(agent.Tools, mergedTools[tool]) {
+				return fmt.Errorf("assistant lost granted tool %q", tool)
+			}
+		}
+	}
+	if !assistant {
+		return errors.New("assistant is missing or disabled")
+	}
+	if out.Memory.Code != http.StatusOK {
+		return fmt.Errorf("memory answered %d", out.Memory.Code)
+	}
+	return nil
+}
+
+// preflightSlug is fixed so a run cut short is cleaned up by the next one. Image updates are
+// serialised, and the API refuses this slug.
+const preflightSlug = "u_preflight"
+
+// preflight boots a candidate image on a throwaway tenant without network access and checks the
+// contract Antares relies on.
+func (m *Manager) preflight(ctx context.Context, image string) error {
+	if err := m.runPreflight(ctx, image); err != nil {
+		return fmt.Errorf("%w: %v", ErrImageCheckFailed, err)
+	}
+	return nil
+}
+
+func (m *Manager) runPreflight(ctx context.Context, image string) error {
+	clean := func(ctx context.Context) error {
+		return errors.Join(m.forceRemoveContainer(ctx, preflightSlug), m.removeTenantDir(ctx, preflightSlug))
+	}
+	if err := clean(ctx); err != nil {
+		return err
+	}
+	defer func() {
+		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 45*time.Second)
+		defer cancel()
+		if err := clean(cctx); err != nil {
+			log.Printf("remove preflight tenant: %v", err)
+		}
+	}()
+
+	pol, err := ResolvePolicy(offeredToolsets)
+	if err != nil {
+		return err
+	}
+	key, err := newHexKey()
+	if err != nil {
+		return errors.New("key generation failed")
+	}
+	if err := m.seedTenantDir(preflightSlug, key, pol, false); err != nil {
+		return err
+	}
+	if err := m.startPreflightContainer(ctx, preflightSlug, image, pol); err != nil {
+		return err
+	}
+	if err := m.waitHealthy(ctx, preflightSlug); err != nil {
+		return err
+	}
+	cctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	out, _, err := m.runner.Run(cctx, "exec", m.ContainerName(preflightSlug), "bun", "-e", preflightScript)
+	if err != nil {
+		return errors.New("probe did not run")
+	}
+	return validatePreflightOutput([]byte(out))
 }
 
 func (m *Manager) Exists(ctx context.Context, slug string) (bool, error) {
@@ -480,6 +735,11 @@ func (m *Manager) Provision(ctx context.Context, slug string, pol ResolvedPolicy
 		_ = m.removeTenantDir(ctx, slug)
 		return Credential{}, err
 	}
+	if err := m.reapplyPolicy(ctx, slug, key, pol, m.ActiveImage()); err != nil {
+		_ = m.forceRemoveContainer(ctx, slug)
+		_ = m.removeTenantDir(ctx, slug)
+		return Credential{}, err
+	}
 	return Credential{Profile: slug, Key: key, Endpoint: m.Endpoint(slug)}, nil
 }
 
@@ -499,29 +759,242 @@ func (m *Manager) Rotate(ctx context.Context, slug string, pol ResolvedPolicy) (
 		return Credential{}, err
 	}
 
+	activeRef := m.ActiveImage()
+	unsettled := m.unsettledUpgrade(slug)
+	oldImageID, err := m.containerImageID(ctx, slug)
+	if err != nil {
+		return Credential{}, err
+	}
+	upgrade := false
+	if oldImageID != "" {
+		// An active image that cannot be read counts as different: the upgrade path is the safe one.
+		activeID, _, _, err := m.inspectImage(ctx, activeRef)
+		upgrade = err != nil || activeID != oldImageID
+	}
+	if unsettled != "" && oldImageID != "" && !upgrade && m.healthy(ctx, slug) {
+		// The upgrade worked and only settling it was cut short. Scheduled jobs may have run since,
+		// so the copy is stale.
+		if err := m.markUpgrade(slug, ""); err != nil {
+			return Credential{}, fmt.Errorf("settle upgrade: %w", err)
+		}
+		m.removeDBCopy(ctx, slug, unsettled)
+		unsettled = ""
+	}
+
 	key, err := newHexKey()
 	if err != nil {
 		return Credential{}, errors.New("key generation failed")
 	}
-	if err := m.seedTenantDir(slug, key, pol, true); err != nil {
-		if errors.Is(err, fs.ErrPermission) {
-			if rerr := m.reclaimTenantDir(ctx, slug); rerr == nil {
-				err = m.seedTenantDir(slug, key, pol, true)
+	if err := m.seedTenantPreservingSoul(ctx, slug, key, pol, activeRef); err != nil {
+		return Credential{}, fmt.Errorf("update tenant config: %w", err)
+	}
+	cred := Credential{Profile: slug, Key: key, Endpoint: m.Endpoint(slug)}
+
+	if unsettled != "" {
+		// An earlier upgrade was cut short, so the database may be migrated or half restored. Not
+		// when the old image's container is there: it is removed before the database changes and
+		// created again only after the restore.
+		if err := m.fallBack(ctx, slug, key, pol, unsettled, oldImageID != unsettled); err != nil {
+			return Credential{}, err
+		}
+		return cred, nil
+	}
+	if !upgrade {
+		if oldImageID == "" {
+			// Without a container nothing tells which image ran last, so there is none to fall back
+			// to. The copy is the restore point if this image cannot use the database.
+			if err := m.runTenantHelper(ctx, slug, activeRef, keepDBScript); err != nil {
+				return Credential{}, fmt.Errorf("copy tenant database: %w", err)
 			}
 		}
-		if err != nil {
-			return Credential{}, fmt.Errorf("update tenant config: %w", err)
+		_ = m.stopContainer(ctx, slug)
+		_ = m.forceRemoveContainer(ctx, slug)
+		if err := m.startHealthy(ctx, slug, pol, activeRef); err != nil {
+			return Credential{}, err
+		}
+		if oldImageID == "" {
+			// This can be the image's first start for the tenant.
+			if err := m.reapplyPolicy(ctx, slug, key, pol, activeRef); err != nil {
+				return Credential{}, err
+			}
+			m.removeDBCopy(ctx, slug, activeRef)
+		}
+		return cred, nil
+	}
+
+	// The old container stays until the copy is recorded: it is what tells a retry the old image.
+	if err := m.stopContainer(ctx, slug); err != nil {
+		return Credential{}, err
+	}
+	err = m.runTenantHelper(ctx, slug, oldImageID, backupDBScript)
+	if err == nil {
+		err = m.markUpgrade(slug, oldImageID)
+	}
+	if err != nil {
+		log.Printf("tenant %s keeps its image, database copy failed: %v", slug, err)
+		// Started again rather than recreated, so there is never a moment without a container to
+		// tell a retry the old image.
+		if err := m.startAgain(ctx, slug); err != nil {
+			return Credential{}, err
+		}
+		m.recordLastUpdate("kept_old", "copy_failed")
+		return cred, nil
+	}
+
+	err = m.forceRemoveContainer(ctx, slug)
+	if err == nil {
+		err = m.startHealthy(ctx, slug, pol, activeRef)
+	}
+	if err == nil {
+		err = m.reapplyPolicy(ctx, slug, key, pol, activeRef)
+	}
+	if err != nil {
+		log.Printf("tenant %s goes back to its old image: %v", slug, err)
+		if err := m.fallBack(ctx, slug, key, pol, oldImageID, true); err != nil {
+			return Credential{}, err
+		}
+		return cred, nil
+	}
+	if err := m.markUpgrade(slug, ""); err != nil {
+		return Credential{}, fmt.Errorf("settle upgrade: %w", err)
+	}
+	m.removeDBCopy(ctx, slug, oldImageID)
+	return cred, nil
+}
+
+// fallBack puts a tenant back on the image and database it had before an unsettled upgrade. Every
+// step can be repeated: the upgrade stays unsettled until the old image is healthy again.
+func (m *Manager) fallBack(ctx context.Context, slug, key string, pol ResolvedPolicy, oldImageID string, restore bool) error {
+	_ = m.stopContainer(ctx, slug)
+	if err := m.forceRemoveContainer(ctx, slug); err != nil {
+		return err
+	}
+	if restore {
+		if err := m.runTenantHelper(ctx, slug, oldImageID, restoreDBScript); err != nil {
+			return fmt.Errorf("restore tenant database: %w", err)
 		}
 	}
-	_ = m.stopContainer(ctx, slug)
-	_ = m.forceRemoveContainer(ctx, slug)
-	if err := m.startContainer(ctx, slug, pol); err != nil {
-		return Credential{}, err
+	// The new image may have rewritten the agent configs.
+	if err := m.seedTenantPreservingSoul(ctx, slug, key, pol, oldImageID); err != nil {
+		return fmt.Errorf("update tenant config: %w", err)
 	}
-	if err := m.waitHealthy(ctx, slug); err != nil {
-		return Credential{}, err
+	if err := m.startHealthy(ctx, slug, pol, oldImageID); err != nil {
+		return err
 	}
-	return Credential{Profile: slug, Key: key, Endpoint: m.Endpoint(slug)}, nil
+	if err := m.markUpgrade(slug, ""); err != nil {
+		return fmt.Errorf("settle upgrade: %w", err)
+	}
+	m.recordLastUpdate("kept_old", "tenant_kept_old")
+	m.removeDBCopy(ctx, slug, oldImageID)
+	return nil
+}
+
+func (m *Manager) startHealthy(ctx context.Context, slug string, pol ResolvedPolicy, image string) error {
+	if err := m.startContainerImage(ctx, slug, pol, image); err != nil {
+		return err
+	}
+	return m.waitHealthy(ctx, slug)
+}
+
+func (m *Manager) startAgain(ctx context.Context, slug string) error {
+	cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	if _, _, err := m.runner.Run(cctx, "start", m.ContainerName(slug)); err != nil {
+		return errors.New("failed to start nouride container")
+	}
+	return m.waitHealthy(ctx, slug)
+}
+
+// reapplyPolicy writes the configs again after an image's first start for a tenant. Nouride 0.8.70
+// adds the tools it hands out to every list at that start, once: notes and schedule whatever the
+// policy says, and all of them to blog-check, which is meant to have web tools only.
+func (m *Manager) reapplyPolicy(ctx context.Context, slug, key string, pol ResolvedPolicy, image string) error {
+	if err := m.stopContainer(ctx, slug); err != nil {
+		return err
+	}
+	if err := m.seedTenantPreservingSoul(ctx, slug, key, pol, image); err != nil {
+		return fmt.Errorf("update tenant config: %w", err)
+	}
+	return m.startAgain(ctx, slug)
+}
+
+// seedTenantPreservingSoul rewrites the tenant's config; image runs the chown when the container
+// user owns the files.
+func (m *Manager) seedTenantPreservingSoul(ctx context.Context, slug, key string, pol ResolvedPolicy, image string) error {
+	err := m.seedTenantDir(slug, key, pol, true)
+	if err != nil && errors.Is(err, fs.ErrPermission) {
+		if rerr := m.reclaimTenantDir(ctx, slug, image); rerr == nil {
+			err = m.seedTenantDir(slug, key, pol, true)
+		}
+	}
+	return err
+}
+
+// containerImageID returns the image ID of the tenant's container, or "" when it has none.
+func (m *Manager) containerImageID(ctx context.Context, slug string) (string, error) {
+	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	out, stderr, err := m.runner.Run(cctx, "inspect", "--format", "{{.Image}}", m.ContainerName(slug))
+	if err != nil {
+		if strings.Contains(strings.ToLower(stderr), "no such") {
+			return "", nil
+		}
+		return "", errors.New("failed to inspect tenant container")
+	}
+	return strings.TrimSpace(out), nil
+}
+
+const (
+	// The copy gets its final name only once complete.
+	backupDBScript = `set -e
+cd /target
+rm -rf .nouride-db-backup .nouride-db-backup.tmp
+mkdir -m 700 .nouride-db-backup.tmp
+cp -p data/nouride.db .nouride-db-backup.tmp/
+for f in nouride.db-wal nouride.db-shm; do
+  if [ -f "data/$f" ]; then cp -p "data/$f" .nouride-db-backup.tmp/; fi
+done
+sync
+mv .nouride-db-backup.tmp .nouride-db-backup`
+	// A tenant that never started has no database, and a copy from an earlier failed try is the
+	// older, better one.
+	keepDBScript = `cd /target
+if [ ! -f data/nouride.db ] || [ -f .nouride-db-backup/nouride.db ]; then exit 0; fi
+` + backupDBScript
+	restoreDBScript = `set -e
+cd /target
+[ -f .nouride-db-backup/nouride.db ]
+rm -f data/nouride.db data/nouride.db-wal data/nouride.db-shm
+cp -p .nouride-db-backup/nouride.db* data/
+chown 1000:1000 data/nouride.db*
+sync`
+	cleanupDBScript = `rm -rf /target/.nouride-db-backup /target/.nouride-db-backup.tmp`
+)
+
+func (m *Manager) removeDBCopy(ctx context.Context, slug, image string) {
+	if err := m.runTenantHelper(ctx, slug, image, cleanupDBScript); err != nil {
+		log.Printf("tenant %s database copy was not removed: %v", slug, err)
+	}
+}
+
+// dbCopyBudget is generous for tenant databases, which are tens of megabytes. A copy or restore that
+// also runs out of opBudget is repeated from the start by the next rotate.
+const dbCopyBudget = 90 * time.Second
+
+func (m *Manager) runTenantHelper(ctx context.Context, slug, image, script string) error {
+	name := m.ContainerName(slug) + ".db"
+	target := filepath.Join(m.cfg.TenantsDir, slug)
+	cctx, cancel := context.WithTimeout(ctx, dbCopyBudget)
+	defer cancel()
+	_, _, err := m.runner.Run(cctx, "run", "--rm", "--name", name, "--network", "none", "--entrypoint", "sh", "-v", target+":/target", image, "-c", script)
+	if err != nil {
+		// Killing the docker client leaves the helper running; it must not touch the files later.
+		rctx, rcancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer rcancel()
+		_, _, _ = m.runner.Run(rctx, "rm", "-f", name)
+		return errors.New("tenant helper command failed")
+	}
+	return nil
 }
 
 // Stop halts a managed tenant container without deleting its data.
@@ -547,6 +1020,10 @@ func (m *Manager) Deprovision(ctx context.Context, slug string) error {
 		return err
 	}
 	if err := m.deleteMediaBucket(ctx, slug); err != nil {
+		return err
+	}
+	// Before the directory: a mark without its database copy could never be settled.
+	if err := m.markUpgrade(slug, ""); err != nil {
 		return err
 	}
 	return m.removeTenantDir(ctx, slug)
@@ -586,20 +1063,27 @@ func (m *Manager) forceRemoveContainer(ctx context.Context, slug string) error {
 	return nil
 }
 
-func (m *Manager) startContainer(ctx context.Context, slug string, pol ResolvedPolicy) error {
-	name := m.ContainerName(slug)
-	tenantHostDir := filepath.Join(m.cfg.TenantsDir, slug)
-
+func (m *Manager) containerRunArgs(name, tenantHostDir, slug, image, network, restart, inferenceKey string, pol ResolvedPolicy, managed bool) ([]string, error) {
 	args := []string{
 		"run", "-d",
 		"--name", name,
 		"--hostname", name,
-		"--network", m.cfg.Network,
-		"--restart", "unless-stopped",
+		"--network", network,
+	}
+	if restart != "" {
+		args = append(args, "--restart", restart)
+	}
+	args = append(args,
 		"--memory", m.cfg.MemoryLimit,
 		"--pids-limit", m.cfg.PidsLimit,
-		"--label", "antares.managed=true",
-		"--label", "antares.tenant=" + slug,
+	)
+	if managed {
+		args = append(args,
+			"--label", "antares.managed=true",
+			"--label", "antares.tenant="+slug,
+		)
+	}
+	args = append(args,
 		"--security-opt", "no-new-privileges:true",
 		"--cap-drop", "ALL",
 		// DAC_OVERRIDE is required briefly at boot for Nouride's root entrypoint to traverse and
@@ -609,46 +1093,74 @@ func (m *Manager) startContainer(ctx context.Context, slug string, pol ResolvedP
 		"--cap-add", "SETUID",
 		"--cap-add", "SETGID",
 		"--cap-add", "FOWNER",
-		"-v", tenantHostDir + ":/app/.nouride",
+		"-v", tenantHostDir+":/app/.nouride",
 		"-e", "NOURIDE_SYSTEM_PACKAGES=off",
-		"-e", "KENARI_API_KEY=" + m.cfg.InferenceAPIKey,
-	}
+		"-e", "KENARI_API_KEY="+inferenceKey,
+	)
 	if m.cfg.Timezone != "" {
 		args = append(args, "-e", "TZ="+m.cfg.Timezone)
 	}
 	if m.cfg.MediaMCPURL != "" && pol.MediaMCPOn {
 		mcpTok, err := MintMediaToken(m.cfg.MediaTokenSecret, slug)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		args = append(args, "-e", "MEDIA_MCP_TOKEN="+mcpTok)
 	}
-	args = append(args, m.ActiveImage())
+	args = append(args, image)
+	return args, nil
+}
 
+func (m *Manager) startContainer(ctx context.Context, slug string, pol ResolvedPolicy) error {
+	return m.startContainerImage(ctx, slug, pol, m.ActiveImage())
+}
+
+func (m *Manager) startContainerImage(ctx context.Context, slug string, pol ResolvedPolicy, image string) error {
+	name := m.ContainerName(slug)
+	args, err := m.containerRunArgs(name, filepath.Join(m.cfg.TenantsDir, slug), slug, image, m.cfg.Network, "unless-stopped", m.cfg.InferenceAPIKey, pol, true)
+	if err != nil {
+		return err
+	}
 	cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	_, _, err := m.runner.Run(cctx, args...)
-	if err != nil {
+	if _, _, err := m.runner.Run(cctx, args...); err != nil {
 		return errors.New("failed to start nouride container")
 	}
 	return nil
 }
 
-func (m *Manager) waitHealthy(ctx context.Context, slug string) error {
+func (m *Manager) startPreflightContainer(ctx context.Context, slug string, image string, pol ResolvedPolicy) error {
 	name := m.ContainerName(slug)
+	args, err := m.containerRunArgs(name, filepath.Join(m.cfg.TenantsDir, slug), slug, image, "none", "", "sk-preflight-dummy", pol, false)
+	if err != nil {
+		return err
+	}
+	cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	if _, _, err := m.runner.Run(cctx, args...); err != nil {
+		return errors.New("failed to start preflight container")
+	}
+	return nil
+}
+
+func (m *Manager) healthy(ctx context.Context, slug string) bool {
+	cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	_, _, err := m.runner.Run(
+		cctx,
+		"exec", m.ContainerName(slug),
+		"bun", "-e", `const r=await fetch("http://127.0.0.1:18254/health");const j=await r.json();if(!r.ok||j.status!=="ok")process.exit(1);`,
+	)
+	return err == nil
+}
+
+func (m *Manager) waitHealthy(ctx context.Context, slug string) error {
 	deadline := time.Now().Add(45 * time.Second)
 	for {
 		if time.Now().After(deadline) || ctx.Err() != nil {
 			return errors.New("nouride container did not become healthy in time")
 		}
-		cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		_, _, err := m.runner.Run(
-			cctx,
-			"exec", name,
-			"bun", "-e", `const r=await fetch("http://127.0.0.1:18254/health");const j=await r.json();if(!r.ok||j.status!=="ok")process.exit(1);`,
-		)
-		cancel()
-		if err == nil {
+		if m.healthy(ctx, slug) {
 			return nil
 		}
 		select {
@@ -744,12 +1256,12 @@ func (m *Manager) seedTenantDir(slug, controlToken string, pol ResolvedPolicy, p
 	return nil
 }
 
-func (m *Manager) reclaimTenantDir(ctx context.Context, slug string) error {
+func (m *Manager) reclaimTenantDir(ctx context.Context, slug, image string) error {
 	cctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	target := filepath.Join(m.cfg.TenantsDir, slug)
 	chownArg := fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid())
-	_, _, err := m.runner.Run(cctx, "run", "--rm", "--entrypoint", "chown", "-v", target+":/target", m.ActiveImage(), "-R", chownArg, "/target")
+	_, _, err := m.runner.Run(cctx, "run", "--rm", "--entrypoint", "chown", "-v", target+":/target", image, "-R", chownArg, "/target")
 	return err
 }
 
@@ -901,7 +1413,7 @@ func renderSoulMD() []byte {
 // [llm.limits] max_tokens_per_turn is daemon-level only in vanilla Nouride (config.toml);
 // agent [llm] max_tokens = 0 inherits it via _O(agent.config.llm.maxTokens, model, llm.limits.maxTokensPerTurn, outputOf(model)).
 func (m *Manager) renderAgentConfig(pol ResolvedPolicy) []byte {
-	return renderPackConfig("Assistant", "🤖", m.cfg.DefaultModel, pol.NourideTools)
+	return renderPackConfig("Assistant", "🤖", m.cfg.DefaultModel, slices.Concat(pol.NourideTools, assistantHandedTools))
 }
 
 func (m *Manager) renderBlogCheckConfig(pol ResolvedPolicy) []byte {
@@ -936,6 +1448,7 @@ name = "media"
 transport = "streamable-http"
 url = %q
 auth_secret = "media_mcp_token"
+core = true
 `, m.cfg.MediaMCPURL))
 }
 

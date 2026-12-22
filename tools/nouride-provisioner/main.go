@@ -98,6 +98,10 @@ func (s *server) readRequest(w http.ResponseWriter, r *http.Request) (string, Re
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return "", ResolvedPolicy{}, false
 	}
+	if req.Slug == preflightSlug {
+		writeErr(w, http.StatusBadRequest, "slug is reserved")
+		return "", ResolvedPolicy{}, false
+	}
 	if !ValidModelID(req.ImageModel) || !ValidModelID(req.VideoModel) {
 		writeErr(w, http.StatusBadRequest, "invalid media model")
 		return "", ResolvedPolicy{}, false
@@ -246,6 +250,10 @@ func (s *server) imageUpdate(w http.ResponseWriter, r *http.Request) {
 
 	res, err := s.mgr.PullImage(ctx)
 	if err != nil {
+		if errors.Is(err, ErrImageCheckFailed) {
+			writeErr(w, http.StatusUnprocessableEntity, "new nouride image failed its compatibility check")
+			return
+		}
 		writeErr(w, http.StatusBadGateway, err.Error())
 		return
 	}

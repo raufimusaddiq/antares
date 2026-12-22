@@ -349,6 +349,9 @@ func TestToolsetListsMatchProvisioner(t *testing.T) {
 	if got := extract("floorDeniedTools"); !slices.Equal(got, DeniedToolsets) {
 		t.Fatalf("floorDeniedTools drift: provisioner=%v nouride=%v", got, DeniedToolsets)
 	}
+	if got := extract("assistantHandedTools"); !slices.Equal(got, daemonHandedTools) {
+		t.Fatalf("handed tools drift: provisioner=%v nouride=%v", got, daemonHandedTools)
+	}
 
 	// Verify per-toolset built-in tool expansions stay aligned between policy.go and ExpectedToolsForToolsets.
 	for _, ts := range []string{"web", "memory", "notes", "files", "cron", "skills"} {
@@ -365,7 +368,17 @@ func TestToolsetListsMatchProvisioner(t *testing.T) {
 			}
 		}
 		gotExp := ExpectedToolsForToolsets([]string{ts})
-		if len(gotExp) != len(provTools) {
+		extra := 0
+		if ts == "memory" {
+			// The provisioner keeps writing 0.8.61 names; the verifier also accepts 0.8.70's merged names.
+			extra = 2
+			for _, alias := range []string{"memory", "person"} {
+				if !gotExp[alias] {
+					t.Fatalf("toolset memory missing 0.8.70 alias %q in ExpectedToolsForToolsets", alias)
+				}
+			}
+		}
+		if len(gotExp) != len(provTools)+extra {
 			t.Fatalf("toolset %s tool count drift: expected=%v provisioner=%v", ts, gotExp, provTools)
 		}
 		for _, tool := range provTools {

@@ -361,6 +361,38 @@ func TestVerifierIsolationAndPolicyCases(t *testing.T) {
 			wantRemediation: ReapplyToolsetPolicy,
 		},
 		{
+			name:   "0.8.70 memory and person names pass",
+			target: Target{Profile: "u_alice001", Key: key},
+			mutate: func(s *verifierFakeState) {
+				s.tools = []string{"web_search", "web_fetch", "memory", "memory_write", "person", "notes"}
+			},
+			wantPass: true,
+		},
+		{
+			name:   "tools the daemon hands every agent pass",
+			target: Target{Profile: "u_alice001", Key: key, Allowed: []string{"web"}},
+			mutate: func(s *verifierFakeState) {
+				s.tools = append([]string{"web_search", "web_fetch"}, daemonHandedTools...)
+			},
+			wantPass: true,
+		},
+		{
+			name:   "0.8.70's first-start list fails without notes and cron policy",
+			target: Target{Profile: "u_alice001", Key: key, Allowed: []string{"web"}},
+			mutate: func(s *verifierFakeState) {
+				s.tools = append([]string{"web_search", "notes", "schedule"}, daemonHandedTools...)
+			},
+			wantCheck:       CheckToolsets,
+			wantRemediation: ReapplyToolsetPolicy,
+		},
+		{
+			name:            "unknown memory tool still fails closed",
+			target:          Target{Profile: "u_alice001", Key: key},
+			mutate:          func(s *verifierFakeState) { s.tools = []string{"web_search", "memory_export"} },
+			wantCheck:       CheckToolsets,
+			wantRemediation: ReapplyToolsetPolicy,
+		},
+		{
 			name:            "denied exec in target Allowed fails closed",
 			target:          Target{Profile: "u_alice001", Key: key, Allowed: []string{"web", "exec"}},
 			wantCheck:       CheckToolsets,

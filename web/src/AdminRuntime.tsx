@@ -16,6 +16,19 @@ function shortDate(iso: string): string {
   return Number.isNaN(d.getTime()) ? iso : d.toISOString().replace("T", " ").slice(0, 16) + " UTC";
 }
 
+const UPDATE_REASON_TEXT: Record<string, string> = {
+  pull_failed: "the new image could not be downloaded",
+  inspect_failed: "the new image could not be read",
+  check_failed: "the new version did not pass its check, so nothing was changed",
+  check_unfinished: "the check of the new version ran out of time, so nothing was changed",
+  copy_failed: "an account's data could not be copied first, so it stayed on the old version",
+  tenant_kept_old: "an account could not start on the new version and stayed on the old one",
+};
+
+function updateReasonText(outcome: string, reason: string): string {
+  return (Object.hasOwn(UPDATE_REASON_TEXT, reason) ? UPDATE_REASON_TEXT[reason] : undefined) ?? (outcome === "ok" ? "the update completed" : "the reason was not recorded");
+}
+
 export function RuntimeUpdateCard({
   status,
   onRefresh,
@@ -38,6 +51,7 @@ export function RuntimeUpdateCard({
     setBusy(false);
     if (!r.ok) {
       setError(describeAdminCode(r.code, r.status));
+      onRefresh();
       return;
     }
     const n = r.value.reverifying;
@@ -53,13 +67,16 @@ export function RuntimeUpdateCard({
   const c = status.containers;
   const t = status.tenants;
   const verified = status.imageId !== "";
+  const failed = status.lastUpdate?.outcome === "failed";
   const badgeLabel =
     status.state === "OK"
       ? !verified
         ? "Not verified"
-        : c && c.outdated > 0
-          ? `${c.outdated} outdated`
-          : "Up to date"
+        : failed
+          ? "Last update failed"
+          : c && c.outdated > 0
+            ? `${c.outdated} outdated`
+            : "Up to date"
       : status.state === "NOT_CONFIGURED"
         ? "Not configured"
         : status.state === "UNSUPPORTED"
@@ -71,7 +88,7 @@ export function RuntimeUpdateCard({
       <h2 id="runtime-h">Assistant runtime</h2>
       <p>
         {status.state === "OK" ? (
-          <span className={!verified || (c && c.outdated > 0) ? "badge" : "badge ok"}>{badgeLabel}</span>
+          <span className={!verified ? "badge" : failed ? "badge bad" : c && c.outdated > 0 ? "badge" : "badge ok"}>{badgeLabel}</span>
         ) : (
           <span className={status.state === "NOT_CONFIGURED" ? "badge" : "badge bad"}>{badgeLabel}</span>
         )}
@@ -103,6 +120,11 @@ export function RuntimeUpdateCard({
             </code>{" "}
             · Built {shortDate(status.createdAt)}
           </p>
+          {status.lastUpdate && (
+            <p className="label">
+              Last update: {shortDate(status.lastUpdate.at)}, {updateReasonText(status.lastUpdate.outcome, status.lastUpdate.reason)}
+            </p>
+          )}
           <dl className="writing-counts">
             <div>
               <dt className="label">containers current</dt>

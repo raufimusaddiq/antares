@@ -733,6 +733,11 @@ func TestRunBudgetCoversHelperAndProbes(t *testing.T) {
 		t.Fatalf("runBudget %v must exceed helper %v + %d probes x %v = %v",
 			runBudget, nouride.HelperTimeout, nouride.MaxVerifyProbes, nouride.ProbeTimeout, need)
 	}
+	twoCalls := 2*nouride.HelperTimeout + nouride.MaxVerifyProbes*nouride.ProbeTimeout
+	if runBudget <= twoCalls {
+		t.Fatalf("runBudget %v must exceed two helper calls %v x 2 + %d probes x %v = %v",
+			runBudget, nouride.HelperTimeout, nouride.MaxVerifyProbes, nouride.ProbeTimeout, twoCalls)
+	}
 }
 
 func TestRequeueRepairsToolsetPolicy(t *testing.T) {

@@ -14,6 +14,12 @@ export interface RuntimeTenantCounts {
   unprovisioned: number;
 }
 
+export interface RuntimeLastUpdate {
+  at: string;
+  outcome: "ok" | "failed" | "kept_old";
+  reason: string;
+}
+
 export interface RuntimeStatus {
   state: "OK" | "NOT_CONFIGURED" | "UNSUPPORTED" | "UNAVAILABLE";
   pullTarget: string;
@@ -23,6 +29,7 @@ export interface RuntimeStatus {
   createdAt: string;
   containers: RuntimeContainerSummary | null;
   tenants: RuntimeTenantCounts;
+  lastUpdate?: RuntimeLastUpdate;
 }
 
 export interface RuntimeUpdateResult {
@@ -61,6 +68,14 @@ function parseContainers(v: unknown): RuntimeContainerSummary | null {
   return { total, running, upToDate, outdated };
 }
 
+function parseLastUpdate(v: unknown): RuntimeLastUpdate | null {
+  const o = obj(v);
+  if (!o) return null;
+  const outcome = o.outcome;
+  if (outcome !== "ok" && outcome !== "failed" && outcome !== "kept_old") return null;
+  return { at: str(o.at), outcome, reason: str(o.reason) };
+}
+
 export function parseRuntimeStatus(v: unknown): RuntimeStatus | null {
   const o = obj(v);
   const tenants = parseTenants(o?.tenants);
@@ -69,6 +84,9 @@ export function parseRuntimeStatus(v: unknown): RuntimeStatus | null {
   if (state !== "OK" && state !== "NOT_CONFIGURED" && state !== "UNSUPPORTED" && state !== "UNAVAILABLE") return null;
   const containers = o.containers === undefined || o.containers === null ? null : parseContainers(o.containers);
   if (state === "OK" && containers === null) return null;
+  const rawLastUpdate = o.lastUpdate;
+  const lastUpdate = rawLastUpdate === undefined || rawLastUpdate === null ? undefined : parseLastUpdate(rawLastUpdate);
+  if (rawLastUpdate !== undefined && rawLastUpdate !== null && lastUpdate === null) return null;
   return {
     state,
     pullTarget: str(o.pullTarget),
@@ -78,6 +96,7 @@ export function parseRuntimeStatus(v: unknown): RuntimeStatus | null {
     createdAt: str(o.createdAt),
     containers,
     tenants,
+    ...(lastUpdate ? { lastUpdate } : {}),
   };
 }
 

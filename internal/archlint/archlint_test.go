@@ -172,7 +172,9 @@ func TestNoSkippedOrDisabledTests(t *testing.T) {
 	root := repoRoot(t)
 	// Explicit allowlist of OS-environment capability guards in backup_test.go only.
 	allowedGoSkips := map[string]int{
-		"internal/store/backup_test.go": 3,
+		"internal/store/backup_test.go":              3,
+		"internal/nouride/contract_live_test.go":     1,
+		"tools/nouride-provisioner/contract_test.go": 1,
 	}
 	seenGoSkips := map[string]int{}
 	fset := token.NewFileSet()

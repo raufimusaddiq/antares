@@ -202,7 +202,7 @@ func (v *Verifier) Verify(ctx context.Context, t Target) Report {
 				appendRes(Result{Check: CheckToolsets, Passed: false, Reason: "denied tool " + safeName(tool) + " is enabled on tenant container", Remediation: ReapplyToolsetPolicy})
 				return rep
 			}
-			if !expected[tool] {
+			if !expected[tool] && !slices.Contains(daemonHandedTools, tool) {
 				appendRes(Result{Check: CheckToolsets, Passed: false, Reason: "tool " + safeName(tool) + " is enabled outside allowed policy", Remediation: ReapplyToolsetPolicy})
 				return rep
 			}

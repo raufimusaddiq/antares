@@ -27,6 +27,7 @@ func TestHelperImageStatusAndPullImage(t *testing.T) {
 					Digest:      "ghcr.io/nouverse/nouride@sha256:abc",
 					CreatedAt:   "2026-12-07T00:00:00Z",
 					Containers:  ContainerSummary{Total: 3, Running: 2, UpToDate: 2, Outdated: 1},
+					LastUpdate:  &LastUpdate{At: "2026-12-07T00:00:00Z", Outcome: "kept_old", Reason: "tenant_kept_old"},
 				})
 			case r.Method == http.MethodPost && r.URL.Path == "/image/update":
 				_ = json.NewEncoder(w).Encode(ImageUpdateResult{
@@ -53,6 +54,9 @@ func TestHelperImageStatusAndPullImage(t *testing.T) {
 		}
 		if st.Containers.Total != 3 || st.Containers.Outdated != 1 {
 			t.Fatalf("unexpected status: %+v", st)
+		}
+		if st.LastUpdate == nil || st.LastUpdate.Outcome != "kept_old" || st.LastUpdate.Reason != "tenant_kept_old" {
+			t.Fatalf("unexpected lastUpdate: %+v", st.LastUpdate)
 		}
 
 		res, err := h.PullImage(context.Background())
@@ -100,6 +104,24 @@ func TestHelperImageStatusAndPullImage(t *testing.T) {
 		}
 		if _, err := h.PullImage(context.Background()); !errors.Is(err, ErrRetryable) {
 			t.Fatalf("502 PullImage = %v, want ErrRetryable", err)
+		}
+	})
+
+	t.Run("422 failed compatibility check", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusUnprocessableEntity)
+			_, _ = w.Write([]byte(`{"error":"new nouride image failed its compatibility check"}`))
+		}))
+		defer srv.Close()
+
+		h, _ := NewHelper(srv.URL, tok, nil)
+		_, err := h.PullImage(context.Background())
+		if !errors.Is(err, ErrCheckFailed) || !errors.Is(err, ErrPermanent) {
+			t.Fatalf("422 PullImage = %v, want ErrCheckFailed and ErrPermanent", err)
+		}
+		if err.Error() != "new nouride image failed its compatibility check" {
+			t.Fatalf("422 PullImage error = %q", err.Error())
 		}
 	})
 }
