@@ -3,9 +3,8 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import RichBlock from "./Block";
 import { ReplyContext } from "./reply";
-import { check, recover } from "./validate";
+import { check } from "./validate";
 import { queryIntervals } from "./query";
-import { holdUntilLive } from "./liveData";
 
 beforeAll(() => {
   globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as never;
@@ -30,7 +29,7 @@ const renderLive = (source: string, trusted: string[] = [URL_A]) =>
   );
 
 describe("live data waits natively instead of rewriting expressions", () => {
-  it("leaves the program byte for byte unchanged when every query has live data", () => {
+  it("renders the evaluated query values after loading and never shows the written defaults", async () => {
     const source = [
       'root = Card([staticText, t1, t2, t3, t4, chart, tbl, tabs])',
       `q = Query("public_json", {url: "${URL_A}"}, {stock: {inStock: false}, name: "Default", total: 9, a: 9, b: 9, values: [9, 9], rows: [{value: 9}]})`,
@@ -46,10 +45,23 @@ describe("live data waits natively instead of rewriting expressions", () => {
       'tbl = Table([Col("Value", [q.total]), Col("Name", [q.name])])',
       'tabs = Tabs([TabItem("a", q.name, [TextContent("Tab body")])])',
     ].join("\n");
-    const data = { stock: { inStock: false }, name: "", total: 5, a: 2, b: 3, values: [1, 2], rows: [{ value: 5 }] };
-    expect(holdUntilLive(source, (url) => (url === URL_A ? data : undefined))).toBe(source);
-    expect(holdUntilLive(source, () => undefined)).not.toBe(source);
-    expect(holdUntilLive(source, () => data)).toBe(recover(source).program);
+    let resolve!: (r: Response) => void;
+    const fetchMock = vi.fn(() => new Promise<Response>((r) => (resolve = r)));
+    vi.stubGlobal("fetch", fetchMock);
+    const { container } = renderLive(source);
+    expect(container.textContent).toContain("Independent static text");
+    expect(container.textContent).not.toContain("Default");
+    expect(container.textContent).not.toContain("Out of stock");
+    await act(async () =>
+      resolve(live({ stock: { inStock: false }, name: "", total: 5, a: 2, b: 3, values: [1, 2], rows: [{ value: 5 }] })),
+    );
+    await waitFor(() => expect(container.textContent).toContain("Out of stock"));
+    expect(container.textContent).toContain("Unknown");
+    expect(container.textContent).toContain("Total: 5");
+    expect(container.textContent).toContain("Sum 5");
+    expect(container.textContent).toContain("Tab body");
+    expect(container.textContent).not.toContain("Default");
+    expect(container.textContent).not.toContain("—");
   });
 
   it("reads fields of every row with d.regions.region and d.regions.q1, and a top-level array with d.region, natively", async () => {
@@ -114,10 +126,10 @@ describe("live data waits natively instead of rewriting expressions", () => {
     expect(container.textContent).not.toContain("Total: 9");
     expect(container.textContent).not.toContain("Sum 18");
     expect(container.textContent).not.toContain("Default");
-    expect(container.textContent).not.toContain("Tab body");
+    expect(container.textContent).toContain("Tab body");
     expect(container.querySelector(".openui-bar-chart-bar")).toBeNull();
-    expect(container.querySelector("table")).toBeNull();
-    expect((container.textContent?.match(/—/g) ?? []).length).toBeGreaterThanOrEqual(7);
+    expect(container.querySelector("table")).not.toBeNull();
+    expect((container.textContent?.match(/—/g) ?? []).length).toBeGreaterThanOrEqual(6);
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
     await act(async () =>
       resolve(
@@ -272,62 +284,93 @@ describe("live data waits natively instead of rewriting expressions", () => {
     expect(container.textContent).not.toContain("—");
   });
 
-  it("holds an array field only when no row has it and treats an empty array as fine", () => {
+  it("shows a dash only in the cell of an array field that a row lacks, and keeps positions", async () => {
     const source = [
       "root = Card([has, none])",
       `q = Query("public_json", {url: "${URL_A}"}, null)`,
-      "has = TextContent(q.rows.name)",
-      "none = TextContent(q.rows.missing)",
+      'has = Table([Col("Name", q.rows.name)])',
+      'none = Table([Col("Missing", q.rows.missing)])',
     ].join("\n");
-    expect(holdUntilLive(source, () => ({ rows: [{ name: "A" }, { other: 1 }] }))).toContain("has = TextContent(q.rows.name)");
-    const held = holdUntilLive(source, () => ({ rows: [{ name: "A" }, { other: 1 }] }));
-    expect(held).not.toContain("none = TextContent(q.rows.missing)");
-    expect(held).toContain('none = TextContent("—")');
-    expect(holdUntilLive(source, () => ({ rows: [] }))).toBe(source);
+    vi.stubGlobal("fetch", vi.fn(async () => live({ rows: [{ name: "A" }, { other: 1 }] })));
+    const { container } = renderLive(source);
+    await waitFor(() => expect(container.textContent).toContain("A"));
+    const tables = [...container.querySelectorAll("table")];
+    expect(tables.length).toBe(2);
+    expect([...tables[0].querySelectorAll("tbody tr")].map((tr) => tr.textContent)).toEqual(["A", "—"]);
+    expect([...tables[1].querySelectorAll("tbody tr")].map((tr) => tr.textContent)).toEqual(["—", "—"]);
   });
 
-  it("checks indexed and bracket paths in query results", () => {
-    const dash = 't = TextContent("—")';
+  it("checks indexed and bracket paths in query results", async () => {
     const indexed = [
       "root = Card([t])",
       `q = Query("public_json", {url: "${URL_A}"}, null)`,
       "t = TextContent(q.rows[0].name)",
     ].join("\n");
-    expect(holdUntilLive(indexed, () => undefined)).toContain(dash);
-    expect(holdUntilLive(indexed, () => ({ rows: [] }))).toContain(dash);
-    expect(holdUntilLive(indexed, () => ({ rows: [{ other: 1 }] }))).toContain(dash);
-    expect(holdUntilLive(indexed, () => ({ rows: [{ name: "A" }] }))).toBe(indexed);
+    for (const data of [{ rows: [] }, { rows: [{ other: 1 }] }, {}]) {
+      vi.stubGlobal("fetch", vi.fn(async () => live(data)));
+      const r = renderLive(indexed);
+      await waitFor(() => expect(r.container.textContent).toContain("—"));
+      r.unmount();
+    }
+    vi.stubGlobal("fetch", vi.fn(async () => live({ rows: [{ name: "A" }] })));
+    const ok = renderLive(indexed);
+    await waitFor(() => expect(ok.container.textContent).toContain("A"));
+    expect(ok.container.textContent).not.toContain("—");
+    ok.unmount();
 
     const bracket = [
       "root = Card([t])",
       `q = Query("public_json", {url: "${URL_A}"}, null)`,
       't = TextContent(q["name"])',
     ].join("\n");
-    expect(holdUntilLive(bracket, () => undefined)).toContain(dash);
-    expect(holdUntilLive(bracket, () => ({ other: 1 }))).toContain(dash);
-    expect(holdUntilLive(bracket, () => ({ name: "" }))).toBe(bracket);
+    for (const data of [{}, { other: 1 }]) {
+      vi.stubGlobal("fetch", vi.fn(async () => live(data)));
+      const r = renderLive(bracket);
+      await waitFor(() => expect(r.container.textContent).toContain("—"));
+      r.unmount();
+    }
+    vi.stubGlobal("fetch", vi.fn(async () => live({ name: "" })));
+    const empty = renderLive(bracket);
+    await waitFor(() => expect(screen.getByText("Fetched at") ?? true).toBeTruthy());
+    expect(empty.container.textContent).not.toContain("—");
+    empty.unmount();
   });
 
-  it("holds a query used only inside @Count, @Filter and @Sum until data arrives", () => {
+  it("keeps a query used only inside @Count, @Filter and @Sum pending, missing or live", async () => {
     const source = [
       "root = Card([count, filtered, total])",
       `q = Query("public_json", {url: "${URL_A}"}, null)`,
-      "count = TextContent(@Count(q.items))",
-      'filtered = TextContent(@Count(@Filter(q.rows, "active", "==", true)))',
-      "total = TextContent(@Sum(q.values))",
+      'count = TextContent("Count " + @Count(q.items))',
+      'filtered = TextContent("Filtered " + @Count(@Filter(q.rows, "active", "==", true)))',
+      'total = TextContent("Total " + @Sum(q.values))',
     ].join("\n");
-    const loading = holdUntilLive(source, () => undefined);
-    expect((loading.match(/TextContent\("—"\)/g) ?? []).length).toBe(3);
-    expect(loading).not.toContain("@Count");
-    expect(loading).not.toContain("@Filter");
-    expect(loading).not.toContain("@Sum");
-    expect(holdUntilLive(source, () => ({ items: [], rows: [], values: [] }))).toBe(source);
-    const missing = holdUntilLive(source, () => ({}));
-    expect((missing.match(/TextContent\("—"\)/g) ?? []).length).toBe(3);
-    expect(holdUntilLive(source, () => ({ items: [1, 2], rows: [{ active: true }], values: [1, 2] }))).toBe(source);
+    let resolve!: (r: Response) => void;
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((r) => (resolve = r))));
+    const first = renderLive(source);
+    expect((first.container.textContent?.match(/—/g) ?? []).length).toBe(3);
+    expect(first.container.textContent).not.toContain("Count");
+    await act(async () => resolve(live({ items: [], rows: [], values: [] })));
+    await waitFor(() => expect(first.container.textContent).toContain("Count 0"));
+    expect(first.container.textContent).toContain("Filtered 0");
+    expect(first.container.textContent).toContain("Total 0");
+    expect(first.container.textContent).not.toContain("—");
+    first.unmount();
+
+    vi.stubGlobal("fetch", vi.fn(async () => live({})));
+    const missing = renderLive(source);
+    await waitFor(() => expect((missing.container.textContent?.match(/—/g) ?? []).length).toBe(3));
+    missing.unmount();
+
+    vi.stubGlobal("fetch", vi.fn(async () => live({ items: [1, 2], rows: [{ active: true }], values: [1, 2] })));
+    const ok = renderLive(source);
+    await waitFor(() => expect(ok.container.textContent).toContain("Count 2"));
+    expect(ok.container.textContent).toContain("Filtered 1");
+    expect(ok.container.textContent).toContain("Total 3");
+    expect(ok.container.textContent).not.toContain("—");
+    ok.unmount();
   });
 
-  it("exempts only openui-lang == and != null comparisons", () => {
+  it("treats a live null or missing value as null only in == and != null comparisons", async () => {
     const source = [
       "root = Card([a, b, c, d])",
       `q = Query("public_json", {url: "${URL_A}"}, null)`,
@@ -336,14 +379,12 @@ describe("live data waits natively instead of rewriting expressions", () => {
       'c = TextContent(q.rows[0].name == null ? "None" : q.rows[0].name)',
       'd = TextContent(q["name"] != null ? q["name"] : "None")',
     ].join("\n");
-    expect(holdUntilLive(source, () => ({ name: null, rows: [{ name: null }] }))).toBe(source);
-
-    const strict = [
-      "root = Card([t])",
-      `q = Query("public_json", {url: "${URL_A}"}, null)`,
-      't = TextContent(q.name !== null ? q.name : "None")',
-    ].join("\n");
-    expect(holdUntilLive(strict, () => ({ name: null }))).toContain('t = TextContent("—")');
+    vi.stubGlobal("fetch", vi.fn(async () => live({ name: null, rows: [{ name: null }] })));
+    const { container } = renderLive(source);
+    await waitFor(() => expect(container.textContent).toContain("None"));
+    expect(container.textContent).toContain("Unknown");
+    expect(container.textContent).not.toContain("Known");
+    expect(container.textContent).not.toContain("—");
   });
 
   it("ignores member names and object keys that collide with a failed query name", async () => {
@@ -369,13 +410,17 @@ describe("live data waits natively instead of rewriting expressions", () => {
     expect((container.textContent?.match(/—/g) ?? []).length).toBeGreaterThanOrEqual(2);
   });
 
-  it("keeps @Each loop variables native", () => {
+  it("keeps @Each loop variables native and missing item fields only in their own item", async () => {
     const source = [
       "root = Card([t])",
       `q = Query("public_json", {url: "${URL_A}"}, null)`,
       't = ListBlock([@Each(q.items, item, ListItem(item.name, "row"))])',
     ].join("\n");
-    expect(holdUntilLive(source, () => ({ items: [{ other: 1 }] }))).toBe(source);
+    vi.stubGlobal("fetch", vi.fn(async () => live({ items: [{ name: "A" }, { other: 1 }] })));
+    const { container } = renderLive(source);
+    await waitFor(() => expect(container.textContent).toContain("A"));
+    expect(container.textContent).toContain("row");
+    expect((container.textContent?.match(/—/g) ?? []).length).toBe(1);
   });
 
   it("keeps live values and branches after a failed refresh", async () => {
@@ -492,7 +537,6 @@ describe("live data waits natively instead of rewriting expressions", () => {
 describe("percent charts keep their original component and safety checks", () => {
   it("sends a pie of counts to the Renderer unchanged", () => {
     const pie = 'root = Card([p])\np = PieChart(["A", "B", "C"], [40, 35, 50])';
-    expect(holdUntilLive(pie, () => undefined)).toBe(pie);
     const { container } = renderLive(pie);
     expect(container.querySelector(".ou-fallback")).toBeNull();
   });

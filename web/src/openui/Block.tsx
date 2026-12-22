@@ -10,7 +10,6 @@ import { MediaApprovalContext, readOnlyLibrary, replyLibrary } from "./media";
 import { QueryChrome, useQueryTransport } from "./query";
 import { SourceFallback } from "./Fallback";
 import { check, hasQueryStatements, recover, streamingHasContent } from "./validate";
-import { holdUntilLive, withoutLiveData } from "./liveData";
 
 // The only module that imports the OpenUI runtime and its component library (native OpenUI: the
 // openuiChatLibrary of @openuidev/react-ui). It is loaded on demand (MessageBody.tsx), so a chat with no
@@ -92,17 +91,7 @@ export default function RichBlock({ source, streaming = false }: { source: strin
   // (validate.ts). Only what could not be repaired is named in the note.
   const recovered = useMemo(() => (streaming ? null : recover(source, openuiChatLibrary)), [source, streaming]);
   const transport = useQueryTransport(replyCtx, streaming ? source : recovered?.program ?? source);
-  const base = useMemo(() => {
-    const raw = streaming ? source : recovered!.program;
-    return !live && !streaming && hasQueryStatements(raw, openuiChatLibrary) ? withoutLiveData(raw, openuiChatLibrary) : raw;
-  }, [streaming, source, recovered, live]);
-  const program = useMemo(() => {
-    const liveData = (url: string) => {
-      const key = canonicalHttps(url);
-      return key ? transport.entries[key]?.data : undefined;
-    };
-    return holdUntilLive(base, liveData, openuiChatLibrary);
-  }, [base, transport.entries]);
+  const program = useMemo(() => (streaming ? source : recovered!.program), [streaming, source, recovered]);
   const verdict = streaming ? check(source, true) : recovered!.verdict;
   const [approved, setApproved] = useState<ReadonlySet<string>>(() => new Set());
   const approveImage = useCallback((raw: string) => {

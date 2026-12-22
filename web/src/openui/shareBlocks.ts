@@ -1,8 +1,9 @@
 import "./zodConfig"; // must stay first: see the file
 import { mdBlocks, type Block, type Item, type Run, type SourceItem } from "../shareBlocks";
 import { formatNumber } from "../format";
+import { createQueryManager, createStore, evaluateRoot } from "@openuidev/lang-core";
+import { openuiChatLibrary } from "@openuidev/react-ui/genui-lib";
 import { recover, hasQueryStatements } from "./validate";
-import { withoutLiveData } from "./liveData";
 
 // An OpenUI reply as the readable blocks used by Copy, Markdown/PDF export and share pictures. It uses the same
 // checked recovery as the chat renderer, keeps every written value in source order and omits actions and inputs.
@@ -445,11 +446,18 @@ export function openuiBlocks(source: string): Block[] {
   const got = recover(source);
   if (!got.ok || !got.root) return [{ kind: "para", runs: [{ text: "This reply could not be displayed." }], muted: true }];
   const live = hasQueryStatements(got.program);
-  let root: unknown = got.root;
-  if (live) {
-    const offline = recover(withoutLiveData(got.program));
-    root = offline.ok ? offline.root : null;
-  }
+  const pending = createQueryManager(null).getResult("");
+  const root = evaluateRoot(got as any, {
+    ctx: {
+      getState: () => undefined,
+      resolveRef: () => pending,
+      functions: {},
+      actions: openuiChatLibrary.actions,
+    },
+    library: openuiChatLibrary,
+    store: createStore(),
+    errors: [],
+  });
   const blocks = root ? node(root) : [];
   if (live) {
     blocks.push({ kind: "para", runs: [{ text: "Live data is available in the chat." }], muted: true });

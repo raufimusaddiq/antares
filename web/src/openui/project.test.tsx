@@ -230,22 +230,27 @@ describe("reply copies, exports and pictures keep every value", () => {
     });
   });
 
-  it("projects only static siblings of live queries, with one quiet notice and no parser objects or defaults", async () => {
+  it("keeps static siblings and dashes for live values with one quiet notice and no parser objects or defaults", async () => {
     const live = [
       'root = Card([t, footer])',
       'q = Query("public_json", {url: "https://data.example.org/report"}, {title: "Fake default", total: 999})',
       't = Table([Col("Title",[q.title]),Col("Count",[q.total])])',
       'footer = TextContent("Static footer")',
     ].join("\n");
-    expect(await answerBlocks(live)).toEqual([{ kind: "para", runs: [{ text: "Static footer" }] }, notice]);
+    expect(await answerBlocks(live)).toEqual([
+      { kind: "table", head: ["Title", "Count"], rows: [["—", "—"]] },
+      { kind: "para", runs: [{ text: "Static footer" }] },
+      notice,
+    ]);
     const md = await answerMarkdown(live);
     expect(md).toContain("Static footer");
+    expect(md).toContain("| Title | Count |");
+    expect(md).toContain("| — | — |");
     expect(md).toContain("Live data is available in the chat.");
     expect(md).not.toContain("Fake default");
     expect(md).not.toContain("RuntimeRef");
     expect(md).not.toContain("Member");
     expect(md).not.toContain("999");
-    expect(md).not.toContain("| Title |");
     expect((md.match(/Live data is available/g) ?? []).length).toBe(1);
 
     const mixed = [
@@ -254,20 +259,26 @@ describe("reply copies, exports and pictures keep every value", () => {
       'intro = TextContent("Static dispatch rules")',
       'count = TextContent("Count " + q.total)',
     ].join("\n");
-    expect(await answerBlocks(mixed)).toEqual([{ kind: "para", runs: [{ text: "Static dispatch rules" }] }, notice]);
+    expect(await answerBlocks(mixed)).toEqual([
+      { kind: "para", runs: [{ text: "Static dispatch rules" }] },
+      { kind: "para", runs: [{ text: "—" }] },
+      notice,
+    ]);
 
     const readOnly = render(<RichBlock source={live} />);
     await waitFor(() => expect(readOnly.container.textContent).toContain("Static footer"));
     expect(readOnly.container.textContent).toContain("Live data is available in the chat.");
     expect(readOnly.container.textContent).not.toContain("Fake default");
     expect(readOnly.container.textContent).not.toContain("RuntimeRef");
-    expect(readOnly.container.querySelector("table")).toBeNull();
+    expect(readOnly.container.querySelector("table")).not.toBeNull();
+    expect(readOnly.container.querySelector("tbody")?.textContent).toBe("——");
     readOnly.unmount();
 
     const blog = render(<ReaderBlock markup={live} fallback="plain" />);
     await waitFor(() => expect(blog.container.textContent).toContain("Static footer"));
     expect(blog.container.textContent).toContain("Live data is available in the chat.");
     expect(blog.container.textContent).not.toContain("Fake default");
+    expect(blog.container.querySelector("table")).not.toBeNull();
     blog.unmount();
 
     const fetchMock = vi.fn(async () => new Response(JSON.stringify({ title: "Shared", sharedAt: "2026-12-22T00:00:00Z", turns: [{ role: "assistant", text: live }] }), { status: 200, headers: { "Content-Type": "application/json" } }));

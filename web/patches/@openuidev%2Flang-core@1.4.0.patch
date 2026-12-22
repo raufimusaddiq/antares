@@ -1,0 +1,473 @@
+diff --git a/dist/validation-rHJ_XbyG.mjs b/dist/validation-rHJ_XbyG.mjs
+index 0867400033eb3f7e61c6ad196d86ab2931498322..c569e9e74af982cbb5d46ef0058b48a3ba312fac 100644
+--- a/dist/validation-rHJ_XbyG.mjs
++++ b/dist/validation-rHJ_XbyG.mjs
+@@ -1005,6 +1005,7 @@ function isRuntimeExpr(node) {
+ }
+ /** Valid AST discriminant values. */
+ const AST_KINDS = new Set([
++	"Marker",
+ 	"Comp",
+ 	"Ref",
+ 	"StateRef",
+@@ -1069,6 +1070,10 @@ function walkAST(node, visit) {
+ 	walk(node);
+ }
+ function toLiteralAST(value) {
++	if (isMarker(value)) return {
++		k: "Marker",
++		v: value
++	};
+ 	if (value === null || value === void 0) return { k: "Null" };
+ 	if (typeof value === "string") return {
+ 		k: "Str",
+@@ -1811,6 +1816,254 @@ function evaluatePropValue$1(value, context, schemaCtx, reactiveSchema, callback
+ function isReactiveAssign(value) {
+ 	return typeof value === "object" && value !== null && value.__reactive === "assign";
+ }
++// Antares: unknown live values (PENDING while a query has no data, MISSING for an absent value)
++// stay unknown through every operation and are only resolved when component props are built.
++const __uiPending = Symbol("openui-pending");
++const __uiMissing = Symbol("openui-missing");
++const __uiOmit = Symbol("openui-omit");
++const isMarker = (value) => value === __uiPending || value === __uiMissing;
++const markerOf = (a, b) => a === __uiPending || b === __uiPending ? __uiPending : isMarker(a) ? a : isMarker(b) ? b : null;
++function markerIn(value, seen = /* @__PURE__ */ new Set()) {
++	if (value === __uiPending) return __uiPending;
++	if (value === __uiMissing) return __uiMissing;
++	if (!value || typeof value !== "object" || seen.has(value)) return null;
++	seen.add(value);
++	let found = null;
++	const values = Array.isArray(value) ? value : isElementNode(value) ? [] : Object.values(value);
++	for (const item of values) {
++		const marker = markerIn(item, seen);
++		if (marker === __uiPending) return __uiPending;
++		if (marker) found = marker;
++	}
++	return found;
++}
++function __uiSchemaDef(schema) {
++	let def = schema?._zod?.def ?? schema?.def;
++	while (def && (def.type === "optional" || def.type === "nullable" || def.type === "default") && def.innerType) def = def.innerType?._zod?.def ?? def.innerType?.def ?? def.innerType;
++	return def;
++}
++function __uiIsText(schema) {
++	return __uiSchemaDef(schema)?.type === "string";
++}
++function __uiIsOptional(schema) {
++	return typeof schema?.isOptional === "function" && schema.isOptional();
++}
++const __uiCriticalKeys = /* @__PURE__ */ new Set([
++	"src",
++	"href",
++	"url",
++	"action",
++	"bgImageSrc",
++	"image",
++	"rows",
++	"items",
++	"values",
++	"columns"
++]);
++const __uiSchemaCache = /* @__PURE__ */ new WeakMap();
++function __uiAcceptsTextContent(library, typeName, propKey) {
++	let cache = __uiSchemaCache.get(library);
++	if (!cache) {
++		cache = /* @__PURE__ */ new Map();
++		cache.set("\0json", library.toJSONSchema());
++		__uiSchemaCache.set(library, cache);
++	}
++	const key = typeName + "." + propKey;
++	if (cache.has(key)) return cache.get(key);
++	const json = cache.get("\0json");
++	const defs = json?.$defs ?? json?.definitions ?? {};
++	const prop = defs[typeName]?.properties?.[propKey];
++	const accepts = JSON.stringify(prop ?? null).includes("#/$defs/TextContent");
++	cache.set(key, accepts);
++	return accepts;
++}
++function __uiDashElement() {
++	return {
++		type: "element",
++		typeName: "TextContent",
++		props: { text: "—" },
++		partial: false,
++		hasDynamicProps: false
++	};
++}
++function __uiReplaceMarkers(value, replacement, seen = /* @__PURE__ */ new Set()) {
++	if (isMarker(value)) return replacement;
++	if (!value || typeof value !== "object" || isElementNode(value) || seen.has(value)) return value;
++	seen.add(value);
++	if (Array.isArray(value)) return value.map((item) => __uiReplaceMarkers(item, replacement, seen));
++	return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, __uiReplaceMarkers(v, replacement, seen)]));
++}
++function __uiIsChart(typeName) {
++	return typeName === "Series" || typeof typeName === "string" && typeName.endsWith("Chart");
++}
++function __uiCleanProp(typeName, key, value, propSchema, library) {
++	if (isMarker(value)) {
++		if (__uiCriticalKeys.has(key)) return value;
++		if (__uiIsText(propSchema)) return "—";
++		if (__uiIsOptional(propSchema)) return __uiOmit;
++		return value;
++	}
++	if (Array.isArray(value)) {
++		if (typeName === "Col" && key === "data") return value.map((cell) => __uiReplaceMarkers(cell, "—"));
++		if (key === "values" && __uiIsChart(typeName)) return value.map((item) => isMarker(item) ? null : __uiReplaceMarkers(item, null));
++		const schemaDef = __uiSchemaDef(propSchema);
++		const elementSchema = schemaDef?.type === "array" ? schemaDef.element : void 0;
++		const acceptsText = __uiAcceptsTextContent(library, typeName, key);
++		const elementIsText = elementSchema && __uiIsText(elementSchema);
++		const out = [];
++		let marker = null;
++		const items = [];
++		for (const item of value) if (Array.isArray(item) && item.length > 0 && item.every(isElementNode)) items.push(...item);
++		else items.push(item);
++		for (const item of items) {
++			if (isMarker(item)) {
++				if (elementIsText) {
++					out.push("—");
++					continue;
++				}
++				if (acceptsText) {
++					out.push(__uiDashElement());
++					continue;
++				}
++				marker = markerOf(marker, item);
++				continue;
++			}
++			if (isElementNode(item)) {
++				out.push(item);
++				continue;
++			}
++			const inner = markerIn(item);
++			if (inner) {
++				marker = markerOf(marker, inner);
++				continue;
++			}
++			out.push(item);
++		}
++		if (marker) return __uiCriticalKeys.has(key) || !__uiIsOptional(propSchema) ? marker : __uiOmit;
++		return out;
++	}
++	if (value && typeof value === "object" && !isElementNode(value) && !isActionPlan(value)) {
++		const inner = markerIn(value);
++		if (inner) {
++			if (__uiIsOptional(propSchema) && !__uiCriticalKeys.has(key)) return __uiOmit;
++			return inner;
++		}
++	}
++	return value;
++}
++function __uiFinalizeElement(el, library) {
++	if (!el || el.type !== "element" || !el.props) return el;
++	const def = library.components?.[el.typeName];
++	if (!def?.props?.shape) return el;
++	const props = {};
++	let marker = null;
++	for (const [key, value] of Object.entries(el.props)) {
++		const cleaned = __uiCleanProp(el.typeName, key, value, def.props.shape[key], library);
++		if (cleaned === __uiOmit) continue;
++		if (isMarker(cleaned)) {
++			marker = markerOf(marker, cleaned);
++			continue;
++		}
++		props[key] = cleaned;
++	}
++	if (marker) return marker;
++	return {
++		...el,
++		props
++	};
++}
++function __uiEvaluateSortFilter(name, args, builtin) {
++	const arr = args.array;
++	if (isMarker(arr)) return arr;
++	if (!Array.isArray(arr)) return builtin.fn(args);
++	if (isMarker(args.field)) return args.field;
++	const field = String(args.field ?? "");
++	if (name === "Filter") {
++		if (isMarker(args.operator)) return args.operator;
++		const value = args.value;
++		if (isMarker(value)) return value;
++		const op = String(args.operator ?? "==");
++		const compareNull = (op === "==" || op === "!=") && value === null;
++		const out = [];
++		let resultMarker = null;
++		for (const item of arr) {
++			if (isMarker(item)) {
++				resultMarker = markerOf(resultMarker, item);
++				continue;
++			}
++			const raw = field ? resolveField(item, field) : item;
++			if (isMarker(raw)) {
++				resultMarker = markerOf(resultMarker, raw);
++				continue;
++			}
++			if (raw === void 0 || raw === null) {
++				if (compareNull) {
++					if (op === "==") out.push(item);
++					continue;
++				}
++				resultMarker = markerOf(resultMarker, __uiMissing);
++				continue;
++			}
++			let keep;
++			switch (op) {
++				case "==":
++					keep = raw == value;
++					break;
++				case "!=":
++					keep = raw != value;
++					break;
++				case ">":
++					keep = toNumber(raw) > toNumber(value);
++					break;
++				case "<":
++					keep = toNumber(raw) < toNumber(value);
++					break;
++				case ">=":
++					keep = toNumber(raw) >= toNumber(value);
++					break;
++				case "<=":
++					keep = toNumber(raw) <= toNumber(value);
++					break;
++				case "contains":
++					keep = String(raw ?? "").includes(String(value ?? ""));
++					break;
++				default:
++					keep = false;
++			}
++			if (keep) out.push(item);
++		}
++		if (resultMarker) return resultMarker;
++		return out;
++	}
++	if (isMarker(args.direction)) return args.direction;
++	let resultMarker = null;
++	for (const item of arr) {
++		if (isMarker(item)) {
++			resultMarker = markerOf(resultMarker, item);
++			continue;
++		}
++		const raw = field ? resolveField(item, field) : item;
++		if (isMarker(raw)) {
++			resultMarker = markerOf(resultMarker, raw);
++			continue;
++		}
++		if (raw === void 0 || raw === null) resultMarker = markerOf(resultMarker, __uiMissing);
++	}
++	if (resultMarker) return resultMarker;
++	return builtin.fn(args);
++}
++function __uiEvaluateBuiltin(name, args, builtin) {
++	if (name === "Count") {
++		const value = args.array;
++		if (isMarker(value)) return value;
++		if (Array.isArray(value)) return value.length;
++		return builtin.fn(args);
++	}
++	if (name === "Filter" || name === "Sort") return __uiEvaluateSortFilter(name, args, builtin);
++	const marker = markerIn(args);
++	if (marker) return marker;
++	return builtin.fn(args);
++}
+ /**
+ * Evaluate an AST node to a runtime value.
+ */
+@@ -1824,17 +2077,25 @@ function evaluate(node, context, schemaCtx) {
+ 		case "StateRef": return context.extraScope?.[node.n] ?? context.getState(node.n);
+ 		case "Ref":
+ 		case "RuntimeRef": return context.resolveRef(node.n);
+-		case "Arr": return node.els.map((el) => evaluate(el, context));
++		case "Arr": return node.els.flatMap((el) => {
++			const value = evaluate(el, context);
++			return el.k === "Comp" && el.name === "Each" && Array.isArray(value) ? value : [value];
++		});
+ 		case "Obj": return Object.fromEntries(node.entries.map(([k, v]) => [k, evaluate(v, context)]));
+ 		case "Comp": {
+ 			const builtin = BUILTINS[node.name];
+ 			if (builtin) {
+ 				if (builtin.lazy) return evaluateLazyBuiltin(node.name, node.args, context, schemaCtx);
+-				return builtin.fn(evaluateArgs(node, context));
++				return __uiEvaluateBuiltin(node.name, evaluateArgs(node, context), builtin);
+ 			}
+ 			if (isStep(node.name)) return evaluateActionCall(node, context);
+ 			const fns = context.functions;
+-			if (fns && Object.prototype.hasOwnProperty.call(fns, node.name)) return callFunction(node.name, fns[node.name], node, context);
++			if (fns && Object.prototype.hasOwnProperty.call(fns, node.name)) {
++				const args = evaluateArgs(node, context);
++				const marker = markerIn(args);
++				if (marker) return marker;
++				return callFunction(node.name, fns[node.name], node, context);
++			}
+ 			const acts = context.actions;
+ 			if (acts && Object.prototype.hasOwnProperty.call(acts, node.name)) {
+ 				const def = acts[node.name];
+@@ -1886,14 +2147,29 @@ function evaluate(node, context, schemaCtx) {
+ 		case "BinOp": {
+ 			if (node.op === "&&") {
+ 				const left = evaluate(node.left, context);
++				if (isMarker(left)) return left;
+ 				return left ? evaluate(node.right, context) : left;
+ 			}
+ 			if (node.op === "||") {
+ 				const left = evaluate(node.left, context);
++				if (left === __uiPending) return left;
++				if (left === __uiMissing) return evaluate(node.right, context);
+ 				return left ? left : evaluate(node.right, context);
+ 			}
+ 			const left = evaluate(node.left, context);
+ 			const right = evaluate(node.right, context);
++			if (node.op === "==" || node.op === "!=") {
++				const leftNull = node.left.k === "Null";
++				const rightNull = node.right.k === "Null";
++				if (leftNull || rightNull) {
++					if (left === __uiPending || right === __uiPending) return __uiPending;
++					const other = leftNull ? right : left;
++					const isNull = other === null || other === __uiMissing;
++					return node.op === "==" ? isNull : !isNull;
++				}
++			}
++			const marker = markerOf(left, right);
++			if (marker) return marker;
+ 			switch (node.op) {
+ 				case "+":
+ 					if (typeof left === "string" || typeof right === "string") return String(left ?? "") + String(right ?? "");
+@@ -1911,27 +2187,51 @@ function evaluate(node, context, schemaCtx) {
+ 				default: return null;
+ 			}
+ 		}
+-		case "UnaryOp":
+-			if (node.op === "!") return !evaluate(node.operand, context);
+-			if (node.op === "-") return -toNumber(evaluate(node.operand, context));
++		case "UnaryOp": {
++			const operand = evaluate(node.operand, context);
++			if (isMarker(operand)) return operand;
++			if (node.op === "!") return !operand;
++			if (node.op === "-") return -toNumber(operand);
+ 			return null;
+-		case "Ternary": return evaluate(node.cond, context) ? evaluate(node.then, context) : evaluate(node.else, context);
++		}
++		case "Ternary": {
++			const cond = evaluate(node.cond, context);
++			if (isMarker(cond)) return cond;
++			return cond ? evaluate(node.then, context) : evaluate(node.else, context);
++		}
+ 		case "Member": {
+ 			const obj = evaluate(node.obj, context);
+-			if (obj == null) return null;
++			if (isMarker(obj)) return obj;
++			if (obj == null) return __uiMissing;
+ 			if (Array.isArray(obj)) {
+ 				if (node.field === "length") return obj.length;
+-				return obj.map((item) => item?.[node.field] ?? null);
++				return obj.map((item) => {
++					if (isMarker(item)) return item;
++					if (item == null) return __uiMissing;
++					const value = item[node.field];
++					return value === void 0 || value === null ? __uiMissing : value;
++				});
+ 			}
+-			return obj[node.field];
++			if (typeof obj !== "object") return __uiMissing;
++			const value = obj[node.field];
++			return value === void 0 || value === null ? __uiMissing : value;
+ 		}
+ 		case "Index": {
+ 			const obj = evaluate(node.obj, context);
+ 			const idx = evaluate(node.index, context);
+-			if (obj == null || idx == null) return null;
+-			if (Array.isArray(obj)) return obj[toNumber(idx)];
+-			return obj[String(idx)];
++			const marker = markerOf(obj, idx);
++			if (marker) return marker;
++			if (obj == null || idx == null || typeof obj !== "object") return __uiMissing;
++			if (Array.isArray(obj)) {
++				const i = toNumber(idx);
++				if (!Number.isInteger(i) || i < 0 || i >= obj.length) return __uiMissing;
++				const value = obj[i];
++				return value === void 0 || value === null ? __uiMissing : value;
++			}
++			const value = obj[String(idx)];
++			return value === void 0 || value === null ? __uiMissing : value;
+ 		}
++		case "Marker": return node.v;
+ 		case "Assign": return {
+ 			__reactive: "assign",
+ 			target: node.target,
+@@ -1961,10 +2261,10 @@ function evaluateElementInline(el, context, schemaCtx) {
+ 		const propSchema = def?.props?.shape?.[key];
+ 		evaluated[key] = evaluatePropInline(value, context, schemaCtx, propSchema);
+ 	}
+-	return {
++	return __uiFinalizeElement({
+ 		...el,
+ 		props: evaluated
+-	};
++	}, schemaCtx.library);
+ }
+ /**
+ * Evaluate a single prop value with schema awareness.
+@@ -2094,7 +2394,10 @@ function substituteRef(node, varName, value) {
+ 				const subObj = substituteRef(node.obj, varName, value);
+ 				if (subObj.k === "Obj") {
+ 					const entry = subObj.entries.find(([k]) => k === node.field);
+-					if (entry) return entry[1];
++					if (entry) return entry[1].k === "Null" ? {
++						k: "Marker",
++						v: __uiMissing
++					} : entry[1];
+ 				}
+ 				return {
+ 					...node,
+@@ -2163,6 +2466,7 @@ function evaluateLazyBuiltin(name, args, context, schemaCtx) {
+ 	if (name === "Each") {
+ 		if (args.length < 3) return [];
+ 		const arr = evaluate(args[0], context);
++		if (isMarker(arr)) return arr;
+ 		if (!Array.isArray(arr)) return [];
+ 		const varName = args[1].k === "Ref" ? args[1].n : args[1].k === "Str" ? args[1].v : null;
+ 		if (!varName) return [];
+@@ -3611,17 +3915,24 @@ function evaluateElementProps(el, evalCtx) {
+ 			report(e instanceof Error ? e.message : String(e));
+ 		}
+ 	}
+-	return {
++	return __uiFinalizeElement({
+ 		...el,
+ 		props: evaluated
+-	};
++	}, evalCtx.library);
+ }
+ /** Evaluate `root`, or the component a runtime entry (`rootExpression`) picks; null if none. */
+ function evaluateRoot(result, evalCtx) {
+-	if (result.root) return evaluateElementProps(result.root, evalCtx);
++	if (result.root) {
++		const root = evaluateElementProps(result.root, evalCtx);
++		return isMarker(root) ? __uiDashElement() : root;
++	}
+ 	if (!result.rootExpression) return null;
+ 	const value = evaluate(result.rootExpression, evalCtx.ctx, { library: evalCtx.library });
+-	if (isElementNode(value)) return evaluateElementProps(value, evalCtx);
++	if (isMarker(value)) return __uiDashElement();
++	if (isElementNode(value)) {
++		const root = evaluateElementProps(value, evalCtx);
++		return isMarker(root) ? __uiDashElement() : root;
++	}
+ 	evalCtx.errors?.push({
+ 		source: "runtime",
+ 		code: "no-root",
+@@ -3981,9 +4292,9 @@ function createQueryManager(toolProvider) {
+ 	}
+ 	function getResult(statementId) {
+ 		const q = queries.get(statementId);
+-		if (!q) return null;
++		if (!q) return __uiPending;
+ 		const data = getData(statementId);
+-		return data !== void 0 ? data : q.defaults;
++		return data !== void 0 ? data : __uiPending;
+ 	}
+ 	function getCall(statementId) {
+ 		const q = queries.get(statementId);
