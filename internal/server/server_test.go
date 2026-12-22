@@ -137,8 +137,9 @@ func TestAPIMixedCaseIDsReachTheMux(t *testing.T) {
 // The shell comes from the built bundle. These fail when the bundle is missing
 // instead of falling back to some other page.
 // The recorder previews a take through <audio src="blob:...">. Media falls back to default-src
-// ('none') unless media-src allows it, so the header the shell really ships must name blob: and
-// nothing broader, with every other restriction intact.
+// ('none') unless media-src allows it, so the header the shell really ships must name blob: and,
+// for <video>/<audio src="/api/media?id=..."> and /api/assets audio, 'self'; nothing broader,
+// with every other restriction intact.
 func TestShellCSPAllowsBlobAudioPlaybackOnly(t *testing.T) {
 	h := New(nil, "").WithAssets(webui.FS()).Routes()
 	for _, p := range []string{"/", "/login"} {
@@ -149,8 +150,8 @@ func TestShellCSPAllowsBlobAudioPlaybackOnly(t *testing.T) {
 				dirs[f[0]] = f[1:]
 			}
 		}
-		if got := dirs["media-src"]; len(got) != 1 || got[0] != "blob:" {
-			t.Errorf("%s media-src = %v, want exactly [blob:]", p, got)
+		if got := dirs["media-src"]; len(got) != 2 || got[0] != "'self'" || got[1] != "blob:" {
+			t.Errorf("%s media-src = %v, want exactly ['self' blob:]", p, got)
 		}
 		if got := dirs["default-src"]; len(got) != 1 || got[0] != "'none'" {
 			t.Errorf("%s default-src = %v, must stay 'none'", p, got)
@@ -176,7 +177,7 @@ func TestRootServesTheBuiltBundle(t *testing.T) {
 		if rec.Header().Get("Cache-Control") != "no-store" {
 			t.Errorf("%s shell must not be cached", p)
 		}
-		wantCSP := "default-src 'none'; script-src 'self' https://static.cloudflareinsights.com; style-src 'self' " + openUIStyleHash + "; connect-src 'self' https://cloudflareinsights.com; img-src 'self' blob:; media-src blob:; font-src 'self'; frame-src 'self'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+		wantCSP := "default-src 'none'; script-src 'self' https://static.cloudflareinsights.com; style-src 'self' " + openUIStyleHash + "; connect-src 'self' https://cloudflareinsights.com; img-src 'self' blob:; media-src 'self' blob:; font-src 'self'; frame-src 'self'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 		if got := rec.Header().Get("Content-Security-Policy"); got != wantCSP {
 			t.Errorf("%s CSP = %q, want %q", p, got, wantCSP)
 		}

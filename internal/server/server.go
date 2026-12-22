@@ -309,7 +309,7 @@ const (
 
 // shellHeaders are the headers both shells carry: only our own bundle is allowed, and framing is refused.
 func shellHeaders(h http.Header) {
-	h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self' "+cloudflareBeaconScript+"; style-src 'self' "+openUIStyleHash+"; connect-src 'self' "+cloudflareBeaconConnect+"; img-src 'self' blob:; media-src blob:; font-src 'self'; frame-src 'self'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
+	h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self' "+cloudflareBeaconScript+"; style-src 'self' "+openUIStyleHash+"; connect-src 'self' "+cloudflareBeaconConnect+"; img-src 'self' blob:; media-src 'self' blob:; font-src 'self'; frame-src 'self'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
 	h.Set("Referrer-Policy", "no-referrer")
 }
 
