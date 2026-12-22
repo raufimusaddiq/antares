@@ -392,3 +392,186 @@ describe("the new OpenUI Renderer on the audit fixtures, without repair()", () =
     expect(create.mock.calls.some(([tag]) => String(tag).toLowerCase() === "style")).toBe(false);
   });
 });
+
+// Audit package C: a finished reply must not lose what the model wrote. The recovered
+// program is again an ordinary OpenUI program rendered by the native Renderer; only
+// genuinely incomplete material keeps a quiet disclosure with the original source.
+describe("recovering finished replies without losing content", () => {
+  const renderRecovered = (source: string, withReply = false) => {
+    const add = vi.fn();
+    const view = withReply
+      ? render(
+          <ReplyContext.Provider value={add}>
+            <RichBlock source={source} />
+          </ReplyContext.Provider>,
+        )
+      : render(<RichBlock source={source} />);
+    return {
+      ...view,
+      add,
+      block: view.container.querySelector(".ou-block"),
+      controls: [...view.container.querySelectorAll("button,input,select,textarea")].map(
+        (e) => e.getAttribute("aria-label") || e.textContent || e.getAttribute("name") || "",
+      ),
+    };
+  };
+  const inOrder = (text: string, parts: string[]) => {
+    let from = 0;
+    for (const p of parts) {
+      const at = text.indexOf(p, from);
+      expect(at, p + " in " + text).toBeGreaterThanOrEqual(from);
+      from = at + p.length;
+    }
+  };
+
+  it("hoists names assigned inside ListBlock, so items referenced elsewhere appear once in order", () => {
+    const source = 'root = Card([list, item1])\nlist = ListBlock([\n  item1 = ListItem("Alpha", "first")\n  item2 = ListItem("Beta", "second")\n])';
+    const { block, controls, unmount } = renderRecovered(source);
+    expect(block).not.toBeNull();
+    expect(block!.querySelector(".ou-note")).toBeNull();
+    const text = block!.textContent!;
+    inOrder(text, ["Alpha", "first", "Beta", "second"]);
+    expect(text.match(/Alpha/g)).toHaveLength(1);
+    expect(text.match(/Beta/g)).toHaveLength(1);
+    expect(controls).toEqual([]);
+    unmount();
+  });
+
+  it("keeps an item listed by a second list bound to the same unique definition", () => {
+    const source = 'root = Card([first, second])\nfirst = ListBlock([\n  item1 = ListItem("Alpha", "first"),\n  item2 = ListItem("Beta", "second")\n])\nsecond = ListBlock([item1, item2])';
+    const { block, unmount } = renderRecovered(source);
+    expect(block!.querySelector(".ou-note")).toBeNull();
+    const text = block!.textContent!;
+    inOrder(text, ["Alpha", "first", "Beta", "second"]);
+    expect(text.match(/Alpha/g)).toHaveLength(1);
+    expect(text.match(/Beta/g)).toHaveLength(1);
+    unmount();
+  });
+
+  it("flattens repeated wrappers in order with no warning", () => {
+    const source = 'root = Card([a, [b, [c]], d])\na = TextContent("alpha")\nb = TextContent("beta")\nc = TextContent("gamma")\nd = TextContent("delta")';
+    const { block, controls, unmount } = renderRecovered(source);
+    expect(block!.querySelector(".ou-note")).toBeNull();
+    inOrder(block!.textContent!, ["alpha", "beta", "gamma", "delta"]);
+    expect(controls).toEqual([]);
+    unmount();
+  });
+
+  it("places an unreferenced list after the InlineHeader that introduces it", () => {
+    const source = 'root = Card([head])\nhead = InlineHeader("Plan", "Steps")\nitems = ListBlock([item1, item2])\nitem1 = ListItem("Alpha", "first")\nitem2 = ListItem("Beta", "second")';
+    const { block, controls, unmount } = renderRecovered(source);
+    expect(block!.querySelector(".ou-note")).toBeNull();
+    inOrder(block!.textContent!, ["Plan", "Steps", "Alpha", "first", "Beta", "second"]);
+    expect(controls).toEqual([]);
+    unmount();
+  });
+
+  it("recovers the valid statements after a missing Col closer", () => {
+    const source = 'root = Card([tbl, note])\ntbl = Table([\n  Col("Name", ["A", "B"],\n  Col("Count", [1, 2])\n])\nnote = TextContent("After")';
+    const { block, controls, unmount } = renderRecovered(source);
+    expect(block!.querySelector(".ou-note")).toBeNull();
+    const text = block!.textContent!;
+    for (const part of ["Name", "Count", "A", "1", "B", "2", "After"]) {
+      expect(text).toContain(part);
+    }
+    expect(block!.querySelector("table")).not.toBeNull();
+    expect(controls).toEqual([]);
+    unmount();
+  });
+
+  it("shows columns of different length and a scalar column as named native lists, not guessed rows", () => {
+    const source = 'root = Card([tbl])\ntbl = Table([Col("Name", ["A", "B"]), Col("Count", [1]), Col("Total", 5)])';
+    const { block, controls, unmount } = renderRecovered(source);
+    expect(block!.querySelector(".ou-note")).toBeNull();
+    const text = block!.textContent!;
+    inOrder(text, ["Name", "A", "B", "Count", "1", "Total", "5"]);
+    expect(block!.querySelector("table")).toBeNull();
+    expect(block!.textContent!.match(/Name/g)).toHaveLength(1);
+    expect(controls).toEqual([]);
+    unmount();
+  });
+
+  it("accepts named arguments in positional calls without losing the variant or header", () => {
+    const source = 'root = Card([list, facts])\nlist = ListBlock([item1], variant: "number")\nitem1 = ListItem("One", "first")\nfacts = EntityList([{left: "A", right: "1"}], header: {left: "K", right: "V"})';
+    const { block, controls, unmount } = renderRecovered(source);
+    expect(block!.querySelector(".ou-note")).toBeNull();
+    inOrder(block!.textContent!, ["One", "first", "K", "V", "A", "1"]);
+    expect(controls).toEqual([]);
+    unmount();
+  });
+
+  it("keeps reachable buttons when one has an invalid optional style, and shows nothing invalid", () => {
+    const source = 'root = Card([b])\nb = Buttons([Button("One", @ToAssistant("one"), "primary", "submit"), Button("Two", @ToAssistant("two"), "secondary")])';
+    const { block, controls, add, unmount } = renderRecovered(source, true);
+    expect(block!.querySelector(".ou-note")).toBeNull();
+    expect(controls).toEqual(["One", "Two"]);
+    fireEvent.click(screen.getByRole("button", { name: "One" }));
+    expect(add).toHaveBeenCalledWith("one");
+    unmount();
+  });
+
+  it("preserves a malformed form's question and field labels as inert text, never as controls", () => {
+    const source = 'root = Card([form])\nform = Form("ask", [Button("Send", @ToAssistant("sent"))], [fc])\nfc = FormControl("Name", Input("name", "Your name"))';
+    const { block, controls, unmount } = renderRecovered(source);
+    expect(block!.querySelector(".ou-note")).toBeNull();
+    const text = block!.textContent!;
+    expect(text).toContain("ask");
+    expect(text).toContain("Name");
+    expect(text).toContain("Your name");
+    expect(controls).toEqual([]);
+    expect(block!.querySelector("form")).toBeNull();
+    expect(block!.querySelector("a")).toBeNull();
+    unmount();
+  });
+
+  it("removes empty suggestion items and suppresses an empty suggestion block", () => {
+    const mixed = 'root = Card([TextContent("hi"), follow])\nfollow = FollowUpBlock([null, FollowUpItem("More"), null, FollowUpItem("")])';
+    const first = renderRecovered(mixed, true);
+    expect(first.block!.querySelector(".ou-note")).toBeNull();
+    expect(first.controls).toEqual(["More"]);
+    fireEvent.click(screen.getByRole("button", { name: "More" }));
+    expect(first.add).toHaveBeenCalledWith("More");
+    first.unmount();
+    const empty = 'root = Card([TextContent("hi"), follow])\nfollow = FollowUpBlock([null, FollowUpItem("  ")])';
+    const second = renderRecovered(empty, true);
+    expect(second.block!.querySelector(".ou-note")).toBeNull();
+    expect(second.controls).toEqual([]);
+    expect(second.block!.textContent).toBe("hi");
+    second.unmount();
+  });
+
+  it("keeps a genuinely cut-off reply readable with one quiet Partial reply disclosure and the original", () => {
+    const source = 'root = Card([a, b])\na = TextContent("first")\nb = TextContent("cut of';
+    const { block, controls, unmount } = renderRecovered(source);
+    expect(block).not.toBeNull();
+    const notes = block!.querySelectorAll(".ou-note");
+    expect(notes).toHaveLength(1);
+    expect(notes[0].querySelector("summary")!.textContent).toContain("Partial reply");
+    expect(notes[0].querySelector("code")!.textContent).toBe(source);
+    expect(block!.textContent).toContain("first");
+    expect(block!.textContent).toContain("cut of");
+    expect(controls).toEqual([]);
+    unmount();
+  });
+
+  it("shows an unreachable command only as inert text and never as a control", () => {
+    const source = 'root = Card([TextContent("Answer")])\nlost = Button("Delete account", @ToAssistant("delete"), "primary", "destructive")';
+    const { block, controls, unmount } = renderRecovered(source, true);
+    expect(block!.querySelector(".ou-note")).toBeNull();
+    expect(block!.textContent).toContain("Answer");
+    expect(block!.textContent).toContain("Delete account");
+    expect(controls).toEqual([]);
+    unmount();
+  });
+
+  it("recovers without changing CodeBlock strings", () => {
+    const source = 'root = Card([intro, cb, list])\nintro = TextContent("Intro")\ncb = CodeBlock("js", "const s = \\"a  b\\\\n\\"; // {x: 1}")\nlist = ListBlock([\n  item1 = ListItem("Alpha", "first")\n])';
+    const { block, unmount } = renderRecovered(source);
+    expect(block!.querySelector(".ou-note")).toBeNull();
+    expect(block!.textContent).toContain("Intro");
+    expect(block!.textContent).toContain("Alpha");
+    const code = block!.querySelector(".openui-code-block-syntax-highlighter code, pre code");
+    expect(code?.textContent).toContain('const s = "a  b\\n"; // {x: 1}');
+    unmount();
+  });
+});

@@ -139,6 +139,11 @@ export function attachSources(source: string, lib: GateLibrary = openuiChatLibra
 // repaired program is shown as if it had been written right; what cannot be repaired is named by check(). A reply that
 // is really cut off is left alone: its missing parts were never written.
 export function repair(source: string, lib: GateLibrary = openuiChatLibrary): { program: string } {
+  return { program: recover(source, lib).program };
+}
+
+// Kept below as the original stepwise structural helpers recover() builds on.
+function legacyRepair(source: string, lib: GateLibrary = openuiChatLibrary): string {
   let program = attachSources(source, lib);
   const p = parserFor(lib);
   const read = (src: string) => {
@@ -167,7 +172,7 @@ export function repair(source: string, lib: GateLibrary = openuiChatLibrary): { 
       if (r && r.m.errors.length < best.m.errors.length && r.n <= best.n) [best, program] = [r, fixedText];
     }
   }
-  if (!best || best.n === 0 || best.m.incomplete) return { program };
+  if (!best || best.n === 0 || best.m.incomplete) return program;
   const step = (next: string | null) => {
     const r = next === null ? null : read(next);
     if (r && best && r.n < best.n && r.m.errors.length <= best.m.errors.length) [best, program] = [r, next!];
@@ -181,8 +186,11 @@ export function repair(source: string, lib: GateLibrary = openuiChatLibrary): { 
   const sources = outermost(program, best.m.orphaned).filter(isSource);
   if (sources.length > 0) step(addSources(program, sources));
   const left = outermost(program, best.m.orphaned).filter((n) => !isSource(n));
-  if (left.length > 0) step(placeInRoot(program, left));
-  return { program };
+  if (left.length > 0) {
+    const placed = placeInRoot(sanitizeOrphanStatements(program, left, lib), left);
+    if (placed) step(placed);
+  }
+  return program;
 }
 
 // The parser reports a list written where one child is expected as `... but got array` and leaves the whole list out.
@@ -496,3 +504,1275 @@ export function check(source: string, partial = false, lib: GateLibrary = openui
   if (bad) return { ok: false, reason: bad };
   return degraded ? { ok: true, degraded } : { ok: true };
 }
+
+
+// ---------------------------------------------------------------------------
+// Finished-reply recovery (audit package C). Structural repair happens on the
+// source text; the result is still an ordinary OpenUI program for the native
+// Renderer. Every accepted candidate passes the same safety gate and may not
+// drop visible content, remap sources or activate a previously unreachable
+// control or link.
+
+export type RecoveryOutcome = "clean" | "recovered" | "partial" | "rejected";
+
+export interface RecoveryDiagnostic {
+  code: string;
+  message: string;
+  component?: string;
+  path?: string;
+  statementId?: string;
+}
+
+export interface Recovery {
+  ok: boolean;
+  program: string;
+  root: unknown;
+  diagnostics: RecoveryDiagnostic[];
+  outcome: RecoveryOutcome;
+  verdict: Verdict;
+  degraded?: string;
+  reason?: string;
+  fallback: string;
+}
+
+interface Seg {
+  start: number;
+  end: number;
+  text: string;
+}
+
+interface TopStmt extends Seg {
+  name: string;
+  rawStart: number;
+  lineEnd: number;
+}
+
+const CONTROL_COMPONENTS = new Set([
+  "Button", "Buttons", "Form", "FormControl", "Input", "TextArea", "Select", "SelectItem", "DatePicker", "Slider",
+  "CheckBoxGroup", "CheckBoxItem", "RadioGroup", "RadioItem", "SwitchGroup", "SwitchItem", "Chips", "ChipItem",
+  "OptionCards", "OptionCard", "IconButton", "EditableTable", "FollowUpBlock", "FollowUpItem", "Tabs", "TabItem",
+  "Accordion", "AccordionItem", "Carousel", "ListItem",
+]);
+const CONSUMED_CONTROL = new Set([
+  "FormControl", "Input", "TextArea", "Select", "SelectItem", "Button", "Buttons", "Form", "OptionCards", "OptionCard",
+  "Chips", "ChipItem", "CheckBoxGroup", "CheckBoxItem", "RadioGroup", "RadioItem", "SwitchGroup", "SwitchItem",
+  "DatePicker", "Slider",
+]);
+const HEADINGS = new Set(["CardHeader", "InlineHeader"]);
+const LIST_LIKE = new Set(["ListBlock", "FollowUpBlock", "Buttons"]);
+
+export function recover(source: string, lib: GateLibrary = openuiChatLibrary): Recovery {
+  const original = source;
+  const parser = parserFor(lib);
+  const parse = (src: string): any => {
+    try {
+      return parser.parse(src);
+    } catch {
+      return null;
+    }
+  };
+  const diagnosticsOf = (r: any): RecoveryDiagnostic[] =>
+    (r?.meta?.errors ?? []).map((e: any) => ({
+      code: String(e.code ?? "parse"),
+      message: String(e.message ?? ""),
+      component: e.component,
+      path: e.path,
+      statementId: e.statementId,
+    }));
+  const before = parse(original);
+  const beforeVerdict = check(original, false, lib);
+  const diagnostics = diagnosticsOf(before);
+  const recoverable = beforeVerdict.ok || /^invalid: (missing-required|null-required)$/.test(beforeVerdict.reason);
+  if (!recoverable) {
+    return {
+      ok: false,
+      program: original,
+      root: before?.root ?? null,
+      diagnostics,
+      outcome: "rejected",
+      verdict: beforeVerdict,
+      reason: beforeVerdict.reason,
+      fallback: "",
+    };
+  }
+  let program = original;
+  const seen = new Set<string>([program]);
+  for (let pass = 0; pass < 12; pass++) {
+    let next = program;
+    next = attachSources(next, lib);
+    next = fixNamedArguments(next, lib);
+    next = repairTextVariant(next);
+    next = repairMissingClosers(next);
+    next = recoverForms(next, lib);
+    next = hoistInnerAssignments(next);
+    next = cleanEmptyControls(next);
+    for (let inner = 0; inner < 32; inner++) {
+      const repaired = legacyRepair(next, lib);
+      if (repaired === next) break;
+      next = repaired;
+    }
+    next = recoverTables(next, lib);
+    next = cleanupRoot(next, lib);
+    if (next === program || seen.has(next)) break;
+    seen.add(next);
+    program = next;
+  }
+  const after = parse(program);
+  const verdict = check(program, false, lib);
+  if (!verdict.ok || !after?.root) {
+    return {
+      ok: false,
+      program,
+      root: after?.root ?? null,
+      diagnostics,
+      outcome: "rejected",
+      verdict,
+      reason: verdict.ok ? "no readable content" : verdict.reason,
+      fallback: "",
+    };
+  }
+  const reason = structuralReason(program, after.meta);
+  const beforeStrings = collectVisible(before?.root);
+  const afterStrings = collectVisible(after.root);
+  const sourceMappingOk = sourcesPreserved(before?.root, after.root);
+  const contentOk = multisetContains(afterStrings, beforeStrings);
+  const beforeCodes = new Set<string>((before?.meta?.errors ?? []).map((e: any) => String(e.code)));
+  const newError = (after.meta.errors ?? []).some((e: any) => !beforeCodes.has(String(e.code)));
+  const interactiveOk = multisetContains(collectInteractive(before?.root), collectInteractive(after.root));
+  const hasBody = afterStrings.length > 0;
+  if (!contentOk || !sourceMappingOk || newError || !interactiveOk || !hasBody) {
+    return {
+      ok: false,
+      program,
+      root: after.root,
+      diagnostics,
+      outcome: "rejected",
+      verdict,
+      reason: !contentOk
+        ? "repair would drop written content"
+        : !sourceMappingOk
+          ? "repair would change sources"
+          : newError
+            ? "repair introduced a new structure error"
+            : !interactiveOk
+              ? "repair would activate an unreachable control or link"
+              : "no readable content",
+      fallback: "",
+    };
+  }
+  const outcome: RecoveryOutcome = reason ? "partial" : program !== original ? "recovered" : "clean";
+  return {
+    ok: true,
+    program,
+    root: after.root,
+    diagnostics,
+    outcome,
+    verdict: reason ? { ok: true, degraded: reason } : { ok: true },
+    degraded: reason,
+    fallback: afterStrings.join("\n"),
+  };
+}
+
+export const finish = recover;
+
+function structuralReason(_program: string, meta: any): string | undefined {
+  if (meta.incomplete) return "the reply was cut off";
+  if (meta.unresolved.length > 0) return "it refers to a part that was never written";
+  if (meta.orphaned.length > 0) return "a part was not placed in the card";
+  return undefined;
+}
+
+function skipString(src: string, i: number): number {
+  const q = src[i];
+  let j = i + 1;
+  while (j < src.length) {
+    if (src[j] === "\\") {
+      j += 2;
+      continue;
+    }
+    if (src[j] === q) return j;
+    j++;
+  }
+  return src.length - 1;
+}
+
+const PAIR: Record<string, string> = { "(": ")", "[": "]", "{": "}" };
+const CLOSERS = new Set([")", "]", "}"]);
+
+function matchBracket(src: string, open: number): number {
+  if (!(src[open] in PAIR)) return -1;
+  const stack: string[] = [];
+  for (let i = open; i < src.length; i++) {
+    const c = src[i];
+    if (c === '"' || c === "'") {
+      i = skipString(src, i);
+      continue;
+    }
+    if (c in PAIR) stack.push(PAIR[c]);
+    else if (CLOSERS.has(c)) {
+      if (c === stack[stack.length - 1]) {
+        stack.pop();
+        if (stack.length === 0) return i;
+      }
+    }
+  }
+  return -1;
+}
+
+function splitTop(src: string, start: number, end: number): Seg[] {
+  const out: Seg[] = [];
+  let depth = 0;
+  let segStart = start;
+  const push = (a: number, b: number) => {
+    let s = a;
+    let e = b;
+    while (s < e && /\s/.test(src[s])) s++;
+    while (e > s && /\s/.test(src[e - 1])) e--;
+    if (e > s) out.push({ start: s, end: e, text: src.slice(s, e) });
+  };
+  for (let i = start; i < end; i++) {
+    const c = src[i];
+    if (c === '"' || c === "'") {
+      i = Math.min(skipString(src, i), end - 1);
+      continue;
+    }
+    if (c in PAIR) depth++;
+    else if (CLOSERS.has(c)) depth = Math.max(0, depth - 1);
+    else if (depth === 0 && (c === "," || c === "\n")) {
+      push(segStart, i);
+      segStart = i + 1;
+    }
+  }
+  push(segStart, end);
+  return out;
+}
+
+function findCalls(src: string, names?: Set<string>): Array<{ name: string; start: number; open: number; end: number }> {
+  const calls: Array<{ name: string; start: number; open: number; end: number }> = [];
+  for (let i = 0; i < src.length; ) {
+    const c = src[i];
+    if (c === '"' || c === "'") {
+      i = skipString(src, i) + 1;
+      continue;
+    }
+    const prev = i > 0 ? src[i - 1] : "";
+    if (/[A-Za-z_]/.test(c) && (i === 0 || !/[A-Za-z0-9_$.@"']/.test(prev))) {
+      let j = i + 1;
+      while (j < src.length && /[A-Za-z0-9_]/.test(src[j])) j++;
+      const name = src.slice(i, j);
+      let k = j;
+      while (k < src.length && /\s/.test(src[k])) k++;
+      if (src[k] === "(" && (!names || names.has(name))) {
+        const close = matchBracket(src, k);
+        if (close >= 0) calls.push({ name, start: i, open: k, end: close });
+      }
+      i = j;
+      continue;
+    }
+    i++;
+  }
+  return calls;
+}
+
+function blankRange(chars: string[], from: number, to: number) {
+  for (let i = Math.max(0, from); i < Math.min(chars.length, to); i++) if (chars[i] !== "\n") chars[i] = " ";
+}
+
+function blankedSource(src: string, ranges: Array<[number, number]> = []): string {
+  const chars = src.split("");
+  for (let i = 0; i < src.length; i++) {
+    const c = src[i];
+    if (c === '"' || c === "'") {
+      const e = skipString(src, i);
+      blankRange(chars, i, e + 1);
+      i = e;
+    }
+  }
+  for (const [a, b] of ranges) blankRange(chars, a, b);
+  return chars.join("");
+}
+
+function countName(src: string, name: string, ranges: Array<[number, number]> = []): number {
+  const code = blankedSource(src, ranges);
+  return code.match(new RegExp("\\b" + name + "\\b", "g"))?.length ?? 0;
+}
+
+function topStatements(src: string): TopStmt[] {
+  const out: TopStmt[] = [];
+  const push = (rawStart: number, rawEnd: number) => {
+    let a = rawStart;
+    let b = rawEnd;
+    while (a < b && /\s/.test(src[a])) a++;
+    while (b > a && /\s/.test(src[b - 1])) b--;
+    if (b <= a) return;
+    const text = src.slice(a, b);
+    const m = /^([A-Za-z_]\w*)\s*=/.exec(text);
+    if (!m) return;
+    out.push({ name: m[1], start: a, end: b, text, rawStart, lineEnd: Math.min(src.length, rawEnd + 1) });
+  };
+  const stack: string[] = [];
+  let start = 0;
+  for (let i = 0; i < src.length; i++) {
+    const c = src[i];
+    if (c === '"' || c === "'") {
+      i = skipString(src, i);
+      continue;
+    }
+    if (c in PAIR) stack.push(c);
+    else if (CLOSERS.has(c)) stack.pop();
+    else if (c === "\n" && stack.length === 0) {
+      push(start, i);
+      start = i + 1;
+    }
+  }
+  push(start, src.length);
+  return out;
+}
+
+function rhsOf(text: string): string {
+  const eq = text.indexOf("=");
+  return eq < 0 ? "" : text.slice(eq + 1).trim();
+}
+
+function stringLiteral(text: string): string | null {
+  const t = text.trim();
+  if (t.length >= 2 && t[0] === '"' && t[t.length - 1] === '"') {
+    try {
+      return JSON.parse(t);
+    } catch {
+      return null;
+    }
+  }
+  if (t.length >= 2 && t[0] === "'" && t[t.length - 1] === "'") {
+    let out = "";
+    for (let i = 1; i < t.length - 1; i++) {
+      const c = t[i];
+      if (c === "\\" && i + 1 < t.length - 1) {
+        const n = t[++i];
+        out += n === "n" ? "\n" : n === "t" ? "\t" : n === "r" ? "\r" : n;
+      } else out += c;
+    }
+    return out;
+  }
+  return null;
+}
+
+const propOrderCache = new WeakMap<object, Map<string, string[]>>();
+function propertyOrder(lib: GateLibrary): Map<string, string[]> {
+  let cached = propOrderCache.get(lib);
+  if (cached) return cached;
+  cached = new Map();
+  try {
+    const schema = lib.toJSONSchema() as any;
+    const defs = schema.$defs ?? schema.definitions ?? {};
+    for (const name of Object.keys(lib.components)) {
+      const d = defs[name];
+      if (d?.properties) cached.set(name, Object.keys(d.properties));
+    }
+  } catch {
+    // ignore
+  }
+  propOrderCache.set(lib, cached);
+  return cached;
+}
+
+function fixNamedArguments(source: string, lib: GateLibrary): string {
+  let src = source;
+  const order = propertyOrder(lib);
+  const names = new Set(order.keys());
+  for (let pass = 0; pass < 80; pass++) {
+    let changed = false;
+    for (const call of findCalls(src, names)) {
+      const props = order.get(call.name)!;
+      const segs = splitTop(src, call.open + 1, call.end);
+      const positional: string[] = [];
+      const named = new Map<string, string>();
+      let hasNamed = false;
+      let bad = false;
+      for (const seg of segs) {
+        const m = /^([A-Za-z_]\w*)\s*:\s*([\s\S]+)$/.exec(seg.text);
+        if (m) {
+          if (!props.includes(m[1]) || named.has(m[1])) {
+            bad = true;
+            break;
+          }
+          named.set(m[1], m[2].trim());
+          hasNamed = true;
+        } else positional.push(seg.text);
+      }
+      if (!hasNamed || bad) continue;
+      const slots: Array<string | undefined> = Array(props.length).fill(undefined);
+      let conflict = false;
+      positional.forEach((v, i) => {
+        if (i >= props.length || slots[i] !== undefined) conflict = true;
+        else slots[i] = v;
+      });
+      for (const [k, v] of named) {
+        const i = props.indexOf(k);
+        if (i < 0 || slots[i] !== undefined) conflict = true;
+        else slots[i] = v;
+      }
+      if (conflict) continue;
+      let last = slots.length - 1;
+      while (last >= 0 && slots[last] === undefined) last--;
+      const args = slots.slice(0, last + 1).map((v) => (v === undefined ? "null" : v));
+      const replacement = call.name + "(" + args.join(", ") + ")";
+      src = src.slice(0, call.start) + replacement + src.slice(call.end + 1);
+      changed = true;
+      break;
+    }
+    if (!changed) break;
+  }
+  return src;
+}
+
+interface InnerDef {
+  name: string;
+  nameStart: number;
+  end: number;
+  rhs: string;
+}
+
+function findInnerDefs(src: string): InnerDef[] {
+  const defs: InnerDef[] = [];
+  const stack: string[] = [];
+  for (let i = 0; i < src.length; ) {
+    const c = src[i];
+    if (c === '"' || c === "'") {
+      i = skipString(src, i) + 1;
+      continue;
+    }
+    if (c in PAIR) {
+      stack.push(c);
+      i++;
+      continue;
+    }
+    if (CLOSERS.has(c)) {
+      stack.pop();
+      i++;
+      continue;
+    }
+    if (stack.length > 0 && /[A-Za-z_]/.test(c) && (i === 0 || !/[A-Za-z0-9_$.]/.test(src[i - 1]))) {
+      const m = /^([A-Za-z_]\w*)[ \t]*=[ \t]*(?=[A-Z][A-Za-z0-9_]*[ \t]*\()/.exec(src.slice(i));
+      if (m) {
+        const name = m[1];
+        const rhsStart = i + m[0].length;
+        const paren = src.indexOf("(", rhsStart);
+        const close = matchBracket(src, paren);
+        if (close >= 0) {
+          defs.push({ name, nameStart: i, end: close + 1, rhs: src.slice(rhsStart, close + 1) });
+          i = close + 1;
+          continue;
+        }
+      }
+      let j = i + 1;
+      while (j < src.length && /[A-Za-z0-9_]/.test(src[j])) j++;
+      i = j;
+      continue;
+    }
+    i++;
+  }
+  return defs;
+}
+
+function hoistInnerAssignments(source: string): string {
+  const defs = findInnerDefs(source);
+  if (defs.length === 0) return source;
+  const stmts = topStatements(source);
+  const topNames = new Set(stmts.map((s) => s.name));
+  const byName = new Map<string, InnerDef[]>();
+  for (const d of defs) {
+    const list = byName.get(d.name) ?? [];
+    list.push(d);
+    byName.set(d.name, list);
+  }
+  const replacements: Array<{ start: number; end: number; text: string }> = [];
+  const appended: string[] = [];
+  for (const [name, list] of byName) {
+    const same = list.every((d) => d.rhs.trim() === list[0].rhs.trim());
+    const occurrences = countName(
+      source,
+      name,
+      list.map((d) => [d.nameStart, d.nameStart + d.name.length] as [number, number]),
+    );
+    let useRef = false;
+    if (same) {
+      if (topNames.has(name)) {
+        const existing = stmts.find((s) => s.name === name)!;
+        useRef = rhsOf(existing.text) === list[0].rhs.trim();
+      } else if (occurrences > 0) {
+        useRef = true;
+        appended.push(name + " = " + list[0].rhs.trim());
+      }
+    }
+    for (const d of list) {
+      replacements.push({ start: d.nameStart, end: d.end, text: useRef ? name : d.rhs.trim() });
+    }
+  }
+  replacements.sort((a, b) => b.start - a.start);
+  let out = source;
+  for (const r of replacements) out = out.slice(0, r.start) + r.text + out.slice(r.end);
+  if (appended.length > 0) out = out.replace(/\s*$/, "") + "\n\n" + appended.join("\n") + "\n";
+  return out;
+}
+
+interface LeadingCall {
+  name: string;
+  args: string[];
+  open: number;
+  close: number;
+}
+
+function leadingCall(text: string, expected?: string): LeadingCall | null {
+  const m = /^\s*([A-Z][A-Za-z0-9_]*)\s*\(/.exec(text);
+  if (!m) return null;
+  if (expected && m[1] !== expected) return null;
+  const open = text.indexOf("(", m.index);
+  const close = matchBracket(text, open);
+  if (close < 0) return null;
+  const args = splitTop(text, open + 1, close).map((s) => s.text);
+  return { name: m[1], args, open, close };
+}
+
+function resolvesToCall(src: string, expr: string, expected: string): boolean {
+  const t = expr.trim();
+  if (leadingCall(t, expected)) return true;
+  if (/^[A-Za-z_]\w*$/.test(t)) {
+    const st = topStatements(src).find((s) => s.name === t);
+    return !!st && !!leadingCall(rhsOf(st.text), expected);
+  }
+  return false;
+}
+
+function inertMarkdown(text: string): string {
+  return text
+    .replace(/\[/g, "\\[")
+    .replace(/\]/g, "\\]")
+    .replace(/</g, "\\<")
+    .replace(/>/g, "\\>")
+    .replace(/https?:\/\//gi, (m) => m.replace(":", "\\:"))
+    .replace(/www\./gi, (m) => m.replace(".", "\\."));
+}
+
+function formText(source: string, args: string[], refs: Set<string>): string {
+  const question = args[0] ? stringLiteral(args[0]) : null;
+  const stmts = new Map(topStatements(source).map((s) => [s.name, s] as const));
+  const lines: string[] = [];
+  if (question !== null && question.trim()) lines.push(question.trim());
+  const fieldsExpr = args[2] ?? "";
+  const list = (() => {
+    const t = fieldsExpr.trim();
+    if (t.startsWith("[")) {
+      const close = matchBracket(t, 0);
+      if (close > 0) return splitTop(t, 1, close).map((s) => s.text);
+      return [];
+    }
+    if (/^[A-Za-z_]\w*$/.test(t) && stmts.has(t)) {
+      refs.add(t);
+      const rhs = rhsOf(stmts.get(t)!.text);
+      if (rhs.startsWith("[")) {
+        const close = matchBracket(rhs, 0);
+        if (close > 0) return splitTop(rhs, 1, close).map((s) => s.text);
+      }
+    }
+    return [];
+  })();
+  for (const f of list) {
+    let expr = f.trim();
+    if (/^[A-Za-z_]\w*$/.test(expr) && stmts.has(expr)) {
+      refs.add(expr);
+      expr = rhsOf(stmts.get(expr)!.text);
+    }
+    const fc = leadingCall(expr, "FormControl");
+    if (!fc) continue;
+    const label = fc.args[0] ? stringLiteral(fc.args[0]) ?? "" : "";
+    const hint = fc.args[2] ? stringLiteral(fc.args[2]) ?? "" : "";
+    let inputExpr = (fc.args[1] ?? "").trim();
+    let placeholder = "";
+    if (/^[A-Za-z_]\w*$/.test(inputExpr) && stmts.has(inputExpr)) {
+      refs.add(inputExpr);
+      inputExpr = rhsOf(stmts.get(inputExpr)!.text);
+    }
+    const inp = leadingCall(inputExpr);
+    if (inp && (inp.name === "Input" || inp.name === "TextArea")) placeholder = inp.args[1] ? stringLiteral(inp.args[1]) ?? "" : "";
+    let line = label.trim();
+    if (line && placeholder.trim()) line += ": " + placeholder.trim();
+    else if (!line && placeholder.trim()) line = placeholder.trim();
+    if (hint.trim()) line = line ? line + " — " + hint.trim() : hint.trim();
+    if (line) lines.push(line);
+  }
+  return lines.join("\n\n");
+}
+
+function isMalformedForm(source: string, args: string[]): boolean {
+  if (!args[0] || stringLiteral(args[0]) === null) return true;
+  const buttons = args[1] ?? "";
+  if (!resolvesToCall(source, buttons, "Buttons")) return true;
+  const fields = (args[2] ?? "").trim();
+  if (!fields) return true;
+  if (fields.startsWith("[")) {
+    const close = matchBracket(fields, 0);
+    return close !== fields.length - 1;
+  }
+  if (/^[A-Za-z_]\w*$/.test(fields)) {
+    const st = topStatements(source).find((s) => s.name === fields);
+    if (!st) return true;
+    const rhs = rhsOf(st.text);
+    return !(rhs.startsWith("[") && matchBracket(rhs, 0) === rhs.length - 1);
+  }
+  return true;
+}
+
+function pruneConsumed(source: string, refs: Set<string>): string {
+  let src = source;
+  for (let pass = 0; pass < 20; pass++) {
+    let removed = false;
+    const stmts = topStatements(src);
+    for (const st of stmts) {
+      if (!refs.has(st.name)) continue;
+      const call = leadingCall(rhsOf(st.text));
+      if (!call || !CONSUMED_CONTROL.has(call.name)) continue;
+      if (countName(src, st.name, [[st.start, st.start + st.name.length]]) !== 0) continue;
+      src = src.slice(0, st.rawStart) + src.slice(st.lineEnd);
+      removed = true;
+      break;
+    }
+    if (!removed) break;
+  }
+  return src;
+}
+
+function recoverForms(source: string, _lib: GateLibrary): string {
+  let src = source;
+  for (let pass = 0; pass < 40; pass++) {
+    let changed = false;
+    for (const call of findCalls(src, new Set(["Form"]))) {
+      const args = splitTop(src, call.open + 1, call.end).map((s) => s.text);
+      if (!isMalformedForm(src, args)) continue;
+      const refs = new Set<string>();
+      const text = formText(src, args, refs);
+      if (!text.trim()) continue;
+      const replacement = "TextContent(" + JSON.stringify(inertMarkdown(text)) + ")";
+      src = src.slice(0, call.start) + replacement + src.slice(call.end + 1);
+      src = pruneConsumed(src, refs);
+      changed = true;
+      break;
+    }
+    if (!changed) break;
+  }
+  return src;
+}
+
+function componentArgArray(src: string, call: { open: number; end: number }): { open: number; close: number; segs: Seg[] } | null {
+  const args = splitTop(src, call.open + 1, call.end);
+  if (args.length === 0) return null;
+  const first = args[0];
+  const text = first.text.trim();
+  if (!text.startsWith("[")) return null;
+  const open = src.indexOf("[", first.start);
+  if (open < 0) return null;
+  const close = matchBracket(src, open);
+  if (close < 0 || close > call.end) return null;
+  return { open, close, segs: splitTop(src, open + 1, close) };
+}
+
+function callExprText(expr: string, stmts: Map<string, TopStmt>): string {
+  const t = expr.trim();
+  if (/^[A-Za-z_]\w*$/.test(t) && stmts.has(t)) return rhsOf(stmts.get(t)!.text);
+  return t;
+}
+
+function isEmptyListItem(expr: string, stmts: Map<string, TopStmt>, kind: string): boolean {
+  const t = expr.trim();
+  if (!t || t === "null") return true;
+  const expanded = callExprText(t, stmts);
+  const call = leadingCall(expanded);
+  if (!call) return false;
+  if (kind === "suggestions") {
+    if (call.name !== "FollowUpItem") return false;
+    const text = call.args[0] !== undefined ? stringLiteral(call.args[0]) : null;
+    return text !== null && text.trim() === "";
+  }
+  if (kind === "buttons") {
+    if (call.name !== "Button") return false;
+    const label = call.args[0] !== undefined ? stringLiteral(call.args[0]) : null;
+    return label !== null && label.trim() === "";
+  }
+  if (call.name === "ListItem") {
+    const title = call.args[0] !== undefined ? stringLiteral(call.args[0]) : "";
+    const subtitle = call.args[1] !== undefined ? stringLiteral(call.args[1]) : "";
+    return title !== null && subtitle !== null && String(title ?? "").trim() === "" && String(subtitle ?? "").trim() === "";
+  }
+  return false;
+}
+
+function removeCallExpression(src: string, call: { start: number; open: number; end: number }): string {
+  const stmts = topStatements(src);
+  for (const st of stmts) {
+    if (st.start <= call.start && st.end >= call.end) {
+      const eq = src.indexOf("=", st.start);
+      let r = eq + 1;
+      while (r < st.end && /\s/.test(src[r])) r++;
+      if (r === call.start && st.end === call.end + 1) {
+        return src.slice(0, call.start) + "null" + src.slice(call.end + 1);
+      }
+    }
+  }
+  const stack: Array<{ c: string; at: number }> = [];
+  for (let i = 0; i < call.start; i++) {
+    const c = src[i];
+    if (c === '"' || c === "'") {
+      i = skipString(src, i);
+      continue;
+    }
+    if (c in PAIR) stack.push({ c, at: i });
+    else if (CLOSERS.has(c)) stack.pop();
+  }
+  const top = stack[stack.length - 1];
+  if (top && top.c === "[") {
+    const close = matchBracket(src, top.at);
+    if (close > 0) {
+      const segs = splitTop(src, top.at + 1, close);
+      const seg = segs.find((s) => s.start === call.start && s.end === call.end + 1);
+      if (seg) {
+        const left = segs.filter((s) => s !== seg).map((s) => s.text).join(", ");
+        return src.slice(0, top.at + 1) + left + src.slice(close);
+      }
+    }
+  }
+  return src.slice(0, call.start) + "null" + src.slice(call.end + 1);
+}
+
+function cleanEmptyControls(source: string): string {
+  let src = source;
+  for (let pass = 0; pass < 80; pass++) {
+    let changed = false;
+    const stmts = new Map(topStatements(src).map((s) => [s.name, s] as const));
+    for (const call of findCalls(src, LIST_LIKE)) {
+      const kind = call.name === "FollowUpBlock" ? "suggestions" : call.name === "Buttons" ? "buttons" : "list";
+      const arr = componentArgArray(src, call);
+      if (!arr) {
+        const args = splitTop(src, call.open + 1, call.end);
+        if (args.length === 0 || (args.length === 1 && args[0].text.trim() === "[]")) {
+          src = removeCallExpression(src, call);
+          changed = true;
+          break;
+        }
+        continue;
+      }
+      const kept = arr.segs.filter((s) => !isEmptyListItem(s.text, stmts, kind));
+      if (kept.length === 0) {
+        src = removeCallExpression(src, call);
+        changed = true;
+        break;
+      }
+      if (kept.length !== arr.segs.length) {
+        src = src.slice(0, arr.open + 1) + kept.map((s) => s.text).join(", ") + src.slice(arr.close);
+        changed = true;
+        break;
+      }
+    }
+    if (!changed) break;
+  }
+  return src;
+}
+
+function cellText(raw: string): string {
+  const t = raw.trim();
+  const s = stringLiteral(t);
+  if (s !== null) return s;
+  if (t === "null") return "";
+  if (/^(true|false|-?\d+(?:\.\d+)?)$/.test(t)) return t;
+  const parts: string[] = [];
+  for (let i = 0; i < t.length; i++) {
+    const c = t[i];
+    if (c === '"' || c === "'") {
+      const e = skipString(t, i);
+      const lit = stringLiteral(t.slice(i, e + 1));
+      if (lit !== null) parts.push(lit);
+      i = e;
+    }
+  }
+  return parts.join(" ") || t;
+}
+
+function recoverTables(source: string, lib: GateLibrary): string {
+  if (!("SectionBlock" in lib.components) || !("SectionItem" in lib.components) || !("ListBlock" in lib.components) || !("ListItem" in lib.components)) return source;
+  let src = source;
+  for (let pass = 0; pass < 40; pass++) {
+    let changed = false;
+    for (const call of findCalls(src, new Set(["Table"]))) {
+      const args = splitTop(src, call.open + 1, call.end);
+      if (args.length === 0) continue;
+      const first = args[0];
+      if (!first.text.trim().startsWith("[")) continue;
+      const open = src.indexOf("[", first.start);
+      const close = matchBracket(src, open);
+      if (open < 0 || close < 0 || close > call.end) continue;
+      const cols = splitTop(src, open + 1, close);
+      if (cols.length === 0) continue;
+      const parsed: Array<{ label: string; values: string[]; array: boolean }> = [];
+      for (const col of cols) {
+        let expr = col.text.trim();
+        if (/^[A-Za-z_]\w*$/.test(expr)) {
+          const st = topStatements(src).find((s) => s.name === expr);
+          if (st) expr = rhsOf(st.text);
+        }
+        const c = leadingCall(expr, "Col");
+        if (!c || c.args.length < 2) {
+          parsed.length = 0;
+          break;
+        }
+        const labelLit = c.args[0] !== undefined ? stringLiteral(c.args[0]) : null;
+        const label = labelLit !== null ? labelLit : cellText(c.args[0] ?? "");
+        const dataExpr = (c.args[1] ?? "").trim();
+        let array = false;
+        let values: string[] = [];
+        if (dataExpr.startsWith("[")) {
+          const dclose = matchBracket(dataExpr, 0);
+          if (dclose === dataExpr.length - 1) {
+            array = true;
+            values = splitTop(dataExpr, 1, dclose).map((s) => cellText(s.text));
+          } else values = [cellText(dataExpr)];
+        } else values = [cellText(dataExpr)];
+        parsed.push({ label, values, array });
+      }
+      if (parsed.length === 0) continue;
+      const lengths = new Set(parsed.map((p) => p.values.length));
+      const ragged = parsed.some((p) => !p.array) || lengths.size > 1;
+      if (!ragged) continue;
+      const sections = parsed.map((col) => {
+        const content = col.values.length
+          ? "[ListBlock([" + col.values.map((v) => "ListItem(" + JSON.stringify(v) + ")").join(", ") + "])]"
+          : "[]";
+        return "SectionItem(" + JSON.stringify(col.label) + ", " + JSON.stringify(col.label) + ", " + content + ")";
+      });
+      const replacement = "SectionBlock([" + sections.join(", ") + "], false)";
+      src = src.slice(0, call.start) + replacement + src.slice(call.end + 1);
+      changed = true;
+      break;
+    }
+    if (!changed) break;
+  }
+  return src;
+}
+
+function rootChildrenArray(src: string): { arrOpen: number; arrClose: number; segs: Seg[] } | null {
+  const root = topStatements(src).find((s) => s.name === "root");
+  if (!root) return null;
+  const eq = src.indexOf("=", root.start);
+  let r = eq + 1;
+  while (r < root.end && /\s/.test(src[r])) r++;
+  const m = /^Card\s*\(/.exec(src.slice(r));
+  if (!m) return null;
+  const open = r + m[0].length - 1;
+  const close = matchBracket(src, open);
+  if (close < 0) return null;
+  const args = splitTop(src, open + 1, close);
+  if (args.length === 0) return null;
+  const first = args[0];
+  if (!first.text.trim().startsWith("[")) return null;
+  const arrOpen = src.indexOf("[", first.start);
+  const arrClose = matchBracket(src, arrOpen);
+  if (arrOpen < 0 || arrClose < 0 || arrClose > close) return null;
+  return { arrOpen, arrClose, segs: splitTop(src, arrOpen + 1, arrClose) };
+}
+
+function rebuildRootChildren(src: string, arrOpen: number, arrClose: number, keep: Seg[]): string {
+  return src.slice(0, arrOpen + 1) + keep.map((s) => s.text).join(", ") + src.slice(arrClose);
+}
+
+function removeUnreferencedStatements(src: string, names: Set<string>): string {
+  let out = src;
+  for (const name of names) {
+    const st = topStatements(out).find((s) => s.name === name);
+    if (!st) continue;
+    if (countName(out, name, [[st.start, st.start + st.name.length]]) === 0) {
+      out = out.slice(0, st.rawStart) + out.slice(st.lineEnd);
+    }
+  }
+  return out;
+}
+
+function isEmptyComponentText(call: LeadingCall): boolean {
+  if (call.name === "ListBlock" || call.name === "FollowUpBlock" || call.name === "Buttons") {
+    const first = call.args[0] ?? "";
+    if (!first.trim().startsWith("[")) return true;
+    const open = first.indexOf("[");
+    const close = matchBracket(first, open);
+    if (close < 0) return false;
+    return splitTop(first, open + 1, close).length === 0;
+  }
+  if (call.name === "TextContent" || call.name === "MarkDownRenderer") {
+    const s = call.args[0] !== undefined ? stringLiteral(call.args[0]) : null;
+    return s !== null && s.trim() === "";
+  }
+  return false;
+}
+
+function compactCode(src: string): string {
+  let out = "";
+  for (let i = 0; i < src.length; i++) {
+    const c = src[i];
+    if (c === '"' || c === "'") {
+      const e = skipString(src, i);
+      out += src.slice(i, e + 1);
+      i = e;
+      continue;
+    }
+    if (!/\s/.test(c)) out += c;
+  }
+  return out;
+}
+
+function repairMissingClosers(source: string): string {
+  // A Col written without its closing paren before a sibling Col: Col(..., data,
+  // Col(...)). Close the previous call before the comma that separates columns.
+  return source.replace(/(\])([ \t]*,[ \t]*\n[ \t]*)(?=Col\s*\()/g, "$1)$2");
+}
+
+function cleanupRoot(source: string, _lib: GateLibrary): string {
+  let src = source;
+  for (let pass = 0; pass < 12; pass++) {
+    const root = rootChildrenArray(src);
+    if (!root) break;
+    const stmts = new Map(topStatements(src).map((s) => [s.name, s] as const));
+    const seen = new Map<string, number>();
+    const drop = new Set<number>();
+    const droppedNames = new Set<string>();
+    root.segs.forEach((seg, i) => {
+      const t = seg.text.trim();
+      let sig: string | null = null;
+      let refName: string | undefined;
+      if (/^[A-Za-z_]\w*$/.test(t) && stmts.has(t)) {
+        refName = t;
+        const rhs = rhsOf(stmts.get(t)!.text);
+        if (rhs.startsWith("ListBlock(")) sig = compactCode(rhs);
+      } else if (t.startsWith("ListBlock(")) sig = compactCode(t);
+      if (!sig) return;
+      if (seen.has(sig)) {
+        drop.add(i);
+        if (refName) droppedNames.add(refName);
+      } else seen.set(sig, i);
+    });
+    if (drop.size === 0) break;
+    const keep = root.segs.filter((_, i) => !drop.has(i));
+    src = rebuildRootChildren(src, root.arrOpen, root.arrClose, keep);
+    src = removeUnreferencedStatements(src, droppedNames);
+  }
+  for (let pass = 0; pass < 20; pass++) {
+    const root = rootChildrenArray(src);
+    if (!root) break;
+    const stmts = new Map(topStatements(src).map((s) => [s.name, s] as const));
+    const info = root.segs.map((seg) => {
+      const t = seg.text.trim();
+      let component: string | undefined;
+      let refName: string | undefined;
+      if (/^[A-Za-z_]\w*$/.test(t) && stmts.has(t)) {
+        refName = t;
+        component = leadingCall(rhsOf(stmts.get(t)!.text))?.name;
+      } else component = leadingCall(t)?.name;
+      let meaningful = false;
+      if (component && !HEADINGS.has(component)) {
+        if (refName) {
+          const st = stmts.get(refName)!;
+          const call = leadingCall(rhsOf(st.text));
+          meaningful = call ? !isEmptyComponentText(call) : false;
+        } else {
+          const call = leadingCall(t);
+          meaningful = call ? !isEmptyComponentText(call) : true;
+        }
+      }
+      return { heading: !!component && HEADINGS.has(component), meaningful, refName };
+    });
+    let removeAt = -1;
+    for (let i = 0; i < info.length; i++) {
+      if (!info[i].heading) continue;
+      if (i >= info.length - 1) continue;
+      const hasBody = info.slice(i + 1).some((x) => x.meaningful);
+      if (!hasBody) {
+        removeAt = i;
+        break;
+      }
+    }
+    if (removeAt < 0) break;
+    const removedName = info[removeAt].refName;
+    const keep = root.segs.filter((_, i) => i !== removeAt);
+    src = rebuildRootChildren(src, root.arrOpen, root.arrClose, keep);
+    if (removedName) src = removeUnreferencedStatements(src, new Set([removedName]));
+  }
+  return src;
+}
+
+function sanitizeOrphanStatements(source: string, names: string[], _lib: GateLibrary): string {
+  let src = source;
+  const stmts = new Map(topStatements(src).map((s) => [s.name, s] as const));
+  const edits: Array<{ start: number; end: number; text: string }> = [];
+  for (const name of names) {
+    const st = stmts.get(name);
+    if (!st) continue;
+    const expr = rhsOf(st.text);
+    const exprStart = st.end - expr.length;
+    const call = leadingCall(expr);
+    if (!call) continue;
+    const hasAction = /@[A-Z][A-Za-z0-9_]*\s*\(/.test(blankedSource(expr));
+    const control = CONTROL_COMPONENTS.has(call.name) || hasAction || /(?:^|[\s,])action\s*:/.test(expr);
+    if (!control) {
+      if (call.name === "TextContent" || call.name === "MarkDownRenderer") {
+        const text = call.args[0] !== undefined ? stringLiteral(call.args[0]) : null;
+        if (text !== null && MAY_LINK.test(text) && markdownProblem(text, false) === null) {
+          const replacement = "TextContent(" + JSON.stringify(inertMarkdown(text)) + ")";
+          edits.push({ start: exprStart, end: st.end, text: replacement });
+        }
+      }
+      continue;
+    }
+    const text = orphanText(source, call);
+    if (!text.trim()) continue;
+    const replacement = "TextContent(" + JSON.stringify(inertMarkdown(text)) + ")";
+    edits.push({ start: exprStart, end: st.end, text: replacement });
+  }
+  edits.sort((a, b) => b.start - a.start);
+  for (const e of edits) src = src.slice(0, e.start) + e.text + src.slice(e.end);
+  return src;
+}
+
+function orphanText(source: string, call: LeadingCall): string {
+  const stmts = new Map(topStatements(source).map((s) => [s.name, s] as const));
+  const lines: string[] = [];
+  const add = (v: unknown) => {
+    if (typeof v === "string" && v.trim()) lines.push(v.trim());
+  };
+  const walk = (expr: string, depth = 0): void => {
+    if (depth > 4) return;
+    const t = expr.trim();
+    const expanded = callExprText(t, stmts);
+    const c = leadingCall(expanded);
+    if (!c) {
+      const lit = stringLiteral(t);
+      if (lit !== null) add(lit);
+      return;
+    }
+    switch (c.name) {
+      case "Button":
+      case "FollowUpItem":
+      case "OptionCard":
+      case "TabItem":
+        add(c.args[0] !== undefined ? stringLiteral(c.args[0]) ?? "" : "");
+        break;
+      case "ListItem": {
+        const title = c.args[0] !== undefined ? stringLiteral(c.args[0]) ?? "" : "";
+        const subtitle = c.args[1] !== undefined ? stringLiteral(c.args[1]) ?? "" : "";
+        if (title) add(title);
+        if (subtitle) add(subtitle);
+        break;
+      }
+      case "FormControl": {
+        const label = c.args[0] !== undefined ? stringLiteral(c.args[0]) ?? "" : "";
+        const hint = c.args[2] !== undefined ? stringLiteral(c.args[2]) ?? "" : "";
+        if (label) add(label);
+        if (hint) add(hint);
+        walk(c.args[1] ?? "", depth + 1);
+        break;
+      }
+      case "Input":
+      case "TextArea": {
+        const p = c.args[1] !== undefined ? stringLiteral(c.args[1]) ?? "" : "";
+        add(p);
+        break;
+      }
+      case "Select": {
+        for (const arg of c.args.slice(1)) {
+          if (arg.trim().startsWith("[")) {
+            const open = arg.indexOf("[");
+            const close = matchBracket(arg, open);
+            if (close > 0) for (const s of splitTop(arg, open + 1, close)) walk(s.text, depth + 1);
+          }
+        }
+        break;
+      }
+      case "Buttons":
+      case "FollowUpBlock":
+      case "ListBlock":
+      case "SectionBlock": {
+        const first = c.args[0] ?? "";
+        if (first.trim().startsWith("[")) {
+          const open = first.indexOf("[");
+          const close = matchBracket(first, open);
+          if (close > 0) for (const s of splitTop(first, open + 1, close)) walk(s.text, depth + 1);
+        }
+        break;
+      }
+      case "Form": {
+        const q = c.args[0] !== undefined ? stringLiteral(c.args[0]) ?? "" : "";
+        if (q) add(q);
+        walk(c.args[2] ?? "[]", depth + 1);
+        break;
+      }
+      case "SectionItem":
+      case "StepsItem":
+        add(c.args[1] !== undefined ? stringLiteral(c.args[1]) ?? "" : "");
+        walk(c.args[2] ?? "[]", depth + 1);
+        break;
+      default: {
+        for (const arg of c.args) {
+          const lit = stringLiteral(arg);
+          if (lit !== null) add(lit);
+        }
+      }
+    }
+  };
+  walk(call.name + "(" + call.args.join(", ") + ")");
+  return lines.join("\n");
+}
+
+function multisetContains(have: string[], need: string[]): boolean {
+  const counts = new Map<string, number>();
+  for (const v of have) counts.set(v, (counts.get(v) ?? 0) + 1);
+  for (const v of need) {
+    const n = counts.get(v) ?? 0;
+    if (n <= 0) return false;
+    counts.set(v, n - 1);
+  }
+  return true;
+}
+
+const STYLE_KEYS = new Set([
+  "variant", "size", "type", "direction", "align", "justify", "gap", "wrap", "isFoldable", "language", "rightVariant",
+  "name", "id", "className", "icon", "color", "value", "layout", "orientation", "position", "stackGroups", "role",
+]);
+
+function collectVisible(root: unknown): string[] {
+  const out: string[] = [];
+  const walk = (v: unknown, key: string) => {
+    if (typeof v === "string") {
+      if (v.trim() !== "" && !STYLE_KEYS.has(key) && !/^src$|Src$/.test(key) && !/^action/i.test(key)) out.push(v);
+      return;
+    }
+    if (typeof v === "number") {
+      if (!STYLE_KEYS.has(key)) out.push(String(v));
+      return;
+    }
+    if (Array.isArray(v)) {
+      for (const x of v) walk(x, key);
+      return;
+    }
+    if (v && typeof v === "object") {
+      const n = v as Record<string, unknown>;
+      if (n.type === "element") {
+        for (const [k, val] of Object.entries((n.props as Record<string, unknown>) ?? {})) {
+          if (STYLE_KEYS.has(k) || /^action/i.test(k) || k === "sources") continue;
+          walk(val, k);
+        }
+        return;
+      }
+      for (const [k, val] of Object.entries(n)) {
+        if (STYLE_KEYS.has(k) || /^action/i.test(k)) continue;
+        walk(val, k);
+      }
+    }
+  };
+  walk(root, "");
+  return out;
+}
+
+function collectSources(root: unknown): string[] {
+  const out: string[] = [];
+  const walk = (v: unknown) => {
+    if (Array.isArray(v)) {
+      for (const x of v) walk(x);
+      return;
+    }
+    if (!v || typeof v !== "object") return;
+    const n = v as Record<string, unknown>;
+    if (n.type === "element") {
+      const props = (n.props as Record<string, unknown>) ?? {};
+      if (n.typeName === "Card" && Array.isArray(props.sources)) {
+        for (const s of props.sources) {
+          if (s && typeof s === "object") {
+            const o = s as Record<string, unknown>;
+            out.push(JSON.stringify([o.title, o.sourceName, o.url]));
+          }
+        }
+      }
+      for (const val of Object.values(props)) walk(val);
+      return;
+    }
+    for (const val of Object.values(n)) walk(val);
+  };
+  walk(root);
+  return out;
+}
+
+function sourcesPreserved(before: unknown, after: unknown): boolean {
+  return multisetContains(collectSources(after), collectSources(before));
+}
+
+function markdownLinkUrls(text: string): string[] {
+  if (!MAY_LINK.test(text) || markdownProblem(text, false) !== null) return [];
+  const urls: string[] = [];
+  try {
+    const walk = (n: MdNode) => {
+      if ((n.type === "link" || n.type === "definition") && typeof n.url === "string") urls.push(n.url);
+      for (const c of n.children ?? []) walk(c);
+    };
+    walk(markdown.runSync(markdown.parse(text)) as MdNode);
+  } catch {
+    // no links
+  }
+  return urls;
+}
+
+const INTERACTIVE_TYPES = new Set([
+  "Button", "Form", "FormControl", "Input", "TextArea", "Select", "DatePicker", "Slider", "CheckBoxGroup", "RadioGroup",
+  "SwitchGroup", "Chips", "OptionCards", "IconButton", "EditableTable", "FollowUpItem", "Tabs", "Accordion", "Carousel",
+]);
+
+function actionKey(v: unknown): string {
+  if (v === undefined || v === null) return "";
+  try {
+    return JSON.stringify(v);
+  } catch {
+    return String(v);
+  }
+}
+
+function collectInteractive(root: unknown): string[] {
+  const out: string[] = [];
+  const walk = (v: unknown) => {
+    if (Array.isArray(v)) {
+      for (const x of v) walk(x);
+      return;
+    }
+    if (!v || typeof v !== "object") return;
+    const n = v as Record<string, unknown>;
+    if (n.type !== "element") {
+      for (const val of Object.values(n)) walk(val);
+      return;
+    }
+    const props = (n.props as Record<string, unknown>) ?? {};
+    const type = String(n.typeName);
+    if (type === "TextContent" || type === "MarkDownRenderer") {
+      if (typeof props.text === "string") for (const u of markdownLinkUrls(props.text)) out.push("link:" + u);
+    }
+    if (type === "ListItem" && props.action != null) {
+      out.push("ListItem:" + String(props.title ?? "") + ":" + actionKey(props.action));
+    } else if (INTERACTIVE_TYPES.has(type)) {
+      let label = "";
+      if (typeof props.label === "string") label = props.label;
+      else if (typeof props.text === "string") label = props.text;
+      else if (typeof props.name === "string") label = props.name;
+      else if (typeof props.trigger === "string") label = props.trigger;
+      out.push(type + ":" + label + ":" + actionKey(props.action));
+    } else if (props.action != null) {
+      out.push(type + ":" + String(props.title ?? props.label ?? "") + ":" + actionKey(props.action));
+    }
+    for (const [k, val] of Object.entries(props)) {
+      if (k === "sources" || k === "action") continue;
+      walk(val);
+    }
+  };
+  walk(root);
+  return out;
+}
+

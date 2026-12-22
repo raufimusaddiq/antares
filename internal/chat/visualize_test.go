@@ -31,9 +31,15 @@ func TestVisualizeIsPerChatAndReachesOnlyItsRuns(t *testing.T) {
 
 	first := alice.send(on, "visual question")
 	instr := ownInstructions(t, runBodyFor(t, a, "visual question"))
-	vi, gi, pi := strings.Index(instr, "[antares-openui v3]"), strings.Index(instr, openUIGuardrails), strings.Index(instr, "Be brief.")
+	vi, gi, pi := strings.Index(instr, "[antares-openui v4]"), strings.Index(instr, openUIPrompt), strings.Index(instr, "Be brief.")
 	if vi != 0 || gi < vi || pi < gi {
 		t.Errorf("instructions with visualize on: %q", instr)
+	}
+	if strings.Count(instr, "Delivering generated media:") != 1 {
+		t.Errorf("media rule not stated once: %d", strings.Count(instr, "Delivering generated media:"))
+	}
+	if strings.Contains(strings.ToLower(openUIInstruction), "plausible") || strings.Contains(strings.ToLower(openUIInstruction), "realistic") {
+		t.Errorf("instruction invites invented data")
 	}
 	alice.send(off, "plain question")
 	instr = ownInstructions(t, runBodyFor(t, a, "plain question"))

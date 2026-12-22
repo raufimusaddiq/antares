@@ -7,7 +7,7 @@ import { openuiChatLibrary } from "@openuidev/react-ui/genui-lib";
 import { runAction, type Sinks } from "./actions";
 import { ReplyContext } from "./reply";
 import { SourceFallback } from "./Fallback";
-import { check, repair } from "./validate";
+import { check, recover } from "./validate";
 
 // The only module that imports the OpenUI runtime and its component library (native OpenUI: the
 // openuiChatLibrary of @openuidev/react-ui). It is loaded on demand (MessageBody.tsx), so a chat with no
@@ -15,10 +15,16 @@ import { check, repair } from "./validate";
 // page's CSP (style-src 'self') refuses; the static defaults.css token sheet, themed by .openui-root in styles.css,
 // does the same job.
 
-class Boundary extends Component<{ source: string; children: ReactNode }, { failed: boolean }> {
+class Boundary extends Component<{ source: string; streaming?: boolean; children: ReactNode }, { failed: boolean }> {
   state = { failed: false };
   static getDerivedStateFromError() {
     return { failed: true };
+  }
+  componentDidUpdate(prev: { source: string; streaming?: boolean }) {
+    // Retry a failed boundary for a new response or a final retry, not on every streamed delta.
+    const finished = !this.props.streaming && prev.streaming;
+    const newResponse = this.props.source !== prev.source && (!this.props.streaming || !this.props.source.startsWith(prev.source));
+    if (this.state.failed && (finished || newResponse)) this.setState({ failed: false });
   }
   render() {
     return this.state.failed ? <SourceFallback source={this.props.source} why="render error" /> : this.props.children;
@@ -45,12 +51,15 @@ export default function RichBlock({ source, streaming = false }: { source: strin
   // the finished one against all of it. A failure is shown as source.
   // A finished program is first repaired: stray sources attached to its Card, misnamed or misplaced parts re-linked
   // (validate.ts). Only what could not be repaired is named in the note.
-  const program = useMemo(() => (streaming ? source : repair(source).program), [source, streaming]);
-  const verdict = useMemo(() => check(program, streaming), [program, streaming]);
-  if (!verdict.ok) return <SourceFallback source={source} why={verdict.reason} />;
-  const note = verdict.degraded ? `Part of this reply could not be shown: ${verdict.degraded}.` : "";
+  const recovered = useMemo(() => (streaming ? null : recover(source)), [source, streaming]);
+  const program = streaming ? source : recovered!.program;
+  const verdict = streaming ? check(source, true) : recovered!.verdict;
+  if (!verdict.ok || recovered?.outcome === "rejected") {
+    return <SourceFallback source={source} why={recovered?.reason ?? (verdict.ok ? "no readable content" : verdict.reason)} />;
+  }
+  const note = recovered?.outcome === "partial" ? `Partial reply — ${recovered.degraded ?? "part of this reply is missing"}` : "";
   return (
-    <Boundary source={source}>
+    <Boundary source={source} streaming={streaming}>
       <div className="ou-block openui-root">
         {/* Root + Content, not the all-in-one Renderer: that one adds a loading spinner that injects a <style>
             element, which the CSP refuses. A program here has no queries, so nothing needs a loader. */}

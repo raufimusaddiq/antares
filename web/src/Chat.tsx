@@ -1874,7 +1874,7 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
                 { id: "s-compare", name: "Compare options", body: "Compare the trade-offs, performance, and cost of " },
                 { id: "s-draft", name: "Tighten a draft", body: "Tighten and improve the clarity of this draft:\n\n" },
                 { id: "s-debug", name: "Debug code", body: "Help me find and fix the bug in this code:\n\n" },
-                { id: "s-viz", name: "Visualize data", body: "Summarize the key findings and show a clear comparison table:\n\n" },
+                { id: "s-viz", name: "Visualize data", body: "Summarize the key findings. Use a chart or table only if it helps:\n\n" },
               ]
           ).map((t) => (
             <li key={t.id}>

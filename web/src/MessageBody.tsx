@@ -8,10 +8,16 @@ const RichBlock = lazy(() => import("./openui/Block"));
 
 // The chunk is fetched on demand, so the import can reject (offline, never loaded once). Suspense does
 // not catch that, and an escaped error unmounts the whole app: fall back to the block's source instead.
-class LoadBoundary extends Component<{ source: string; children: ReactNode }, { failed: boolean }> {
+class LoadBoundary extends Component<{ source: string; streaming?: boolean; children: ReactNode }, { failed: boolean }> {
   state = { failed: false };
   static getDerivedStateFromError() {
     return { failed: true };
+  }
+  componentDidUpdate(prev: { source: string; streaming?: boolean }) {
+    // Retry a failed boundary for a new response or a final retry, not on every streamed delta.
+    const finished = !this.props.streaming && prev.streaming;
+    const newResponse = this.props.source !== prev.source && (!this.props.streaming || !this.props.source.startsWith(prev.source));
+    if (this.state.failed && (finished || newResponse)) this.setState({ failed: false });
   }
   render() {
     return this.state.failed ? <SourceFallback source={this.props.source} why="could not load" /> : this.props.children;
@@ -33,7 +39,7 @@ export function MessageBody({ text, streaming }: { text: string; streaming: bool
         // A fenced block is still open while the reply streams in; the renderer shows it progressively.
         if (!s.closed && !streaming) return <SourceFallback key={i} source={s.source} why="incomplete" />;
         return (
-          <LoadBoundary key={i} source={s.source}>
+          <LoadBoundary key={i} source={s.source} streaming={streaming}>
             <Suspense
               fallback={
                 <p className="label" role="status">
