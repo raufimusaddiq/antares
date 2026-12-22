@@ -19,10 +19,6 @@ export interface ReplyInfo {
   reply?: ReplyFn | null;
   /** Exact addresses the reader supplied in a message or that came in a real tool result for this chat. */
   trusted?: TrustedSource;
-  /** Accepted aliases for integrations that pass the same decision under another name. */
-  trustedUrls?: TrustedSource;
-  allowed?: TrustedSource;
-  autoLoad?: TrustedSource;
   /** True only in the signed-in chat: shared pages and readers never load a picture or live data. */
   live?: boolean;
 }
@@ -103,15 +99,11 @@ export function trustedAddresses(
 export function isTrustedAddress(v: ReplyContextValue, raw: string): boolean {
   const canon = canonicalHttps(raw);
   if (!canon || !v || typeof v === "function") return false;
-  for (const source of [v.trusted, v.trustedUrls, v.allowed, v.autoLoad]) {
-    if (!source) continue;
-    if (typeof source === "function") {
-      if (source(canon)) return true;
-      continue;
-    }
-    for (const candidate of source) {
-      if (canonicalHttps(candidate) === canon) return true;
-    }
+  const source = v.trusted;
+  if (!source) return false;
+  if (typeof source === "function") return source(canon);
+  for (const candidate of source) {
+    if (canonicalHttps(candidate) === canon) return true;
   }
   return false;
 }

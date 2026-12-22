@@ -1,13 +1,13 @@
 import "./zodConfig"; // must stay first: see the file
 import "@openuidev/react-ui/defaults.css";
 import "@openuidev/react-ui/components.css";
-import { Component, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
-import { Renderer } from "@openuidev/react-lang";
+import { Component, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Renderer, useRendererQuery } from "@openuidev/react-lang";
 import { openuiChatLibrary } from "@openuidev/react-ui/genui-lib";
 import { runAction, type Sinks } from "./actions";
 import { canonicalHttps, replyCallback, replyLive, ReplyContext } from "./reply";
 import { MediaApprovalContext, replyLibrary } from "./media";
-import { QueryChrome, useQueryTransport } from "./query";
+import { neutralizeQueryDefaults, QueryChrome, useQueryTransport } from "./query";
 import { SourceFallback } from "./Fallback";
 import { check, hasQueryStatements, recover, rewriteForReply } from "./validate";
 
@@ -31,6 +31,21 @@ class Boundary extends Component<{ source: string; streaming?: boolean; children
   render() {
     return this.state.failed ? <SourceFallback source={this.props.source} why="render error" /> : this.props.children;
   }
+}
+
+/** Keeps the native reply visible while a query fails; failures are shown per query beside it. */
+function ReplyContent() {
+  const ref = useRef<HTMLDivElement>(null);
+  useRendererQuery();
+  useLayoutEffect(() => {
+    const el = ref.current?.firstElementChild as HTMLElement | null;
+    if (el?.hasAttribute("hidden")) el.removeAttribute("hidden");
+  });
+  return (
+    <div ref={ref}>
+      <Renderer.Content />
+    </div>
+  );
 }
 
 /** Opens an http(s) address the reader has confirmed, in a new tab, with no opener and no referrer. */
@@ -57,7 +72,7 @@ export default function RichBlock({ source, streaming = false }: { source: strin
   // (validate.ts). Only what could not be repaired is named in the note.
   const recovered = useMemo(() => (streaming ? null : recover(source)), [source, streaming]);
   const program = useMemo(
-    () => (streaming ? source : rewriteForReply(recovered!.program, openuiChatLibrary)),
+    () => neutralizeQueryDefaults(streaming ? source : rewriteForReply(recovered!.program, openuiChatLibrary)),
     [streaming, source, recovered],
   );
   const verdict = streaming ? check(source, true) : recovered!.verdict;
@@ -103,7 +118,7 @@ export default function RichBlock({ source, streaming = false }: { source: strin
               onApprove={transport.approve}
               hasQueries={hasQueryStatements(program, openuiChatLibrary)}
             >
-              <Renderer.Content />
+              <ReplyContent />
             </QueryChrome>
           </Renderer.Root>
           {note && (

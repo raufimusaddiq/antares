@@ -1,7 +1,8 @@
-import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useRendererQuery } from "@openuidev/react-lang";
 import { describeCode, queryReply } from "../chatApi";
-import { canonicalHttps, isTrustedAddress, replyLive, ReplyContext, type ReplyContextValue } from "./reply";
+import { formatDay } from "../format";
+import { canonicalHttps, isTrustedAddress, replyLive, type ReplyContextValue } from "./reply";
 import { sanitizeQueryData } from "./validate";
 
 export type QueryStateName = "blocked" | "loading" | "live" | "empty" | "error";
@@ -40,6 +41,83 @@ export interface QueryTransport {
 }
 
 /**
+ * Replaces every Query default literal with null: while a query has no live data its
+ * values stay neutral (the native query manager returns its defaults until data arrives).
+ * The text, links and structure of the program are untouched.
+ */
+export function neutralizeQueryDefaults(source: string): string {
+  const edits: Array<{ start: number; end: number; text: string }> = [];
+  const isIdent = (c: string | undefined) => !!c && /[A-Za-z0-9_$]/.test(c);
+  const skipString = (at: number) => {
+    const q = source[at];
+    let i = at + 1;
+    while (i < source.length) {
+      if (source[i] === "\\") {
+        i += 2;
+        continue;
+      }
+      if (source[i] === q) return i + 1;
+      i++;
+    }
+    return source.length;
+  };
+  let i = 0;
+  while (i < source.length) {
+    const ch = source[i];
+    if (ch === '"' || ch === "'" || ch === "`") {
+      i = skipString(i);
+      continue;
+    }
+    if (source.startsWith("Query", i) && !isIdent(source[i - 1]) && !isIdent(source[i + 5])) {
+      let j = i + 5;
+      while (j < source.length && /\s/.test(source[j])) j++;
+      if (source[j] === "(") {
+        const args: Array<{ start: number; end: number }> = [];
+        let depth = 0;
+        let start = j + 1;
+        let k = j + 1;
+        let closed = -1;
+        while (k < source.length) {
+          const c = source[k];
+          if (c === '"' || c === "'" || c === "`") {
+            k = skipString(k);
+            continue;
+          }
+          if (c === "(" || c === "[" || c === "{") depth++;
+          else if (c === ")" || c === "]" || c === "}") {
+            if (depth === 0 && c === ")") {
+              args.push({ start, end: k });
+              closed = k;
+              break;
+            }
+            depth--;
+          } else if (c === "," && depth === 0) {
+            args.push({ start, end: k });
+            start = k + 1;
+          }
+          k++;
+        }
+        if (closed >= 0 && args.length >= 3) {
+          const third = args[2];
+          const raw = source.slice(third.start, third.end);
+          if (raw.trim() !== "null") {
+            const lead = raw.match(/^\s*/)?.[0] ?? "";
+            const trail = raw.match(/\s*$/)?.[0] ?? "";
+            edits.push({ start: third.start, end: third.end, text: `${lead}null${trail}` });
+          }
+        }
+        i = closed >= 0 ? closed + 1 : source.length;
+        continue;
+      }
+    }
+    i++;
+  }
+  let out = source;
+  for (const e of edits.sort((a, b) => b.start - a.start)) out = out.slice(0, e.start) + e.text + out.slice(e.end);
+  return out;
+}
+
+/**
  * The only transport Query() gets: POST /api/reply-query through the same-origin API helper. It never fetches
  * an address the reader has not supplied or received in a finished tool result until the reader taps Load data.
  */
@@ -72,7 +150,14 @@ export function useQueryTransport(reply: ReplyContextValue): QueryTransport {
 
   const put = (key: string, raw: string, state: QueryStateName, fetchedAt?: string) => {
     if (disposedRef.current) return;
-    setEntries((prev) => ({ ...prev, [key]: { raw, url: key, host: hostOf(raw), state, ...(fetchedAt ? { fetchedAt } : {}) } }));
+    setEntries((prev) => {
+      const old = prev[key];
+      const time = fetchedAt !== undefined ? fetchedAt : old?.fetchedAt;
+      return {
+        ...prev,
+        [key]: { raw, url: key, host: hostOf(raw), state, ...(time ? { fetchedAt: time } : {}) },
+      };
+    });
   };
 
   const waitVisible = () =>
@@ -114,7 +199,10 @@ export function useQueryTransport(reply: ReplyContextValue): QueryTransport {
   const fetchData = async (key: string, raw: string): Promise<unknown> => {
     const cached = cacheRef.current.get(key);
     if (hidden()) {
-      if (cached) return cached.data;
+      if (cached) {
+        put(key, raw, "live", cached.fetchedAt);
+        return cached.data;
+      }
       await waitVisible();
       if (disposedRef.current) throw new Error("cancelled");
     }
@@ -140,7 +228,7 @@ export function useQueryTransport(reply: ReplyContextValue): QueryTransport {
       }
       if (isEmptyData(data)) {
         marked = true;
-        put(key, raw, "empty", r.value.fetchedAt);
+        put(key, raw, "empty");
         throw new Error("No live data");
       }
       cacheRef.current.set(key, { data, fetchedAt: r.value.fetchedAt });
@@ -179,8 +267,20 @@ export function useQueryTransport(reply: ReplyContextValue): QueryTransport {
   return { provider, entries, approve };
 }
 
+/** A short local time; a date too when the fetch was not today. The ISO stays in dateTime only. */
+export function fetchedLabel(iso: string, now = new Date()): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  const time = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const sameDay =
+    d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
+  if (sameDay) return time;
+  const day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  return `${formatDay(day)}, ${time}`;
+}
+
 function Fetched({ entries }: { entries: QueryEntry[] }) {
-  const times = [...new Set(entries.filter((e) => e.state === "live" && e.fetchedAt).map((e) => e.fetchedAt!))];
+  const times = [...new Set(entries.filter((e) => e.fetchedAt).map((e) => e.fetchedAt!))];
   if (times.length === 0) return null;
   return (
     <p className="label ou-query-fetched">
@@ -188,10 +288,45 @@ function Fetched({ entries }: { entries: QueryEntry[] }) {
       {times.map((iso, i) => (
         <span key={iso}>
           {i > 0 ? ", " : ""}
-          <time dateTime={iso}>{iso}</time>
+          <time dateTime={iso}>{fetchedLabel(iso)}</time>
         </span>
       ))}
     </p>
+  );
+}
+
+function QueryStateLine({ entry, onApprove, onRetry }: { entry: QueryEntry; onApprove: (raw: string) => void; onRetry: () => void }) {
+  if (entry.state === "live") return null;
+  if (entry.state === "blocked") {
+    return (
+      <div className="ou-query-state ou-query-gates">
+        <button type="button" className="quiet" onClick={() => onApprove(entry.raw)}>
+          Load data
+        </button>
+        <span className="ou-media-host">{entry.host}</span>
+      </div>
+    );
+  }
+  if (entry.state === "loading") {
+    return (
+      <div className="ou-query-state" role="status">
+        <span className="ou-media-host">{entry.host}</span>
+        <span>Loading live data…</span>
+      </div>
+    );
+  }
+  const stale = entry.state === "error" && entry.fetchedAt;
+  const empty = entry.state === "empty";
+  return (
+    <div className="ou-query-state" role="status">
+      <span className="ou-media-host">{entry.host}</span>
+      <span>
+        {stale ? "Could not refresh live data." : empty ? (entry.fetchedAt ? "Could not refresh live data." : "No live data.") : "Live data unavailable."}
+      </span>
+      <button type="button" className="quiet" onClick={onRetry}>
+        Retry
+      </button>
+    </div>
   );
 }
 
@@ -199,7 +334,6 @@ function Fetched({ entries }: { entries: QueryEntry[] }) {
 export function QueryChrome({
   entries,
   onApprove,
-  hasQueries = false,
   children,
 }: {
   entries: Record<string, QueryEntry>;
@@ -209,52 +343,17 @@ export function QueryChrome({
 }) {
   const q = useRendererQuery();
   const list = Object.values(entries);
-  const blocked = list.filter((e) => e.state === "blocked");
-  const loading = q.isLoading || list.some((e) => e.state === "loading") || (hasQueries && list.length === 0);
-  const failed = q.errors.length > 0 || list.some((e) => e.state === "error" || e.state === "empty");
-  if (failed) {
-    const empty = list.some((e) => e.state === "empty");
-    return (
-      <div className="ou-query-state" role="status">
-        <span className="label">{empty ? "No live data." : "Live data unavailable."}</span>{" "}
-        <button type="button" className="quiet" disabled={q.isLoading} onClick={() => q.retry()}>
-          Retry
-        </button>
-      </div>
-    );
-  }
-  if (blocked.length > 0) {
-    return (
-      <div className="ou-query-state ou-query-gates">
-        {blocked.map((e) => (
-          <div key={e.url} className="ou-media-frame ou-media-gate" data-reserve="inline">
-            <span className="ou-media-gate-row">
-              <button type="button" className="quiet" onClick={() => onApprove(e.raw)}>
-                Load data
-              </button>
-              <span className="ou-media-host">{e.host}</span>
-            </span>
-          </div>
-        ))}
-      </div>
-    );
-  }
-  if (loading) {
-    return (
-      <div className="ou-query-state" role="status">
-        <span className="label">Loading live data…</span>
-      </div>
-    );
-  }
   return (
     <>
       {children}
+      {list.length > 0 && (
+        <div className="ou-query-states">
+          {list.map((e) => (
+            <QueryStateLine key={e.url} entry={e} onApprove={onApprove} onRetry={() => q.retry()} />
+          ))}
+        </div>
+      )}
       <Fetched entries={list} />
     </>
   );
-}
-
-/** Public hook for blocks that need to know whether this reply is in an interactive chat. */
-export function useReplyLive(): boolean {
-  return replyLive(useContext(ReplyContext));
 }

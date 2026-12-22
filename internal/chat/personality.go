@@ -26,7 +26,7 @@ var openUIPrompt string
 
 // openUIInstruction is the versioned Visualize instruction (#153, LLM-008): the reply is an openui-lang program the
 // web app renders with that same library. Change the library, regenerate the prompt and bump the version tag together.
-var openUIInstruction = "[antares-openui v4] Visualize is on for this chat.\n\n" + openUIPrompt
+var openUIInstruction = "[antares-openui v5] Visualize is on for this chat.\n\n" + openUIPrompt
 
 // runInstructions are a run's per-run instructions: the built-in writing rules (when they go out), the chat's Visualize
 // instruction, then the user's preferences, so the person's own words about tone come last and win.

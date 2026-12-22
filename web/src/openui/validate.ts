@@ -939,8 +939,289 @@ const CONSUMED_CONTROL = new Set([
 const HEADINGS = new Set(["CardHeader", "InlineHeader"]);
 const LIST_LIKE = new Set(["ListBlock", "FollowUpBlock", "Buttons"]);
 
-export function recover(source: string, lib: GateLibrary = openuiChatLibrary): Recovery {
-  const original = source;
+const VALUE_CONTENT_TYPES = new Set(["Text", "BoldText", "MetricIndicatorInline", "MetricIndicatorWithStrikethrough", "Slice"]);
+
+function collectContent(root: unknown): { all: string[]; byType: Map<string, string[]> } {
+  const all: string[] = [];
+  const byType = new Map<string, string[]>();
+  const keyOk = (key: string, type: string) => {
+    if (/^action/i.test(key)) return false;
+    if (key === "value") return VALUE_CONTENT_TYPES.has(type);
+    if (STYLE_KEYS.has(key)) return false;
+    if (/^src$|Src$/.test(key)) return false;
+    return true;
+  };
+  const collectElement = (el: any): void => {
+    if (!el || typeof el !== "object") return;
+    const type = String(el.typeName);
+    const own: string[] = [];
+    const walkValue = (v: unknown, key: string): void => {
+      if (typeof v === "string") {
+        if (v.trim() !== "" && keyOk(key, type)) own.push(v);
+        return;
+      }
+      if (typeof v === "number") {
+        if (keyOk(key, type)) own.push(String(v));
+        return;
+      }
+      if (Array.isArray(v)) {
+        for (const x of v) walkValue(x, key);
+        return;
+      }
+      if (!v || typeof v !== "object") return;
+      const n = v as any;
+      if (n.type === "element") {
+        collectElement(n);
+        return;
+      }
+      for (const [k, val] of Object.entries(n)) walkValue(val, k);
+    };
+    for (const [k, val] of Object.entries((el.props as any) ?? {})) walkValue(val, k);
+    if (own.length > 0) {
+      let arr = byType.get(type);
+      if (!arr) {
+        arr = [];
+        byType.set(type, arr);
+      }
+      arr.push(...own);
+      all.push(...own);
+    }
+  };
+  const walk = (v: unknown): void => {
+    if (Array.isArray(v)) {
+      for (const x of v) walk(x);
+      return;
+    }
+    if (!v || typeof v !== "object") return;
+    const n = v as any;
+    if (n.type === "element") {
+      collectElement(n);
+      return;
+    }
+    for (const val of Object.values(n)) walk(val);
+  };
+  walk(root);
+  return { all, byType };
+}
+
+function isEmptyElement(el: any): boolean {
+  if (!el || typeof el !== "object" || el.type !== "element") return true;
+  const t = String(el.typeName);
+  const p = (el.props as any) ?? {};
+  if (t === "FollowUpItem") return typeof p.text === "string" && p.text.trim() === "";
+  if (t === "Button") return typeof p.label === "string" && p.label.trim() === "";
+  if (t === "ListItem") {
+    const title = typeof p.title === "string" ? p.title : "";
+    const subtitle = typeof p.subtitle === "string" ? p.subtitle : "";
+    return title.trim() === "" && subtitle.trim() === "";
+  }
+  if (t === "TextContent" || t === "MarkDownRenderer") return typeof p.text === "string" && p.text.trim() === "";
+  if (LIST_LIKE.has(t)) {
+    const items = p.items ?? p.buttons;
+    return !Array.isArray(items) || items.length === 0;
+  }
+  return false;
+}
+
+function emptyControlIssues(root: unknown): number {
+  let n = 0;
+  const walk = (v: unknown): void => {
+    if (Array.isArray(v)) {
+      for (const x of v) walk(x);
+      return;
+    }
+    if (!v || typeof v !== "object") return;
+    const e = v as any;
+    if (e.type === "element") {
+      const t = String(e.typeName);
+      const p = (e.props as any) ?? {};
+      if (LIST_LIKE.has(t)) {
+        const items = p.items ?? p.buttons ?? [];
+        if (Array.isArray(items)) {
+          if (items.length === 0) n++;
+          for (const it of items) if (!it || isEmptyElement(it)) n++;
+        }
+      } else if (isEmptyElement(e)) n++;
+      for (const val of Object.values(p)) walk(val);
+      return;
+    }
+    for (const val of Object.values(v as any)) walk(val);
+  };
+  walk(root);
+  return n;
+}
+
+function redundantIssues(root: unknown): number {
+  const card = root as any;
+  if (!card || card.type !== "element" || card.typeName !== "Card") return 0;
+  const children = (card.props as any)?.children;
+  if (!Array.isArray(children)) return 0;
+  let n = 0;
+  const seen = new Set<string>();
+  for (const c of children) {
+    if (c?.type === "element" && c.typeName === "ListBlock") {
+      let sig = "";
+      try {
+        sig = JSON.stringify(c.props ?? {});
+      } catch {
+        sig = String(c);
+      }
+      if (seen.has(sig)) n++;
+      else seen.add(sig);
+    }
+  }
+  const meaningful = (c: any): boolean => {
+    if (!c || c.type !== "element") return false;
+    const t = String(c.typeName);
+    if (HEADINGS.has(t)) return false;
+    if (LIST_LIKE.has(t)) {
+      const items = (c.props as any)?.items ?? (c.props as any)?.buttons;
+      return Array.isArray(items) && items.length > 0;
+    }
+    if (t === "TextContent" || t === "MarkDownRenderer") {
+      const s = (c.props as any)?.text;
+      return typeof s === "string" && s.trim() !== "";
+    }
+    return true;
+  };
+  for (let i = 0; i < children.length; i++) {
+    const c = children[i];
+    if (c?.type === "element" && HEADINGS.has(String(c.typeName)) && !children.slice(i + 1).some(meaningful)) n++;
+  }
+  return n;
+}
+
+function tableProblems(root: unknown): number {
+  let n = 0;
+  const walk = (v: unknown): void => {
+    if (Array.isArray(v)) {
+      for (const x of v) walk(x);
+      return;
+    }
+    if (!v || typeof v !== "object") return;
+    const e = v as Node;
+    if (e.type === "element") {
+      if (e.typeName === "Table") {
+        const cols = (e.props as any)?.columns;
+        if (!Array.isArray(cols)) n++;
+        else {
+          const lengths = new Set<number>();
+          for (const col of cols) {
+            const data = (col as any)?.props?.data;
+            if (!Array.isArray(data)) n++;
+            else lengths.add(data.length);
+          }
+          if (lengths.size > 1) n++;
+        }
+      }
+      for (const val of Object.values((e.props as any) ?? {})) walk(val);
+      return;
+    }
+    for (const val of Object.values(v as any)) walk(val);
+  };
+  walk(root);
+  return n;
+}
+
+interface ParseState {
+  result: any;
+  ok: boolean;
+  errors: number;
+  unresolved: number;
+  orphaned: number;
+  incomplete: boolean;
+  tableBad: number;
+  empties: number;
+  redundant: number;
+  content: string[];
+  byType: Map<string, string[]>;
+}
+
+function parseState(source: string, parser: ReturnType<typeof createParser>, preparsed?: any): ParseState {
+  let result: any = preparsed ?? null;
+  if (preparsed === undefined) {
+    try {
+      result = parser.parse(source);
+    } catch {
+      result = null;
+    }
+  }
+  if (!result?.root) {
+    return {
+      result,
+      ok: false,
+      errors: 1_000_000,
+      unresolved: 1_000_000,
+      orphaned: 1_000_000,
+      incomplete: true,
+      tableBad: 1_000_000,
+      empties: 1_000_000,
+      redundant: 1_000_000,
+      content: [],
+      byType: new Map(),
+    };
+  }
+  const meta = result.meta ?? {};
+  const content = collectContent(result.root);
+  return {
+    result,
+    ok: true,
+    errors: Array.isArray(meta.errors) ? meta.errors.length : 0,
+    unresolved: Array.isArray(meta.unresolved) ? meta.unresolved.length : 0,
+    orphaned: Array.isArray(meta.orphaned) ? meta.orphaned.length : 0,
+    incomplete: !!meta.incomplete,
+    tableBad: tableProblems(result.root),
+    empties: emptyControlIssues(result.root),
+    redundant: redundantIssues(result.root),
+    content: content.all,
+    byType: content.byType,
+  };
+}
+
+function stateBetter(after: ParseState, before: ParseState): boolean {
+  if (!after.ok) return false;
+  if (after.errors !== before.errors) return after.errors < before.errors;
+  if (after.incomplete !== before.incomplete) return !after.incomplete && before.incomplete;
+  if (after.unresolved !== before.unresolved) return after.unresolved < before.unresolved;
+  if (after.orphaned !== before.orphaned) return after.orphaned < before.orphaned;
+  if (after.tableBad !== before.tableBad) return after.tableBad < before.tableBad;
+  if (after.empties !== before.empties) return after.empties < before.empties;
+  if (after.redundant !== before.redundant) return after.redundant < before.redundant;
+  return false;
+}
+
+function stepContentOk(before: ParseState, after: ParseState, allowComponentChange = false): boolean {
+  const afterAll = new Set(after.content);
+  for (const v of before.content) if (!afterAll.has(v)) return false;
+  if (allowComponentChange) return true;
+  for (const [type, values] of before.byType) {
+    if (values.length === 0) continue;
+    const have = new Set(after.byType.get(type) ?? []);
+    for (const v of new Set(values)) if (!have.has(v)) return false;
+  }
+  return true;
+}
+
+function selectLastCompleteProgram(source: string, lib: GateLibrary): string {
+  const roots = topStatements(source).filter((s) => s.name === "root");
+  if (roots.length <= 1) return source;
+  const parser = parserFor(lib);
+  for (let i = roots.length - 1; i >= 0; i--) {
+    const start = roots[i].rawStart;
+    const end = i + 1 < roots.length ? roots[i + 1].rawStart : source.length;
+    const candidate = source.slice(start, end).trim();
+    if (!candidate) continue;
+    try {
+      const r = parser.parse(candidate);
+      if (r?.root && !r.meta.incomplete) return candidate;
+    } catch {
+      // try an earlier program
+    }
+  }
+  return source;
+}
+
+export function recover(input: string, lib: GateLibrary = openuiChatLibrary): Recovery {
   const parser = parserFor(lib);
   const parse = (src: string): any => {
     try {
@@ -957,9 +1238,50 @@ export function recover(source: string, lib: GateLibrary = openuiChatLibrary): R
       path: e.path,
       statementId: e.statementId,
     }));
-  const before = parse(original);
-  const beforeVerdict = check(original, false, lib);
-  const diagnostics = diagnosticsOf(before);
+  const inputBefore = parse(input);
+  const inputVerdict = check(input, false, lib);
+  const inputDiagnostics = diagnosticsOf(inputBefore);
+  const inputRecoverable = inputVerdict.ok || /^invalid: (missing-required|null-required)$/.test(inputVerdict.reason);
+  if (!inputRecoverable) {
+    return {
+      ok: false,
+      program: input,
+      root: inputBefore?.root ?? null,
+      diagnostics: inputDiagnostics,
+      outcome: "rejected",
+      verdict: inputVerdict,
+      reason: inputVerdict.reason,
+      fallback: "",
+    };
+  }
+  const inputState = parseState(input, parser, inputBefore);
+  const inputClean =
+    inputState.ok &&
+    inputState.errors === 0 &&
+    inputState.incomplete === false &&
+    inputState.unresolved === 0 &&
+    inputState.orphaned === 0 &&
+    inputState.tableBad === 0 &&
+    inputState.empties === 0 &&
+    inputState.redundant === 0 &&
+    inputVerdict.ok &&
+    !inputVerdict.degraded;
+  if (inputClean) {
+    return {
+      ok: true,
+      program: input,
+      root: inputBefore.root,
+      diagnostics: inputDiagnostics,
+      outcome: "clean",
+      verdict: inputVerdict,
+      fallback: collectVisible(inputBefore?.root).join("\n"),
+    };
+  }
+  const source = selectLastCompleteProgram(input, lib);
+  const original = source;
+  const before = source === input ? inputBefore : parse(source);
+  const beforeVerdict = source === input ? inputVerdict : check(source, false, lib);
+  const diagnostics = source === input ? inputDiagnostics : diagnosticsOf(before);
   const recoverable = beforeVerdict.ok || /^invalid: (missing-required|null-required)$/.test(beforeVerdict.reason);
   if (!recoverable) {
     return {
@@ -974,26 +1296,63 @@ export function recover(source: string, lib: GateLibrary = openuiChatLibrary): R
     };
   }
   let program = original;
-  const seen = new Set<string>([program]);
+  let state = source === input ? inputState : parseState(program, parser);
+  const fastContent = collectVisible(before?.root);
+  if (
+    state.ok &&
+    state.errors === 0 &&
+    state.incomplete === false &&
+    state.unresolved === 0 &&
+    state.orphaned === 0 &&
+    state.tableBad === 0 &&
+    state.empties === 0 &&
+    state.redundant === 0 &&
+    beforeVerdict.ok &&
+    !beforeVerdict.degraded
+  ) {
+    return {
+      ok: true,
+      program: original,
+      root: before.root,
+      diagnostics,
+      outcome: "clean",
+      verdict: beforeVerdict,
+      fallback: fastContent.join("\n"),
+    };
+  }
+  const accept = (candidate: string, allowComponentChange = false): boolean => {
+    if (candidate === program) return false;
+    const next = parseState(candidate, parser);
+    if (!next.ok || !stateBetter(next, state)) return false;
+    if (!stepContentOk(state, next, allowComponentChange)) return false;
+    program = candidate;
+    state = next;
+    return true;
+  };
   for (let pass = 0; pass < 12; pass++) {
-    let next = program;
-    next = attachSources(next, lib);
-    next = fixNamedArguments(next, lib);
-    next = repairTextVariant(next);
-    next = repairMissingClosers(next);
-    next = recoverForms(next, lib);
-    next = hoistInnerAssignments(next);
-    next = cleanEmptyControls(next);
+    let changed = false;
+    const apply = (fn: () => string, allowComponentChange = false) => {
+      if (accept(fn(), allowComponentChange)) changed = true;
+    };
+    apply(() => attachSources(program, lib));
+    apply(() => fixNamedArguments(program, lib));
+    apply(() => repairTextVariant(program));
+    apply(() => repairMissingClosers(program));
+    apply(() => recoverForms(program, lib), true);
+    apply(() => hoistInnerAssignments(program));
+    apply(() => repairIconStrings(program, lib));
+    apply(() => repairOptionalEnums(program, lib));
+    apply(() => repairArrayProps(program, lib));
+    apply(() => flattenTableColumns(program));
+    apply(() => cleanEmptyControls(program));
     for (let inner = 0; inner < 32; inner++) {
-      const repaired = legacyRepair(next, lib);
-      if (repaired === next) break;
-      next = repaired;
+      const repaired = legacyRepair(program, lib);
+      if (!accept(repaired)) break;
+      changed = true;
     }
-    next = recoverTables(next, lib);
-    next = cleanupRoot(next, lib);
-    if (next === program || seen.has(next)) break;
-    seen.add(next);
-    program = next;
+    apply(() => recoverTables(program, lib), true);
+    apply(() => cleanupRoot(program, lib));
+    if (!changed) break;
   }
   const after = parse(program);
   const verdict = check(program, false, lib);
@@ -1010,14 +1369,15 @@ export function recover(source: string, lib: GateLibrary = openuiChatLibrary): R
     };
   }
   const reason = structuralReason(program, after.meta);
-  const beforeStrings = collectVisible(before?.root);
   const afterStrings = collectVisible(after.root);
+  const beforeContent = collectContent(before?.root).all;
+  const afterContent = collectContent(after.root).all;
   const sourceMappingOk = sourcesPreserved(before?.root, after.root);
-  const contentOk = multisetContains(afterStrings, beforeStrings);
+  const contentOk = multisetContains(afterContent, beforeContent);
   const beforeCodes = new Set<string>((before?.meta?.errors ?? []).map((e: any) => String(e.code)));
   const newError = (after.meta.errors ?? []).some((e: any) => !beforeCodes.has(String(e.code)));
   const interactiveOk = multisetContains(collectInteractive(before?.root), collectInteractive(after.root));
-  const hasBody = afterStrings.length > 0;
+  const hasBody = afterContent.length > 0 || afterStrings.length > 0;
   if (!contentOk || !sourceMappingOk || newError || !interactiveOk || !hasBody) {
     return {
       ok: false,
@@ -1047,7 +1407,7 @@ export function recover(source: string, lib: GateLibrary = openuiChatLibrary): R
     outcome,
     verdict: reason ? { ok: true, degraded: reason } : { ok: true },
     degraded: reason,
-    fallback: afterStrings.join("\n"),
+    fallback: afterContent.join("\n"),
   };
 }
 
@@ -1252,6 +1612,352 @@ function propertyOrder(lib: GateLibrary): Map<string, string[]> {
   }
   propOrderCache.set(lib, cached);
   return cached;
+}
+
+interface ArgSpec {
+  name: string;
+  required: boolean;
+  enumValues?: string[];
+  defaultValue?: string;
+  icon: boolean;
+  array: boolean;
+}
+
+const argSpecCache = new WeakMap<object, Map<string, ArgSpec[]>>();
+function argSpecs(lib: GateLibrary): Map<string, ArgSpec[]> {
+  let cached = argSpecCache.get(lib);
+  if (cached) return cached;
+  cached = new Map();
+  try {
+    const schema = lib.toJSONSchema() as any;
+    const defs = schema.$defs ?? schema.definitions ?? {};
+    for (const name of Object.keys(lib.components)) {
+      const d = defs[name];
+      if (!d?.properties) continue;
+      const req = new Set<string>(Array.isArray(d.required) ? d.required : []);
+      const specs: ArgSpec[] = [];
+      for (const [prop, raw] of Object.entries(d.properties as Record<string, any>)) {
+        const p = raw && typeof raw === "object" ? raw : {};
+        const refs = [p.$ref, ...(Array.isArray(p.anyOf) ? p.anyOf.map((x: any) => x?.$ref) : [])].filter(Boolean);
+        const enums = Array.isArray(p.enum) ? p.enum.filter((x: any) => typeof x === "string") as string[] : undefined;
+        const defaultValue = enums && typeof p.default === "string" && enums.includes(p.default) ? p.default : undefined;
+        specs.push({
+          name: prop,
+          required: req.has(prop) && defaultValue === undefined,
+          enumValues: enums && enums.length > 0 ? enums : undefined,
+          defaultValue,
+          icon: refs.some((r: string) => /(?:^|\/)Icon$/.test(r)),
+          array: p.type === "array" || (Array.isArray(p.anyOf) && p.anyOf.some((x: any) => x?.type === "array")),
+        });
+      }
+      cached.set(name, specs);
+    }
+  } catch {
+    // ignore
+  }
+  argSpecCache.set(lib, cached);
+  return cached;
+}
+
+function replaceArgValue(source: string, seg: Seg, prop: ArgSpec | undefined, value: string): string | null {
+  if (!prop) return null;
+  const raw = source.slice(seg.start, seg.end);
+  const named = /^([A-Za-z_]\w*)\s*:\s*([\s\S]+)$/.exec(raw);
+  if (named) {
+    if (named[1] !== prop.name) return null;
+    const valueRaw = named[2];
+    const at = seg.start + raw.length - valueRaw.length;
+    return source.slice(0, at) + value + source.slice(seg.end);
+  }
+  const trimmed = raw.trim();
+  const at = seg.start + raw.indexOf(trimmed);
+  return source.slice(0, at) + value + source.slice(at + trimmed.length);
+}
+
+const ICON_CATEGORIES = new Set([
+  "accessibility", "account", "animals", "arrows", "brands", "buildings", "charts", "communication", "connectivity",
+  "cursors", "design", "development", "devices", "emoji", "files", "finance", "food-beverage", "gaming", "home",
+  "layout", "mail", "math", "medical", "multimedia", "nature", "navigation", "notifications", "people", "photography",
+  "science", "seasons", "security", "shapes", "shopping", "social", "sports", "sustainability", "text", "time", "tools",
+  "transportation", "travel", "weather",
+]);
+
+function iconCategory(name: string): string {
+  const n = name.toLowerCase();
+  const rules: Array<[RegExp, string]> = [
+    [/copy|clipboard|file|folder|document|archive|save|disk/, "files"],
+    [/skip|arrow|chevron|move|forward|back|refresh|rotate|undo|redo/, "arrows"],
+    [/clock|timer|calendar|hourglass|history/, "time"],
+    [/dollar|coin|currency|wallet|credit|bank|money|price/, "finance"],
+    [/shield|lock|key|check|success|alert|warning|ban|x-circle|circle-x/, "security"],
+    [/user|people|person|contact|group/, "account"],
+    [/mail|inbox|send/, "mail"],
+    [/phone|device|monitor|screen|laptop|cpu|server/, "devices"],
+    [/code|terminal|git|branch|bug/, "development"],
+    [/chart|graph|trending|activity|pulse|gauge/, "charts"],
+    [/heart|medical|health|pill|stethoscope/, "medical"],
+    [/star|heart|smile|emoji/, "emoji"],
+    [/home|house|building|office/, "home"],
+    [/truck|car|bus|train|plane|ship|bike/, "transportation"],
+    [/cart|bag|shop|store|tag/, "shopping"],
+    [/globe|map|pin|compass|navigation/, "navigation"],
+    [/bell|notification/, "notifications"],
+    [/wifi|signal|network|bluetooth/, "connectivity"],
+    [/sun|cloud|rain|snow|wind|moon/, "weather"],
+    [/leaf|tree|flower|plant/, "nature"],
+  ];
+  for (const [re, category] of rules) if (re.test(n) && ICON_CATEGORIES.has(category)) return category;
+  return "shapes";
+}
+
+function repairIconStrings(source: string, lib: GateLibrary): string {
+  const specs = argSpecs(lib);
+  const names = new Set(specs.keys());
+  let src = source;
+  for (let pass = 0; pass < 80; pass++) {
+    let changed = false;
+    for (const call of findCalls(src, names)) {
+      const args = specs.get(call.name)!;
+      const segs = splitTop(src, call.open + 1, call.end);
+      for (let i = 0; i < segs.length; i++) {
+        const seg = segs[i];
+        const raw = src.slice(seg.start, seg.end);
+        const named = /^([A-Za-z_]\w*)\s*:/.exec(raw);
+        const prop = named ? args.find((a) => a.name === named[1]) : args[i];
+        if (!prop?.icon) continue;
+        const valueRaw = named ? raw.slice(raw.indexOf(":") + 1).trim() : raw.trim();
+        const lit = stringLiteral(valueRaw);
+        if (lit === null) continue;
+        const replacement = "Icon(" + valueRaw + ", " + JSON.stringify(iconCategory(lit)) + ")";
+        const next = replaceArgValue(src, seg, prop, replacement);
+        if (next && next !== src) {
+          src = next;
+          changed = true;
+          break;
+        }
+      }
+      if (changed) break;
+    }
+    if (!changed) break;
+  }
+  return src;
+}
+
+function repairOptionalEnums(source: string, lib: GateLibrary): string {
+  const specs = argSpecs(lib);
+  const names = new Set(specs.keys());
+  const parser = parserFor(lib);
+  const badness = (src: string): number => {
+    try {
+      const m = parser.parse(src).meta;
+      return m.errors.length * 1000 + m.unresolved.length * 10 + m.orphaned.length;
+    } catch {
+      return Number.MAX_SAFE_INTEGER;
+    }
+  };
+  let src = source;
+  for (let pass = 0; pass < 80; pass++) {
+    let changed = false;
+    for (const call of findCalls(src, names)) {
+      const args = specs.get(call.name)!;
+      const segs = splitTop(src, call.open + 1, call.end);
+      for (let i = 0; i < segs.length; i++) {
+        const seg = segs[i];
+        const raw = src.slice(seg.start, seg.end);
+        const named = /^([A-Za-z_]\w*)\s*:\s*([\s\S]+)$/.exec(raw);
+        const prop = named ? args.find((a) => a.name === named[1]) : args[i];
+            if (!prop || prop.required || !prop.enumValues?.length) continue;
+        const valueRaw = named ? named[2].trim() : raw.trim();
+        const lit = stringLiteral(valueRaw);
+        if (lit === null || prop.enumValues.includes(lit)) continue;
+        const fallback = prop.defaultValue ?? prop.enumValues[0];
+        let next = replaceArgValue(src, seg, prop, JSON.stringify(fallback));
+        if (!named && !prop.required) {
+          const inserted = replaceArgValue(src, seg, prop, JSON.stringify(fallback) + ", " + valueRaw);
+          if (inserted && next && badness(inserted) < badness(next)) next = inserted;
+        }
+        if (next && next !== src) {
+          src = next;
+          changed = true;
+          break;
+        }
+      }
+      if (changed) break;
+    }
+    if (!changed) break;
+  }
+  return src;
+}
+
+function repairArrayProps(source: string, lib: GateLibrary): string {
+  const specs = argSpecs(lib);
+  const names = new Set(specs.keys());
+  let src = source;
+  for (let pass = 0; pass < 60; pass++) {
+    let changed = false;
+    for (const call of findCalls(src, names)) {
+      const args = specs.get(call.name)!;
+      const segs = splitTop(src, call.open + 1, call.end);
+      const stmts = new Map(topStatements(src).map((s) => [s.name, rhsOf(s.text)] as const));
+      for (let i = 0; i < segs.length; i++) {
+        const seg = segs[i];
+        const raw = src.slice(seg.start, seg.end);
+        const named = /^([A-Za-z_]\w*)\s*:\s*([\s\S]+)$/.exec(raw);
+        const prop = named ? args.find((a) => a.name === named[1]) : args[i];
+        if (!prop?.array) continue;
+        const valueRaw = named ? named[2].trim() : raw.trim();
+        const resolved = resolveExpr(valueRaw, stmts);
+        if (resolved.startsWith("[") || arrayLiteralItems(resolved) !== null) continue;
+        if (!leadingCall(resolved)) continue;
+        const next = replaceArgValue(src, seg, prop, "[" + valueRaw + "]");
+        if (next && next !== src) {
+          src = next;
+          changed = true;
+          break;
+        }
+      }
+      if (changed) break;
+    }
+    if (!changed) break;
+  }
+  return src;
+}
+
+function resolveExpr(expr: string, stmts: Map<string, string>, seen = new Set<string>()): string {
+  let t = expr.trim();
+  while (/^[A-Za-z_]\w*$/.test(t) && stmts.has(t) && !seen.has(t)) {
+    seen.add(t);
+    t = (stmts.get(t) ?? "").trim();
+  }
+  return t;
+}
+
+function arrayLiteralItems(expr: string): string[] | null {
+  const t = expr.trim();
+  if (!t.startsWith("[")) return null;
+  const close = matchBracket(t, 0);
+  if (close !== t.length - 1) return null;
+  return splitTop(t, 1, close).map((s) => s.text);
+}
+
+function resolvedArrayItems(expr: string, stmts: Map<string, string>, seen = new Set<string>()): string[] | null {
+  const resolved = resolveExpr(expr, stmts, seen);
+  const items = arrayLiteralItems(resolved);
+  if (!items) return null;
+  const out: string[] = [];
+  for (const raw of items) {
+    const item = raw.trim();
+    const inner = resolveExpr(item, stmts, new Set(seen));
+    const nested = arrayLiteralItems(inner);
+    if (nested) {
+      const sub = resolvedArrayItems(item, stmts, new Set(seen));
+      if (sub) out.push(...sub);
+      else out.push(...nested);
+    } else out.push(item);
+  }
+  return out;
+}
+
+function flattenTableColumns(source: string): string {
+  let src = source;
+  for (let pass = 0; pass < 40; pass++) {
+    let changed = false;
+    for (const call of findCalls(src, new Set(["Table"]))) {
+      const args = splitTop(src, call.open + 1, call.end);
+      if (args.length === 0) continue;
+      const first = args[0];
+      const raw = first.text.trim();
+      if (!raw.startsWith("[")) continue;
+      const open = first.start + src.slice(first.start, first.end).indexOf("[");
+      const close = matchBracket(src, open);
+      if (close < 0) continue;
+      const stmts = new Map(topStatements(src).map((s) => [s.name, rhsOf(s.text)] as const));
+      const items = splitTop(src, open + 1, close);
+      const hasNested = items.some((item) => {
+        const inner = resolveExpr(item.text, stmts);
+        return inner !== item.text.trim() && arrayLiteralItems(inner) !== null || arrayLiteralItems(inner) !== null && item.text.trim().startsWith("[");
+      });
+      if (!hasNested) continue;
+      const expanded = resolvedArrayItems(src.slice(open, close + 1), stmts);
+      if (!expanded) continue;
+      if (items.length === 1 && /^[A-Za-z_]\w*$/.test(items[0].text.trim()) && arrayLiteralItems(resolveExpr(items[0].text, stmts))) {
+        src = src.slice(0, open) + items[0].text.trim() + src.slice(close + 1);
+      } else {
+        const replacement = "[" + expanded.join(", ") + "]";
+        src = src.slice(0, open) + replacement + src.slice(close + 1);
+      }
+      changed = true;
+      break;
+    }
+    if (!changed) break;
+  }
+  return src;
+}
+
+function analyzeColumn(raw: string, stmts: Map<string, string>): { label: string; values: string[]; array: boolean } | null {
+  const expr = resolveExpr(raw, stmts);
+  const c = leadingCall(expr, "Col");
+  if (!c || c.args.length < 2) return null;
+  const labelExpr = resolveExpr(c.args[0] ?? "", stmts);
+  if (/^[A-Za-z_]\w*$/.test(labelExpr)) return null;
+  const labelLit = stringLiteral(labelExpr);
+  const label = labelLit !== null ? labelLit : cellText(labelExpr);
+  const dataExpr = c.args[1] ?? "";
+  const dataResolved = resolveExpr(dataExpr, stmts);
+  if (!dataResolved || /^[A-Za-z_]\w*$/.test(dataResolved)) return null;
+  const dataItems = arrayLiteralItems(dataResolved);
+  if (dataItems === null && stringLiteral(dataResolved) === null && !/^(?:-?\d+(?:\.\d+)?|true|false|null)$/.test(dataResolved)) return null;
+  if (dataItems !== null) {
+    const values = dataItems.map((rawItem) => {
+      const item = resolveExpr(rawItem, stmts);
+      const lit = stringLiteral(item);
+      return lit !== null ? lit : cellText(item);
+    });
+    return { label, values, array: true };
+  }
+  const scalar = resolveExpr(dataExpr, stmts);
+  const lit = stringLiteral(scalar);
+  return { label, values: [lit !== null ? lit : cellText(scalar)], array: false };
+}
+
+function parsedTablesValid(root: unknown): boolean {
+  let ok = true;
+  const walk = (v: unknown): void => {
+    if (!ok) return;
+    if (Array.isArray(v)) {
+      for (const x of v) walk(x);
+      return;
+    }
+    if (!v || typeof v !== "object") return;
+    const n = v as Node;
+    if (n.type === "element") {
+      if (n.typeName === "Table") {
+        const cols = (n.props as Record<string, unknown> | undefined)?.columns;
+        if (!Array.isArray(cols)) {
+          ok = false;
+          return;
+        }
+        const lengths = new Set<number>();
+        for (const col of cols) {
+          const data = (col as Node | null)?.props?.data as unknown;
+          if (!Array.isArray(data)) {
+            ok = false;
+            return;
+          }
+          lengths.add(data.length);
+        }
+        if (lengths.size > 1) {
+          ok = false;
+          return;
+        }
+      }
+      for (const val of Object.values((n.props as Record<string, unknown> | undefined) ?? {})) walk(val);
+      return;
+    }
+    for (const val of Object.values(v as Record<string, unknown>)) walk(val);
+  };
+  walk(root);
+  return ok;
 }
 
 function fixNamedArguments(source: string, lib: GateLibrary): string {
@@ -1676,57 +2382,75 @@ function cellText(raw: string): string {
 
 function recoverTables(source: string, lib: GateLibrary): string {
   if (!("SectionBlock" in lib.components) || !("SectionItem" in lib.components) || !("ListBlock" in lib.components) || !("ListItem" in lib.components)) return source;
+  // A valid program with valid tables passes through table recovery byte for byte.
+  let parsed: any = null;
+  try {
+    parsed = parserFor(lib).parse(source);
+  } catch {
+    parsed = null;
+  }
+  if (
+    parsed &&
+    parsed.meta.errors.length === 0 &&
+    parsed.meta.unresolved.length === 0 &&
+    parsed.meta.orphaned.length === 0 &&
+    parsedTablesValid(parsed.root)
+  ) {
+    return source;
+  }
+  if (parsed?.meta?.incomplete) return source;
   let src = source;
   for (let pass = 0; pass < 40; pass++) {
     let changed = false;
     for (const call of findCalls(src, new Set(["Table"]))) {
       const args = splitTop(src, call.open + 1, call.end);
       if (args.length === 0) continue;
-      const first = args[0];
-      if (!first.text.trim().startsWith("[")) continue;
-      const open = src.indexOf("[", first.start);
-      const close = matchBracket(src, open);
-      if (open < 0 || close < 0 || close > call.end) continue;
-      const cols = splitTop(src, open + 1, close);
-      if (cols.length === 0) continue;
-      const parsed: Array<{ label: string; values: string[]; array: boolean }> = [];
+      const stmts = new Map(topStatements(src).map((s) => [s.name, rhsOf(s.text)] as const));
+      const cols = resolvedArrayItems(args[0].text, stmts);
+      if (!cols || cols.length === 0) continue;
+      const parsedCols: Array<{ label: string; values: string[]; array: boolean }> = [];
       for (const col of cols) {
-        let expr = col.text.trim();
-        if (/^[A-Za-z_]\w*$/.test(expr)) {
-          const st = topStatements(src).find((s) => s.name === expr);
-          if (st) expr = rhsOf(st.text);
-        }
-        const c = leadingCall(expr, "Col");
-        if (!c || c.args.length < 2) {
-          parsed.length = 0;
+        const info = analyzeColumn(col, stmts);
+        if (!info) {
+          parsedCols.length = 0;
           break;
         }
-        const labelLit = c.args[0] !== undefined ? stringLiteral(c.args[0]) : null;
-        const label = labelLit !== null ? labelLit : cellText(c.args[0] ?? "");
-        const dataExpr = (c.args[1] ?? "").trim();
-        let array = false;
-        let values: string[] = [];
-        if (dataExpr.startsWith("[")) {
-          const dclose = matchBracket(dataExpr, 0);
-          if (dclose === dataExpr.length - 1) {
-            array = true;
-            values = splitTop(dataExpr, 1, dclose).map((s) => cellText(s.text));
-          } else values = [cellText(dataExpr)];
-        } else values = [cellText(dataExpr)];
-        parsed.push({ label, values, array });
+        parsedCols.push(info);
       }
-      if (parsed.length === 0) continue;
-      const lengths = new Set(parsed.map((p) => p.values.length));
-      const ragged = parsed.some((p) => !p.array) || lengths.size > 1;
+      if (parsedCols.length === 0) continue;
+      const lengths = new Set(parsedCols.map((p) => p.values.length));
+      const ragged = parsedCols.some((p) => !p.array) || lengths.size > 1;
       if (!ragged) continue;
-      const sections = parsed.map((col) => {
+      const sections = parsedCols.map((col) => {
         const content = col.values.length
           ? "[ListBlock([" + col.values.map((v) => "ListItem(" + JSON.stringify(v) + ")").join(", ") + "])]"
           : "[]";
         return "SectionItem(" + JSON.stringify(col.label) + ", " + JSON.stringify(col.label) + ", " + content + ")";
       });
       const replacement = "SectionBlock([" + sections.join(", ") + "], false)";
-      src = src.slice(0, call.start) + replacement + src.slice(call.end + 1);
+      let next = src.slice(0, call.start) + replacement + src.slice(call.end + 1);
+      const touched = new Set<string>();
+      const addRefs = (text: string) => {
+        for (const m of blankedSource(text).matchAll(/\b([A-Za-z_]\w*)\b/g)) touched.add(m[1]);
+      };
+      addRefs(src.slice(call.start, call.end + 1));
+      for (let guard = 0; guard < 50; guard++) {
+        const map = new Map(topStatements(next).map((s) => [s.name, s] as const));
+        let removed = false;
+        for (const name of [...touched]) {
+          if (name === "root") continue;
+          const st = map.get(name);
+          if (!st) continue;
+          if (countName(next, name, [[st.start, st.start + name.length]]) !== 0) continue;
+          addRefs(rhsOf(st.text));
+          next = next.slice(0, st.rawStart) + next.slice(st.lineEnd);
+          touched.delete(name);
+          removed = true;
+          break;
+        }
+        if (!removed) break;
+      }
+      src = next;
       changed = true;
       break;
     }

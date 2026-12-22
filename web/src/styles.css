@@ -1799,7 +1799,11 @@ input.switch:focus-visible { outline: 2px solid var(--focus); outline-offset: 2p
 .ou-query-state button.quiet { min-height: var(--ctl-sm); padding: 0.125rem 0.5rem; border: 1px solid var(--hair); border-radius: var(--r-sm); background: var(--canvas); color: var(--ink); font: inherit; cursor: pointer; }
 .ou-query-state button.quiet:hover:not(:disabled) { background: var(--rail); }
 .ou-query-fetched, .ou-query-quiet { margin: 0.25rem 0 0; color: var(--ink-2); font-family: var(--font-ui); font-size: var(--fs-caption); }
+.ou-query-states { display: flex; flex-direction: column; gap: 0.125rem; margin-top: 0.25rem; }
 .ou-media-live .openui-markdown-image { max-width: 100%; height: auto; }
+.ou-media-live:focus-visible { outline: 2px solid var(--focus, var(--ink)); outline-offset: 2px; }
+.ou-media-gallery { display: flex; flex-direction: column; gap: 0.5rem; }
+.ou-media-list { min-width: 0; }
 .ou-markdown { font-family: var(--font-ui); font-size: var(--fs-body); line-height: 1.5rem; color: var(--ink); }
 .ou-markdown-link { color: var(--cobalt); text-decoration: underline; }
 .ou-text-content { margin: 0; }

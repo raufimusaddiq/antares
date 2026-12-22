@@ -1,4 +1,4 @@
-import { createContext, createElement, useContext, useState, type ReactNode } from "react";
+import { createContext, createElement, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { createLibrary, defineComponent, useIsStreaming } from "@openuidev/react-lang";
 import { openuiChatLibrary } from "@openuidev/react-ui/genui-lib";
 import {
@@ -95,12 +95,23 @@ function MediaQuiet({ raw, alt }: { raw: string | null; alt: string }) {
   );
 }
 
-function MediaGateButton({ d, reserve, onApprove }: { d: MediaDecision; reserve: string; onApprove: () => void }) {
+function MediaGateButton({
+  d,
+  reserve,
+  onApprove,
+  label = "Load picture",
+}: {
+  d: MediaDecision;
+  reserve: string;
+  onApprove: () => void;
+  label?: string;
+}) {
+  const aria = d.host ? `${label} from ${d.host}` : label;
   return (
     <div className="ou-media-frame ou-media-gate" data-reserve={reserve}>
       <span className="ou-media-gate-row">
-        <button type="button" className="quiet" onClick={onApprove}>
-          Load picture
+        <button type="button" className="quiet" aria-label={aria} onClick={onApprove}>
+          {label}
         </button>
         <span className="ou-media-host">{d.host}</span>
       </span>
@@ -110,7 +121,7 @@ function MediaGateButton({ d, reserve, onApprove }: { d: MediaDecision; reserve:
 
 function MediaUnavailable({ d, reserve }: { d: MediaDecision; reserve: string }) {
   return (
-    <div className="ou-media-frame ou-media-fallback" data-reserve={reserve} role="status">
+    <div className="ou-media-frame ou-media-fallback" data-reserve={reserve}>
       <span>
         Picture unavailable
         {d.alt ? ` — ${d.alt}` : ""}
@@ -137,14 +148,29 @@ function MediaNode({
 }) {
   const env = useGateEnv();
   const d = mediaDecision(src, alt, env);
-  const [failed, setFailed] = useState(false);
+  const [failedKey, setFailedKey] = useState<string | null>(null);
+  const [activatedKey, setActivatedKey] = useState<string | null>(null);
+  const liveRef = useRef<HTMLDivElement>(null);
+  const failed = failedKey === d.key;
+  useEffect(() => {
+    if (activatedKey === d.key && d.mode === "image" && !failed) liveRef.current?.focus({ preventScroll: true });
+  }, [activatedKey, d.key, d.mode, failed]);
   if (d.mode === "quiet") return <MediaQuiet raw={d.raw} alt={d.alt} />;
   if (d.mode === "placeholder") return <MediaPlaceholder d={d} reserve={reserve} />;
   if (d.mode === "gate")
-    return <MediaGateButton d={d} reserve={reserve} onApprove={() => env.approval.approve(d.raw!)} />;
+    return (
+      <MediaGateButton
+        d={d}
+        reserve={reserve}
+        onApprove={() => {
+          setActivatedKey(d.key);
+          env.approval.approve(d.raw!);
+        }}
+      />
+    );
   if (d.mode === "unavailable" || failed) return <MediaUnavailable d={d} reserve={reserve} />;
   return (
-    <div className="ou-media-live" onErrorCapture={() => setFailed(true)}>
+    <div ref={liveRef} className="ou-media-live" tabIndex={-1} onErrorCapture={() => setFailedKey(d.key)}>
       {render(proxyImageUrl(d.raw!), d.alt)}
     </div>
   );
@@ -314,10 +340,22 @@ function ReplyImageTextLarge({ props }: any) {
 
 function ReplyImageGallery({ props }: any) {
   const env = useGateEnv();
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<ReadonlySet<string>>(() => new Set());
+  const [approvalTick, setApprovalTick] = useState(0);
+  const galleryRef = useRef<HTMLDivElement>(null);
+  const gatesRef = useRef<HTMLDivElement>(null);
+  const pendingFocus = useRef(false);
   const images = Array.isArray(props.images) ? (props.images as Array<Record<string, unknown>>) : [];
-  if (images.length === 0) return null;
   const decisions = images.map((img) => mediaDecision(img?.src, img?.alt, env));
+  const keyOf = (i: number, d: MediaDecision) => `${i}:${d.key}`;
+  useEffect(() => {
+    if (!pendingFocus.current) return;
+    pendingFocus.current = false;
+    const next = gatesRef.current?.querySelector<HTMLButtonElement>("button");
+    if (next) next.focus({ preventScroll: true });
+    else galleryRef.current?.focus({ preventScroll: true });
+  }, [approvalTick, env.approval.approved, failed]);
+  if (images.length === 0) return null;
   if (!env.live) {
     return (
       <div className="ou-gallery-quiet">
@@ -338,59 +376,81 @@ function ReplyImageGallery({ props }: any) {
       </div>
     );
   }
-  if (failed) {
-    return (
-      <div className="ou-gallery-fallback">
-        {decisions.map((d, i) => (
-          <MediaUnavailable key={i} d={d} reserve="gallery" />
-        ))}
-      </div>
-    );
+  const live = decisions
+    .map((d, i) => ({ d, i }))
+    .filter(({ d, i }) => d.mode === "image" && !failed.has(keyOf(i, d)));
+  const unavailable = decisions
+    .map((d, i) => ({ d, i }))
+    .filter(({ d, i }) => d.mode === "unavailable" || (d.mode === "image" && failed.has(keyOf(i, d))));
+  const groups = new Map<string, MediaDecision[]>();
+  for (const d of decisions) {
+    if (d.mode !== "gate") continue;
+    const list = groups.get(d.host) ?? [];
+    list.push(d);
+    groups.set(d.host, list);
   }
-  const allLive = decisions.every((d) => d.mode === "image");
-  if (allLive) {
-    return (
-      <div onErrorCapture={() => setFailed(true)}>
-        <NativeImageGallery
-          images={images.map((img, i) => ({
-            src: proxyImageUrl(decisions[i].raw!),
-            alt: typeof img.alt === "string" ? img.alt : undefined,
-            details: typeof img.details === "string" ? img.details : undefined,
-          }))}
-        />
-      </div>
+  const onGalleryError = (e: { target: EventTarget | null }) => {
+    const t = e.target as HTMLElement | null;
+    if (!t || t.tagName !== "IMG") return;
+    const src = t.getAttribute("src");
+    if (!src) return;
+    const found = decisions.findIndex(
+      (d, i) => d.mode === "image" && !failed.has(keyOf(i, d)) && proxyImageUrl(d.raw!) === src,
     );
-  }
+    if (found < 0) return;
+    setFailed((prev) => new Set(prev).add(keyOf(found, decisions[found])));
+  };
   return (
-    <div className="ou-gallery-gates">
-      {decisions.map((d, i) => {
-        if (d.mode === "gate")
-          return <MediaGateButton key={i} d={d} reserve="gallery" onApprove={() => env.approval.approve(d.raw!)} />;
-        if (d.mode === "unavailable")
-          return <MediaUnavailable key={i} d={d} reserve="gallery" />;
-        return (
-          <MediaNode
-            key={i}
-            src={images[i].src}
-            alt={images[i].alt}
-            reserve="gallery"
-            render={(proxy, alt) => <NativeImage src={proxy} alt={alt} />}
+    <div className="ou-media-gallery">
+      {live.length > 0 && (
+        <div ref={galleryRef} className="ou-media-live" tabIndex={-1} onErrorCapture={onGalleryError}>
+          <NativeImageGallery
+            images={live.map(({ d, i }) => ({
+              src: proxyImageUrl(d.raw!),
+              alt: typeof images[i]?.alt === "string" ? (images[i].alt as string) : undefined,
+              details: typeof images[i]?.details === "string" ? (images[i].details as string) : undefined,
+            }))}
           />
-        );
-      })}
+        </div>
+      )}
+      {(groups.size > 0 || unavailable.length > 0) && (
+        <div ref={gatesRef} className="ou-media-notes">
+          {[...groups.values()].map((group, gi) => (
+            <MediaGateButton
+              key={gi}
+              d={group[0]}
+              reserve="gallery"
+              label={group.length > 1 ? `Load ${group.length} pictures` : "Load picture"}
+              onApprove={() => {
+                pendingFocus.current = true;
+                setApprovalTick((n) => n + 1);
+                for (const d of group) env.approval.approve(d.raw!);
+              }}
+            />
+          ))}
+          {unavailable.map(({ d, i }) => (
+            <MediaUnavailable key={`${i}:${d.key}`} d={d} reserve="gallery" />
+          ))}
+        </div>
+      )}
     </div>
   );
 }
 
 function ReplyListBlock({ props, renderNode, bindSource, statementId }: any) {
   const env = useGateEnv();
+  const [failed, setFailed] = useState<ReadonlySet<string>>(() => new Set());
   const items = Array.isArray(props.items) ? props.items : [];
   const notes: Array<{ raw: string; alt: string; host: string; key: string; mode: MediaMode }> = [];
   const mapped = items.map((item: any) => {
     const image = item?.props?.image;
     if (!image || typeof image !== "object") return item;
     const d = mediaDecision(image.src, image.alt ?? item?.props?.title, env);
-    if (d.mode === "image") return { ...item, props: { ...item.props, image: { ...image, src: proxyImageUrl(d.raw!) } } };
+    if (d.mode === "image") {
+      const proxy = proxyImageUrl(d.raw!);
+      if (failed.has(proxy)) return { ...item, props: { ...item.props, image: undefined } };
+      return { ...item, props: { ...item.props, image: { ...image, src: proxy } } };
+    }
     if (d.mode === "gate" || d.mode === "quiet" || d.mode === "placeholder")
       notes.push({ raw: d.raw ?? "", alt: d.alt, host: d.host, key: d.key, mode: d.mode });
     return { ...item, props: { ...item.props, image: undefined } };
@@ -400,10 +460,18 @@ function ReplyListBlock({ props, renderNode, bindSource, statementId }: any) {
     typeof orig === "function"
       ? createElement(orig, { ...props, props: { ...props, items: mapped }, renderNode, bindSource, statementId })
       : null;
+  const onErrorCapture = (e: { target: EventTarget | null }) => {
+    const t = e.target as HTMLElement | null;
+    if (!t || t.tagName !== "IMG") return;
+    const src = t.getAttribute("src");
+    if (src) setFailed((prev) => (prev.has(src) ? prev : new Set(prev).add(src)));
+  };
   return (
     <>
       <GateNotes notes={notes} approve={env.approval.approve} />
-      {inner}
+      <div className="ou-media-list" onErrorCapture={onErrorCapture}>
+        {inner}
+      </div>
     </>
   );
 }
@@ -484,6 +552,3 @@ export function libraryWith(names: readonly string[], extra: readonly string[] =
     });
   return createLibrary({ root: "Card", components } as never);
 }
-
-export { GateNotes };
-export type { ReplyContextValue };

@@ -31,7 +31,7 @@ func TestVisualizeIsPerChatAndReachesOnlyItsRuns(t *testing.T) {
 
 	first := alice.send(on, "visual question")
 	instr := ownInstructions(t, runBodyFor(t, a, "visual question"))
-	vi, gi, pi := strings.Index(instr, "[antares-openui v4]"), strings.Index(instr, openUIPrompt), strings.Index(instr, "Be brief.")
+	vi, gi, pi := strings.Index(instr, "[antares-openui v5]"), strings.Index(instr, openUIPrompt), strings.Index(instr, "Be brief.")
 	if vi != 0 || gi < vi || pi < gi {
 		t.Errorf("instructions with visualize on: %q", instr)
 	}
@@ -40,6 +40,12 @@ func TestVisualizeIsPerChatAndReachesOnlyItsRuns(t *testing.T) {
 	}
 	if strings.Contains(strings.ToLower(openUIInstruction), "plausible") || strings.Contains(strings.ToLower(openUIInstruction), "realistic") {
 		t.Errorf("instruction invites invented data")
+	}
+	if strings.Contains(openUIInstruction, "Mutation") || strings.Contains(openUIInstruction, "Inline Mode") {
+		t.Errorf("instruction advertises a blocked write or inline mode")
+	}
+	if !strings.Contains(openUIInstruction, "public_json") {
+		t.Errorf("instruction does not explain the single live-data tool")
 	}
 	alice.send(off, "plain question")
 	instr = ownInstructions(t, runBodyFor(t, a, "plain question"))
