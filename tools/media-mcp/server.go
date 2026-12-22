@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/json"
-	"io"
 	"net/http"
 	"time"
 )
@@ -28,8 +27,6 @@ func NewServer(tokenSecret, internalToken []byte, store *Store, kenari *KenariCl
 	s.mux.HandleFunc("GET /healthz", s.handleHealth)
 	s.mux.Handle("/mcp", s.mcp)
 	s.mux.HandleFunc("GET /internal/media/{slug}/{filename}", s.requireInternal(s.handleGetMedia))
-	s.mux.HandleFunc("GET /internal/config/models", s.requireInternal(s.handleGetModels))
-	s.mux.HandleFunc("PUT /internal/config/models", s.requireInternal(s.handlePutModels))
 	s.mux.HandleFunc("DELETE /internal/tenants/{slug}", s.requireInternal(s.handleDeleteTenant))
 	return s
 }
@@ -72,41 +69,6 @@ func (s *Server) handleGetMedia(w http.ResponseWriter, r *http.Request) {
 	h.Set("Content-Security-Policy", "sandbox; default-src 'none'")
 	http.ServeContent(w, r, "", time.Time{}, f)
 	_ = st
-}
-
-func (s *Server) handleGetModels(w http.ResponseWriter, _ *http.Request) {
-	configured, effective := s.store.Models()
-	writeJSON(w, http.StatusOK, map[string]any{
-		"imageModel":          configured.ImageModel,
-		"videoModel":          configured.VideoModel,
-		"effectiveImageModel": effective.ImageModel,
-		"effectiveVideoModel": effective.VideoModel,
-		"defaultImageModel":   DefaultImageModel,
-		"defaultVideoModel":   DefaultVideoModel,
-	})
-}
-
-func (s *Server) handlePutModels(w http.ResponseWriter, r *http.Request) {
-	r.Body = http.MaxBytesReader(w, r.Body, 4096)
-	dec := json.NewDecoder(r.Body)
-	dec.DisallowUnknownFields()
-	var body struct {
-		ImageModel *string `json:"imageModel"`
-		VideoModel *string `json:"videoModel"`
-	}
-	if dec.Decode(&body) != nil || dec.Decode(&struct{}{}) != io.EOF || body.ImageModel == nil || body.VideoModel == nil {
-		writeJSONError(w, http.StatusBadRequest, "body must be {\"imageModel\": id, \"videoModel\": id}")
-		return
-	}
-	if !ValidModelID(*body.ImageModel) || !ValidModelID(*body.VideoModel) {
-		writeJSONError(w, http.StatusBadRequest, "invalid model id")
-		return
-	}
-	if err := s.store.SetModels(ModelsConfig{ImageModel: *body.ImageModel, VideoModel: *body.VideoModel}); err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "could not persist model settings")
-		return
-	}
-	s.handleGetModels(w, r)
 }
 
 func (s *Server) handleDeleteTenant(w http.ResponseWriter, r *http.Request) {

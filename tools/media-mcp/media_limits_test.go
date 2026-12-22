@@ -19,20 +19,11 @@ import (
 func newHarnessWithOptions(t *testing.T, upstream http.Handler, opts KenariOptions) *harness {
 	t.Helper()
 	dir := t.TempDir()
-	store, err := NewStore(dir, "", "")
+	store, err := NewStore(dir)
 	if err != nil {
 		t.Fatalf("NewStore: %v", err)
 	}
-	// Every video needs a readable model list; a test that has nothing to say about it gets one without its model.
-	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if mux, ok := upstream.(*http.ServeMux); ok && r.URL.Path == "/models" {
-			if _, pattern := mux.Handler(r); pattern == "" {
-				_, _ = w.Write([]byte(`{"data":[{"id":"another-model"}]}`))
-				return
-			}
-		}
-		upstream.ServeHTTP(w, r)
-	}))
+	up := httptest.NewServer(withModelList(upstream))
 	t.Cleanup(up.Close)
 	if opts.PollInterval <= 0 {
 		opts.PollInterval = 2 * time.Millisecond
@@ -416,7 +407,7 @@ func TestPerTenantSlotsAndDailyCaps(t *testing.T) {
 		imageOK(w, r)
 	})
 	// Reuse same store by constructing handler over it.
-	up2 := httptest.NewServer(failUp)
+	up2 := httptest.NewServer(withModelList(failUp))
 	t.Cleanup(up2.Close)
 	k2, _ := NewKenariClient(up2.URL, testUpstreamKey, KenariOptions{PollInterval: 2 * time.Millisecond, PollDeadline: 2 * time.Second})
 	srv2 := NewServer(testTokenSecret, testInternalToken, h.store, k2, "rev2")
@@ -441,7 +432,7 @@ func TestPerTenantSlotsAndDailyCaps(t *testing.T) {
 	}
 
 	// Counts survive a restart (new Store on same dir).
-	reloaded, err := NewStore(h.dataDir, "", "")
+	reloaded, err := NewStore(h.dataDir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -507,7 +498,7 @@ func TestPerTenantSlotsAndDailyCaps(t *testing.T) {
 func TestDailyCapZeroAndDayRollover(t *testing.T) {
 	t.Setenv("MEDIA_MCP_DAILY_IMAGES", "0")
 	dir := t.TempDir()
-	store, err := NewStore(dir, "", "")
+	store, err := NewStore(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -525,7 +516,7 @@ func TestDailyCapZeroAndDayRollover(t *testing.T) {
 
 	// Rollover: yesterday's full count does not block today.
 	t.Setenv("MEDIA_MCP_DAILY_IMAGES", "1")
-	store2, err := NewStore(dir, "", "")
+	store2, err := NewStore(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -539,7 +530,7 @@ func TestDailyCapZeroAndDayRollover(t *testing.T) {
 
 	// Invalid env values are rejected.
 	t.Setenv("MEDIA_MCP_DAILY_IMAGES", "-1")
-	if _, err := NewStore(dir, "", ""); err == nil {
+	if _, err := NewStore(dir); err == nil {
 		t.Fatal("expected invalid MEDIA_MCP_DAILY_IMAGES to fail")
 	}
 }

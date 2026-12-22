@@ -182,19 +182,20 @@ func (m *MCPHandler) handleToolCall(ctx context.Context, w http.ResponseWriter, 
 		return
 	}
 
-	_, effModels := m.store.Models()
-
 	switch params.Name {
 	case "image_generate":
-		m.runImage(ctx, w, id, slug, effModels.ImageModel, params.Arguments)
+		m.runImage(ctx, w, id, slug, params.Arguments)
 	case "video_generate":
-		m.runVideo(ctx, w, id, slug, effModels.VideoModel, params.Arguments)
+		m.runVideo(ctx, w, id, slug, params.Arguments)
 	default:
 		writeRPCError(w, id, -32601, "unknown tool")
 	}
 }
 
 func logMediaJob(slug, kind, model, result string, start time.Time, bytes int, jobID, cost string) {
+	if model == "" { // it ended before one was picked
+		model = "-"
+	}
 	if jobID == "" {
 		jobID = "-"
 	}
@@ -204,6 +205,7 @@ func logMediaJob(slug, kind, model, result string, start time.Time, bytes int, j
 
 // jobBill is what one job costs, for its result text and log line.
 type jobBill struct {
+	model  string // the one picked for this job
 	charge *mediaCharge
 	cost   int64
 	known  bool
@@ -212,6 +214,7 @@ type jobBill struct {
 func (b *jobBill) hooks(s *Store, slug, kind string) jobHooks {
 	return jobHooks{
 		MustPrice: s.dailyIDR > 0,
+		Picked:    func(model string) { b.model = model },
 		Reserve: func(cost int64, known bool) error {
 			c, err := s.ReserveCharge(slug, kind, cost, known)
 			var se *SpendLimitError
@@ -237,9 +240,9 @@ func (b *jobBill) release() {
 
 func (b *jobBill) line() string {
 	if !b.known {
-		return "Estimated cost: unknown (the provider lists no price)."
+		return "Model: " + b.model + ". Estimated cost: unknown."
 	}
-	return "Estimated cost: " + formatIDR(b.cost) + "."
+	return "Model: " + b.model + ". Estimated cost: " + formatIDR(b.cost) + "."
 }
 
 // logCost is the list price in rupiah: "-" when the job never reached the provider or was refunded.
@@ -295,7 +298,7 @@ func (m *MCPHandler) releaseSlot(slug, kind string) {
 	}
 }
 
-func (m *MCPHandler) runImage(ctx context.Context, w http.ResponseWriter, id json.RawMessage, slug, model string, rawArgs json.RawMessage) {
+func (m *MCPHandler) runImage(ctx context.Context, w http.ResponseWriter, id json.RawMessage, slug string, rawArgs json.RawMessage) {
 	start := time.Now()
 	result := reasonProviderError
 	bytesOut := 0
@@ -303,7 +306,7 @@ func (m *MCPHandler) runImage(ctx context.Context, w http.ResponseWriter, id jso
 	var bill jobBill
 	defer bill.release()
 	defer func() {
-		logMediaJob(slug, "image", model, result, start, bytesOut, jobID, bill.logCost())
+		logMediaJob(slug, "image", bill.model, result, start, bytesOut, jobID, bill.logCost())
 	}()
 
 	ctx, cancel := context.WithTimeout(ctx, m.kenari.CallTimeout())
@@ -337,7 +340,7 @@ func (m *MCPHandler) runImage(ctx context.Context, w http.ResponseWriter, id jso
 		return
 	}
 
-	data, jid, err := m.kenari.GenerateImageJob(ctx, model, args.Prompt, args.AspectRatio, bill.hooks(m.store, slug, "image"))
+	data, jid, err := m.kenari.GenerateImageJob(ctx, args.Prompt, args.AspectRatio, bill.hooks(m.store, slug, "image"))
 	jobID = jid
 	if err != nil {
 		result = mediaResultCode(err)
@@ -355,7 +358,7 @@ func (m *MCPHandler) runImage(ctx context.Context, w http.ResponseWriter, id jso
 	writeToolSuccess(w, id, "Generated image: MEDIA:/"+slug+"/"+filename+"\n"+bill.line())
 }
 
-func (m *MCPHandler) runVideo(ctx context.Context, w http.ResponseWriter, id json.RawMessage, slug, model string, rawArgs json.RawMessage) {
+func (m *MCPHandler) runVideo(ctx context.Context, w http.ResponseWriter, id json.RawMessage, slug string, rawArgs json.RawMessage) {
 	start := time.Now()
 	result := reasonProviderError
 	bytesOut := 0
@@ -363,7 +366,7 @@ func (m *MCPHandler) runVideo(ctx context.Context, w http.ResponseWriter, id jso
 	var bill jobBill
 	defer bill.release()
 	defer func() {
-		logMediaJob(slug, "video", model, result, start, bytesOut, jobID, bill.logCost())
+		logMediaJob(slug, "video", bill.model, result, start, bytesOut, jobID, bill.logCost())
 	}()
 
 	ctx, cancel := context.WithTimeout(ctx, m.kenari.CallTimeout())
@@ -399,7 +402,7 @@ func (m *MCPHandler) runVideo(ctx context.Context, w http.ResponseWriter, id jso
 		return
 	}
 
-	data, ct, jid, err := m.kenari.GenerateVideoJob(ctx, model, args.Prompt, args.AspectRatio, args.Resolution, args.Duration, bill.hooks(m.store, slug, "video"))
+	data, ct, jid, err := m.kenari.GenerateVideoJob(ctx, args.Prompt, args.AspectRatio, args.Resolution, args.Duration, bill.hooks(m.store, slug, "video"))
 	jobID = jid
 	if err != nil {
 		result = mediaResultCode(err)
@@ -522,11 +525,11 @@ func mcpToolDefinitions() []map[string]any {
 					},
 					"resolution": map[string]any{
 						"type":        "string",
-						"description": "Optional resolution: 360p, 720p, or 1080p.",
+						"description": "Optional resolution: 360p, 720p, or 1080p. The cheapest model is used, so the clip may have another resolution.",
 					},
 					"duration": map[string]any{
 						"type":        "integer",
-						"description": "Optional target duration in seconds.",
+						"description": "Optional target duration in seconds. The cheapest model is used; the clip gets the nearest length it can make.",
 					},
 				},
 				"required": []string{"prompt"},

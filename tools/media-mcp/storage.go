@@ -20,15 +20,11 @@ const (
 	MaxImageBytes = 25 << 20
 	MaxVideoBytes = 200 << 20
 
-	DefaultImageModel = "agnes-image-2-5-flash:free"
-	DefaultVideoModel = "veo-3.1-lite"
-
 	DefaultDailyImages = 0
 	DefaultDailyVideos = 0
 	DefaultDailyIDR    = 0
 
-	modelsFileName = ".models.json"
-	usageFileName  = ".usage.json"
+	usageFileName = ".usage.json"
 )
 
 var (
@@ -36,7 +32,6 @@ var (
 	ErrInvalidPayload = errors.New("invalid media payload")
 
 	filenameRE = regexp.MustCompile(`^[a-f0-9]{32}\.(png|jpg|jpeg|webp|gif|mp4|webm|mov)$`)
-	modelIDRE  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/-]{0,99}$`)
 )
 
 // ValidFilename reports whether name is a safe generated media filename.
@@ -44,26 +39,9 @@ func ValidFilename(name string) bool {
 	return filenameRE.MatchString(name)
 }
 
-// ValidModelID reports whether id is empty (meaning default) or a valid model identifier.
-func ValidModelID(id string) bool {
-	return id == "" || modelIDRE.MatchString(id)
-}
-
-// ModelsConfig holds the active default image and video generation models.
-type ModelsConfig struct {
-	ImageModel string `json:"imageModel"`
-	VideoModel string `json:"videoModel"`
-}
-
-// Store manages per-tenant generated media directories and model configuration.
+// Store manages per-tenant generated media directories and daily usage.
 type Store struct {
-	dataDir string
-	envImg  string
-	envVid  string
-
-	mu     sync.RWMutex
-	models ModelsConfig
-
+	dataDir     string
 	dailyImages int
 	dailyVideos int
 	dailyIDR    int64
@@ -71,13 +49,10 @@ type Store struct {
 	pending     map[string]int64 // micro-IDR reserved by jobs not accepted yet, per tenant
 }
 
-// NewStore initializes a Store at dataDir and loads persisted model settings if present.
-func NewStore(dataDir, envImageModel, envVideoModel string) (*Store, error) {
+// NewStore initializes a Store at dataDir .
+func NewStore(dataDir string) (*Store, error) {
 	if !filepath.IsAbs(dataDir) {
 		return nil, errors.New("dataDir must be an absolute path")
-	}
-	if !ValidModelID(envImageModel) || !ValidModelID(envVideoModel) {
-		return nil, errors.New("invalid default media model id")
 	}
 	if err := os.MkdirAll(dataDir, 0o750); err != nil {
 		return nil, err
@@ -97,74 +72,13 @@ func NewStore(dataDir, envImageModel, envVideoModel string) (*Store, error) {
 	if dailyIDR > 1_000_000_000 {
 		return nil, errors.New("MEDIA_MCP_DAILY_IDR must be at most 1000000000")
 	}
-	s := &Store{
+	return &Store{
 		dataDir:     dataDir,
-		envImg:      envImageModel,
-		envVid:      envVideoModel,
 		dailyImages: dailyImages,
 		dailyVideos: dailyVideos,
 		dailyIDR:    int64(dailyIDR),
 		pending:     map[string]int64{},
-	}
-	if err := s.loadModels(); err != nil {
-		return nil, err
-	}
-	return s, nil
-}
-
-func (s *Store) loadModels() error {
-	root, err := os.OpenRoot(s.dataDir)
-	if err != nil {
-		return err
-	}
-	defer root.Close()
-	raw, err := root.ReadFile(modelsFileName)
-	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil
-		}
-		return err
-	}
-	var cfg ModelsConfig
-	if err := json.Unmarshal(raw, &cfg); err != nil {
-		return err
-	}
-	if !ValidModelID(cfg.ImageModel) || !ValidModelID(cfg.VideoModel) {
-		return errors.New("persisted models config contains invalid model id")
-	}
-	s.models = cfg
-	return nil
-}
-
-// Models returns the persisted config, env overrides, and effective resolved models.
-func (s *Store) Models() (configured ModelsConfig, effective ModelsConfig) {
-	s.mu.RLock()
-	configured = s.models
-	s.mu.RUnlock()
-
-	effective.ImageModel = firstNonEmpty(configured.ImageModel, s.envImg, DefaultImageModel)
-	effective.VideoModel = firstNonEmpty(configured.VideoModel, s.envVid, DefaultVideoModel)
-	return configured, effective
-}
-
-// SetModels validates and atomically persists default image and video models.
-func (s *Store) SetModels(cfg ModelsConfig) error {
-	if !ValidModelID(cfg.ImageModel) || !ValidModelID(cfg.VideoModel) {
-		return errors.New("invalid model id")
-	}
-	raw, err := json.MarshalIndent(cfg, "", "  ")
-	if err != nil {
-		return err
-	}
-	raw = append(raw, '\n')
-
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err := writeAtomic(s.dataDir, modelsFileName, raw); err != nil {
-		return err
-	}
-	s.models = cfg
-	return nil
+	}, nil
 }
 
 // SaveImage validates image magic bytes and size, then writes it into the tenant's directory.
@@ -507,13 +421,4 @@ func mediaTypeForExt(ext string) string {
 	default:
 		return ""
 	}
-}
-
-func firstNonEmpty(vals ...string) string {
-	for _, v := range vals {
-		if v != "" {
-			return v
-		}
-	}
-	return ""
 }

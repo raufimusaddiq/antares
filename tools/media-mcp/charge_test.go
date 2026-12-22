@@ -22,7 +22,7 @@ func spent(t *testing.T, s *Store, slug string) tenantUsage {
 func TestReserveChargeLimits(t *testing.T) {
 	t.Setenv("MEDIA_MCP_DAILY_IDR", "5000")
 	dir := t.TempDir()
-	s, err := NewStore(dir, "", "")
+	s, err := NewStore(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,7 +58,7 @@ func TestReserveChargeLimits(t *testing.T) {
 	if _, err := s.ReserveCharge(alice, "video", 0, false); err != nil {
 		t.Fatalf("an unknown price is left to the count limit: %v", err)
 	}
-	reloaded, err := NewStore(dir, "", "")
+	reloaded, err := NewStore(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +79,7 @@ func TestSpendLimitStopsTheJobBeforeTheProvider(t *testing.T) {
 	failure.Store("")
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /models", func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(`{"data":[{"id":"veo-3.1-lite","video_durations":[8],"video_resolutions":["720p"],"pricing_lines":[{"billable":"output_video","endpoint":"videos","micro_idr":500000000,"unit":"second","variant":"720p"}]}]}`))
+		_, _ = w.Write([]byte(`{"data":[{"id":"test-video","endpoints":["videos"],"modalities":{"input":["text"]},"video_durations":[8],"video_resolutions":["720p"],"pricing_lines":[{"billable":"output_video","endpoint":"videos","micro_idr":500000000,"unit":"second","variant":"720p"}]}]}`))
 	})
 	mux.HandleFunc("POST /videos/generations", func(w http.ResponseWriter, r *http.Request) {
 		posts.Add(1)
@@ -116,7 +116,7 @@ func TestSpendLimitStopsTheJobBeforeTheProvider(t *testing.T) {
 
 	failure.Store("")
 	text, isErr, _ := callTool(t, h.ts.URL, tok, "video_generate", args)
-	if isErr || !strings.Contains(text, "\nEstimated cost: Rp 4.000.") {
+	if isErr || !strings.Contains(text, "\nModel: test-video. Estimated cost: Rp 4.000.") {
 		t.Fatalf("first video: %q", text)
 	}
 	before := posts.Load()
@@ -145,7 +145,7 @@ func TestVideoWithUnknownCostIsNotStarted(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const noLengths = `{"data":[{"id":"veo-3.1-lite","video_resolutions":["720p"],"pricing_lines":[{"billable":"output_video","endpoint":"videos","micro_idr":500000000,"unit":"second","variant":"720p"}]}]}`
+	const noLengths = `{"data":[{"id":"test-video","endpoints":["videos"],"modalities":{"input":["text"]},"video_resolutions":["720p"],"pricing_lines":[{"billable":"output_video","endpoint":"videos","micro_idr":500000000,"unit":"second","variant":"720p"}]}]}`
 	for _, c := range []struct {
 		name  string
 		list  func(http.ResponseWriter)
@@ -153,7 +153,7 @@ func TestVideoWithUnknownCostIsNotStarted(t *testing.T) {
 		want  string
 		posts int32
 	}{
-		{"list unreadable", func(w http.ResponseWriter) { w.WriteHeader(http.StatusBadGateway) }, map[string]any{"prompt": "a cat"}, "prices can't be read", 0},
+		{"list unreadable", func(w http.ResponseWriter) { w.WriteHeader(http.StatusBadGateway) }, map[string]any{"prompt": "a cat"}, "can't be read right now", 0},
 		{"no length anywhere", func(w http.ResponseWriter) { _, _ = w.Write([]byte(noLengths)) }, map[string]any{"prompt": "a cat"}, "can't be worked out", 0},
 		{"over the limit by the given length", func(w http.ResponseWriter) { _, _ = w.Write([]byte(noLengths)) }, map[string]any{"prompt": "a cat", "duration": 12}, "Rp 5.000", 0},
 		{"given length is used", func(w http.ResponseWriter) { _, _ = w.Write([]byte(noLengths)) }, map[string]any{"prompt": "a cat", "duration": 6}, "", 1},
@@ -174,13 +174,13 @@ func TestVideoWithUnknownCostIsNotStarted(t *testing.T) {
 	}
 }
 
-// With no settings there is no daily limit, and an unreadable price list does not stop a video.
+// With no settings there is no daily limit.
 func TestNoDailyLimitsByDefault(t *testing.T) {
 	for _, k := range []string{"MEDIA_MCP_DAILY_IMAGES", "MEDIA_MCP_DAILY_VIDEOS", "MEDIA_MCP_DAILY_IDR"} {
 		t.Setenv(k, "")
 	}
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /models", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusBadGateway) })
+	mux.HandleFunc("GET /models", func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(testModelList)) })
 	mux.HandleFunc("POST /videos/generations", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"id": "vid_1"})
 	})

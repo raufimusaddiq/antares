@@ -404,6 +404,7 @@ func (k *KenariClient) doJSON(ctx context.Context, method, path string, body any
 
 // jobHooks tie a job to the tenant's limits. Any of them may be nil.
 type jobHooks struct {
+	Picked    func(model string)
 	MustPrice bool                               // a rupiah limit is set, so a video whose cost is unknown must not start
 	Reserve   func(cost int64, known bool) error // before the provider is called; an error stops the job
 	Accepted  func()                             // the provider took the job
@@ -415,6 +416,12 @@ func (h jobHooks) reserve(cost int64, known bool) error {
 		return nil
 	}
 	return h.Reserve(cost, known)
+}
+
+func (h jobHooks) picked(model string) {
+	if h.Picked != nil {
+		h.Picked(model)
+	}
 }
 
 func (h jobHooks) accepted() {
@@ -429,9 +436,9 @@ func (h jobHooks) refunded() {
 	}
 }
 
-// GenerateImageJob generates an image and reports its price and acceptance through hooks.
+// GenerateImageJob generates an image with the cheapest listed model and reports its price and acceptance through hooks.
 // Creation is never retried after it reaches the provider.
-func (k *KenariClient) GenerateImageJob(ctx context.Context, model, prompt, aspectRatio string, hooks jobHooks) ([]byte, string, error) {
+func (k *KenariClient) GenerateImageJob(ctx context.Context, prompt, aspectRatio string, hooks jobHooks) ([]byte, string, error) {
 	prompt = strings.TrimSpace(prompt)
 	if prompt == "" {
 		return nil, "", &mediaError{code: reasonBadRequest, msg: "Prompt is required."}
@@ -443,7 +450,12 @@ func (k *KenariClient) GenerateImageJob(ctx context.Context, model, prompt, aspe
 	}
 	defer k.release()
 
-	if err := hooks.reserve(k.ImageCost(callCtx, model)); err != nil {
+	model, cost, err := k.cheapestImage(callCtx)
+	if err != nil {
+		return nil, "", err
+	}
+	hooks.picked(model)
+	if err := hooks.reserve(cost, true); err != nil {
 		return nil, "", err
 	}
 	reqBody := map[string]any{
@@ -495,9 +507,9 @@ func (k *KenariClient) GenerateImageJob(ctx context.Context, model, prompt, aspe
 	return imgBytes, "", nil
 }
 
-// GenerateVideoJob runs Kenari's async video workflow, returning the provider job id.
+// GenerateVideoJob runs Kenari's async video workflow with the cheapest listed model, returning the provider job id.
 // Creation is never retried; polling and download retry transient failures up to five times.
-func (k *KenariClient) GenerateVideoJob(ctx context.Context, model, prompt, aspectRatio, resolution string, duration *int, hooks jobHooks) ([]byte, string, string, error) {
+func (k *KenariClient) GenerateVideoJob(ctx context.Context, prompt, aspectRatio, resolution string, duration *int, hooks jobHooks) ([]byte, string, string, error) {
 	prompt = strings.TrimSpace(prompt)
 	if prompt == "" {
 		return nil, "", "", &mediaError{code: reasonBadRequest, msg: "Prompt is required."}
@@ -512,36 +524,26 @@ func (k *KenariClient) GenerateVideoJob(ctx context.Context, model, prompt, aspe
 	aspect := normalizeVideoAspect(aspectRatio)
 	res := normalizeResolution(resolution)
 
-	info, read := k.mediaModel(callCtx, model)
-	if !read && hooks.MustPrice { // without the list neither the length nor the price is known, so the rupiah limit could not be applied
-		return nil, "", "", &mediaError{code: reasonProviderError, msg: "Video prices can't be read right now, so the video was not started. Nothing was charged. Try again in a minute."}
+	pick, err := k.cheapestVideo(callCtx, res)
+	if err != nil {
+		return nil, "", "", err
 	}
-	resolutions := info.resolutions
+	hooks.picked(pick.id)
 	body := map[string]any{
-		"model":        model,
+		"model":        pick.id,
 		"prompt":       prompt,
 		"aspect_ratio": aspect,
+		"resolution":   pick.resolution,
 	}
-	if d, ok := nearestInt(info.durations, duration); ok {
+	if d, ok := nearestInt(pick.durations, duration); ok {
 		body["duration"] = d
 	} else if duration != nil && *duration > 0 {
 		body["duration"] = *duration // the list names no lengths for this model: let the provider judge
 	}
-	if len(resolutions) > 0 {
-		if containsString(resolutions, res) {
-			body["resolution"] = res
-		} else {
-			body["resolution"] = resolutions[0]
-		}
-	} else if res != "" {
-		body["resolution"] = res
-	}
-
 	seconds, _ := body["duration"].(int)
-	tier, _ := body["resolution"].(string)
-	cost, known := info.videoCost(tier, seconds)
-	if !known && hooks.MustPrice && info.pricesVideo() { // it has a price, just not one for this clip: never run it past the rupiah limit
-		return nil, "", "", &mediaError{code: reasonBadRequest, msg: "The cost of this video can't be worked out, so it was not started. Give a duration in seconds and a resolution the model supports."}
+	cost, known := clipCost(pick.perSecond, seconds)
+	if !known && hooks.MustPrice { // the length is not known, so the rupiah limit could not be applied
+		return nil, "", "", &mediaError{code: reasonBadRequest, msg: "The cost of this video can't be worked out, so it was not started. Give a duration in seconds."}
 	}
 	if err := hooks.reserve(cost, known); err != nil {
 		return nil, "", "", err
