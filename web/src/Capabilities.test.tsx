@@ -75,6 +75,7 @@ describe("capability discovery on the client", () => {
     const page = renderToStaticMarkup(<CapabilitiesScreen />);
     expect(page.match(/<h1/g)).toHaveLength(1);
     expect(page).toContain(">Capabilities</h1>");
+    expect(page).not.toContain("What the assistant backend reports");
     expect(renderToStaticMarkup(<CapabilitiesTable inv={parseInventory(body)!} />)).toMatch(/^<section[^>]*><h2/);
   });
 
@@ -84,6 +85,10 @@ describe("capability discovery on the client", () => {
     expect(html).toContain('role="switch"');
     expect(html).toContain('class="switch"');
     expect(html).not.toContain('type="checkbox" class="tool-check"');
+    expect(html).not.toContain("tool-locked");
+    const locked = { ...policy, tools: [...policy.tools, { name: "shell", label: "Shell", description: "", state: "off" as const, reason: "Not enabled" }] };
+    const lockedHtml = renderToStaticMarkup(<AssistantTools policy={locked} onSave={async () => ({ ok: true as const, value: locked })} />);
+    expect(lockedHtml).toContain("Not available to accounts (1)");
   });
 });
 

@@ -58,10 +58,16 @@ describe("Admin → Models", () => {
     expect(await screen.findByRole("rowheader", { name: "DeepSeek" })).toBeTruthy();
     expect((screen.getByLabelText("DeepSeek for everyone") as HTMLInputElement).checked).toBe(true);
     expect((screen.getByLabelText("GLM for everyone") as HTMLInputElement).checked).toBe(false);
-    expect(screen.getByText("812 calls · 9.4M tokens")).toBeTruthy();
+    expect(screen.getByText("812 calls · 9.400.000 tokens")).toBeTruthy();
     expect(screen.getByText("Summaries and titles", { selector: "td" })).toBeTruthy();
     expect(document.body.textContent).toContain("never per person");
     expect(document.body.textContent).toContain("Images and videos have no setting here: each one uses the cheapest model Kenari offers at that moment, and the result shows the model and its estimated cost.");
+  });
+
+  it("shows exact grouped usage counts without abbreviating large numbers", async () => {
+    server({ read: () => view({ models: [{ id: "deepseek", name: "DeepSeek", on: true, purposes: text, defaultFor: [], usage: { calls: 1_234_567, tokens: 9_400_000_000 } }] }) });
+    render(<AdminScreens route={{ kind: "models" }} onNavigate={vi.fn()} />);
+    expect(await screen.findByText("1.234.567 calls · 9.400.000.000 tokens")).toBeTruthy();
   });
 
   it("switches a model off by sending the list of models that are off, and reads again", async () => {

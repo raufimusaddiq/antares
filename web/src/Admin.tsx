@@ -93,10 +93,6 @@ export function AdminShell({ email, route, onNavigate, onSignOut, signOutBusy = 
     document.title = `${ADMIN_TITLES[route.kind]} · Antares`;
   }, [route.kind]);
   useEffect(() => {
-    // On a phone the nav scrolls sideways: bring the current section's link into view.
-    document.querySelector(".admin-nav a.current")?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
-  }, [route.kind]);
-  useEffect(() => {
     document.body.classList.add("admin");
     return () => document.body.classList.remove("admin");
   }, []);
@@ -478,13 +474,26 @@ export function UserDetail({ user, onDecide, onRequeue }: { user: AdminUser; onD
 
       <h2>Provisioning</h2>
       <div className="actions">
-        {(["tenant-binding", "tenant-verify"] as Requeue[]).map((m) => (
-          <button key={m} type="button" className="quiet" onClick={() => choose({ kind: "requeue", action: m })}>
-            {REQUEUES[m].label}
-          </button>
-        ))}
+        {(["tenant-binding", "tenant-verify"] as Requeue[]).map((m) => {
+          const blocked = user.approvalStatus !== "APPROVED" || (m === "tenant-verify" && !user.binding);
+          return (
+            <button key={m} type="button" className="quiet" disabled={blocked} aria-describedby={blocked ? "requeue-rule" : undefined} onClick={() => choose({ kind: "requeue", action: m })}>
+              {REQUEUES[m].label}
+            </button>
+          );
+        })}
       </div>
-      <p className="label">Both are refused by the server unless the account is approved.</p>
+      {user.approvalStatus !== "APPROVED" ? (
+        <p id="requeue-rule" className="label">
+          Provisioning can only be requeued for approved accounts.
+        </p>
+      ) : (
+        !user.binding && (
+          <p id="requeue-rule" className="label">
+            Requeue verification needs an existing binding.
+          </p>
+        )
+      )}
 
       <h2>Sessions</h2>
       <div className="actions">
@@ -503,13 +512,18 @@ export function UserDetail({ user, onDecide, onRequeue }: { user: AdminUser; onD
   );
 }
 
-export function UserScreen({ id }: { id: string }) {
+export function UserScreen({ id, onBack }: { id: string; onBack: () => void }) {
   const [state, reload] = useLoad((s) => getUser(id, s), `user-${id}`);
   // AdminScreens keys this component by id, so state never outlives the account it was loaded for.
   const [override, setOverride] = useState<AdminUser | null>(null);
+  const back = (
+    <a href="/admin/users" className="back" onClick={(e) => go(e, onBack, "/admin/users")}>
+      ← Users
+    </a>
+  );
   if (state.kind === "loading") return <Loading what="account" />;
   if (state.kind === "forbidden") return <Forbidden />;
-  if (state.kind === "error") return <Problem message={state.message} onRetry={reload} />;
+  if (state.kind === "error") return <section>{back}<Problem message={state.message} onRetry={reload} /></section>;
   const user = override ?? state.value;
   // The action's response is the server's new view of the account: show it, do not compute one.
   const after = async (p: Promise<AdminResult<AdminUser>>): Promise<string> => {
@@ -518,7 +532,12 @@ export function UserScreen({ id }: { id: string }) {
     setOverride(r.value);
     return "";
   };
-  return <UserDetail user={user} onDecide={(a, reason) => after(decide(id, a, reason))} onRequeue={(m) => after(requeue(id, m))} />;
+  return (
+    <>
+      {back}
+      <UserDetail user={user} onDecide={(a, reason) => after(decide(id, a, reason))} onRequeue={(m) => after(requeue(id, m))} />
+    </>
+  );
 }
 
 // ---- audit log ------------------------------------------------------------------
@@ -589,7 +608,7 @@ export function AuditTable({ entries, hasOlder, hasNewer, onOlder, onNewer, quer
         <h1 id="audit-h">Audit log</h1>
         <AuditExport />
       </div>
-      <p className="label">Who did what to which account, and when. Metadata only: no conversation content is ever recorded here.</p>
+      <p className="label">Metadata only. No conversation content.</p>
       {onQuery && <AuditFilter query={query} onQuery={onQuery} />}
       {entries.length === 0 && <p className="label">{query ? "No entries match that search." : hasNewer ? "No more entries." : "Nothing has been recorded yet."}</p>}
       {entries.length > 0 && (
@@ -821,11 +840,10 @@ export function CapabilitiesScreen() {
   const [state, reload] = useLoad((s) => getCapabilities(s), "capabilities");
   const [tools, reloadTools] = useLoad((s) => getToolPolicy(s), "tool-policy");
   const [writing, reloadWriting] = useLoad((s) => getWritingRules(s), "writing-rules");
-  const { state: runtime, ownUpdating: runtimeOwnUpdating, reload: reloadRuntime } = useRuntimeStatus();
+  const { state: runtime, ownUpdating: runtimeOwnUpdating, refreshing: runtimeRefreshing, reload: reloadRuntime } = useRuntimeStatus();
   return (
     <section aria-labelledby="caps-page-h">
       <h1 id="caps-page-h">Capabilities</h1>
-      <p className="label">What the assistant backend reports, and the choices every account's assistant follows.</p>
       {runtime.kind === "loading" ? (
         <Loading what="Assistant runtime" />
       ) : runtime.kind === "forbidden" ? null : runtime.kind === "error" ? (
@@ -836,6 +854,7 @@ export function CapabilitiesScreen() {
           onRefresh={() => reloadRuntime()}
           onUpdateSuccess={() => reloadRuntime(true)}
           ownUpdating={runtimeOwnUpdating}
+          refreshing={runtimeRefreshing}
         />
       )}
       {writing.kind === "loading" ? (
@@ -937,17 +956,19 @@ export function AssistantTools({ policy, onSave }: { policy: ToolPolicy; onSave:
           </span>
         </p>
       </form>
-      <details className="tool-locked">
-        <summary>Not available to accounts ({locked.length})</summary>
-        <ul>
-          {locked.map((t) => (
-            <li key={t.name}>
-              <code>{t.name}</code>
-              {t.state === "on" && <span className="badge bad">On by the server default</span>} {t.reason}
-            </li>
-          ))}
-        </ul>
-      </details>
+      {locked.length > 0 && (
+        <details className="tool-locked">
+          <summary>Not available to accounts ({locked.length})</summary>
+          <ul>
+            {locked.map((t) => (
+              <li key={t.name}>
+                <code>{t.name}</code>
+                {t.state === "on" && <span className="badge bad">On by the server default</span>} {t.reason}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
     </section>
   );
 }
@@ -980,40 +1001,40 @@ function UsageTotals({ u }: { u: KenariUsage }) {
   // 0 tokens alongside real requests is "not reported", not a measured zero, so it is shown as "—" (AGENTS.md rule 5).
   const tokenCell = (requests: number, tokens: number) => (requests > 0 && tokens === 0 ? "—" : grouped(tokens));
   return (
-    <div className="table-wrap">
-      <table className="admin-table usage-table">
+    <div className="table-wrap provider-usage">
+      <table className="admin-table usage-table" role="table">
         <caption className="label">
           Whole provider account, {day(u.start)} to {day(u.end)} (UTC). — means the provider reported no tokens for that
           row, not that it used none.
         </caption>
-        <thead>
-          <tr>
-            <th scope="col">Model</th>
-            <th scope="col">Billing</th>
-            <th scope="col">Requests</th>
-            <th scope="col">Input tokens</th>
-            <th scope="col">Output tokens</th>
-            <th scope="col">Charged to balance</th>
+        <thead role="rowgroup">
+          <tr role="row">
+            <th scope="col" role="columnheader">Model</th>
+            <th scope="col" role="columnheader">Billing</th>
+            <th scope="col" role="columnheader">Requests</th>
+            <th scope="col" role="columnheader">Input tokens</th>
+            <th scope="col" role="columnheader">Output tokens</th>
+            <th scope="col" role="columnheader">Charged to balance</th>
           </tr>
         </thead>
-        <tbody>
+        <tbody role="rowgroup">
           {u.rows.map((r) => (
-            <tr key={`${r.model}/${r.billingKind}`}>
-              <th scope="row">{r.model}</th>
-              <td>{r.billingKind}</td>
-              <td>{grouped(r.requests)}</td>
-              <td>{tokenCell(r.requests, r.promptTokens)}</td>
-              <td>{tokenCell(r.requests, r.completionTokens)}</td>
-              <td>{microRp(r.costMicroIdr)}</td>
+            <tr key={`${r.model}/${r.billingKind}`} role="row">
+              <th scope="row" role="rowheader">{r.model}</th>
+              <td role="cell"><span className="cell-label">Billing</span>{r.billingKind}</td>
+              <td role="cell"><span className="cell-label">Requests</span>{grouped(r.requests)}</td>
+              <td role="cell"><span className="cell-label">Input tokens</span>{tokenCell(r.requests, r.promptTokens)}</td>
+              <td role="cell"><span className="cell-label">Output tokens</span>{tokenCell(r.requests, r.completionTokens)}</td>
+              <td role="cell"><span className="cell-label">Charged to balance</span>{microRp(r.costMicroIdr)}</td>
             </tr>
           ))}
-          <tr>
-            <th scope="row">Total</th>
-            <td />
-            <td>{grouped(u.total.requests)}</td>
-            <td>{tokenCell(u.total.requests, u.total.promptTokens)}</td>
-            <td>{tokenCell(u.total.requests, u.total.completionTokens)}</td>
-            <td>{microRp(u.total.costMicroIdr)}</td>
+          <tr role="row">
+            <th scope="row" role="rowheader">Total</th>
+            <td role="cell"><span className="cell-label">Billing</span>—</td>
+            <td role="cell"><span className="cell-label">Requests</span>{grouped(u.total.requests)}</td>
+            <td role="cell"><span className="cell-label">Input tokens</span>{tokenCell(u.total.requests, u.total.promptTokens)}</td>
+            <td role="cell"><span className="cell-label">Output tokens</span>{tokenCell(u.total.requests, u.total.completionTokens)}</td>
+            <td role="cell"><span className="cell-label">Charged to balance</span>{microRp(u.total.costMicroIdr)}</td>
           </tr>
         </tbody>
       </table>
@@ -1132,7 +1153,7 @@ export function AdminScreens({ route, onNavigate }: { route: AdminRoute; onNavig
     case "users":
       return <UsersScreen onOpen={onNavigate} />;
     case "user":
-      return <UserScreen key={route.id} id={route.id} />;
+      return <UserScreen key={route.id} id={route.id} onBack={() => onNavigate("/admin/users")} />;
     case "posts":
       return <AdminPostsScreen onOpen={onNavigate} />;
     case "post":

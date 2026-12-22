@@ -607,6 +607,17 @@ button.quiet.on:where(:not(.openui-root *)) { background: var(--peri); color: va
 .usage-table th, .usage-table td { white-space: nowrap; overflow-wrap: normal; }
 .usage-panel .usage-table tbody td:first-child { white-space: normal; overflow-wrap: anywhere; min-width: 7rem; }
 .usage-panel .usage-chat tbody td:nth-child(2) { white-space: normal; }
+.provider-usage { container-type: inline-size; }
+.provider-usage .cell-label { display: none; }
+@container (max-width: 736px) {
+  .provider-usage .usage-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .provider-usage .usage-table, .provider-usage .usage-table tbody { display: block; }
+  .provider-usage .usage-table tr { display: grid; gap: 0.25rem; padding: 0.75rem 0.875rem; border-bottom: 1px solid var(--hair); }
+  .provider-usage .usage-table tr:last-child { border-bottom: 0; }
+  .provider-usage .usage-table th, .provider-usage .usage-table td { display: flex; justify-content: space-between; align-items: baseline; gap: 0.75rem; padding: 0; border-bottom: 0; text-align: right; white-space: normal; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+  .provider-usage .usage-table tbody th { text-align: left; font-size: var(--fs-body); font-weight: 600; }
+  .provider-usage .usage-table .cell-label { display: block; font-family: var(--font-mono); font-size: var(--fs-caption); color: var(--ink-2); }
+}
 .stat-tile.lead { background: var(--peri); border-color: var(--hair); box-shadow: var(--hard-sm); }
 .stat-tile.lead dt { color: var(--ink-2); }
 .stat-tile.lead dd { color: var(--ink); font-size: var(--fs-title-lg); }
@@ -637,14 +648,14 @@ button.quiet.on:where(:not(.openui-root *)) { background: var(--peri); color: va
   .admin-nav a.navlink { white-space: nowrap; }
 }
 @media (max-width: 40rem) {
-  .admin-app .bar { gap: 0.25rem 0.5rem; padding: 0.5rem 0.625rem; }
+  .admin-app .bar { gap: 0.25rem 0.5rem; padding: 0.5rem 0.75rem; }
   .admin-app .bar .brand { flex: none; font-size: var(--fs-body); }
   .admin-app .bar .brand svg { width: 1.5rem; height: 1.5rem; }
   .admin-app .bar .who-am-i { flex: 1 1 0; min-width: 0; margin-left: 0; font-size: var(--fs-small); }
-  .admin-app .bar > button { flex: none; min-height: var(--ctl-sm); padding: 0.125rem 0.625rem; font-size: var(--fs-small); }
-  .admin-nav { order: 3; flex-basis: 100%; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin-left: 0; padding-bottom: 0.125rem; }
-  .admin-nav::-webkit-scrollbar { display: none; }
-  .admin-nav a.navlink { flex: none; padding: 0.25rem 0.625rem; font-size: var(--fs-small); }
+  .admin-app .bar > button { flex: none; min-height: var(--ctl-lg); padding: 0.25rem 0.5rem; font-size: var(--fs-small); }
+  .admin-main { padding: 0.5rem 0 2rem; }
+  .admin-nav { order: 3; flex-basis: 100%; flex-wrap: wrap; gap: 0.25rem 0.5rem; margin-left: 0; }
+  .admin-nav a.navlink { flex: none; min-height: var(--ctl-lg); padding: 0.25rem 0.5rem; font-size: var(--fs-small); }
   /* The user list as cards: the name and email get the full width, then role, the two statuses and the last attempt.
      A five-column table at phone width left the name a few letters wide. */
   /* The header row stays in the accessibility tree, only out of sight; each cell shows its own label instead. */

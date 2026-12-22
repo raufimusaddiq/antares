@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { describeAdminCode } from "./adminApi";
 import { Forbidden, Loading, Problem, useLoad } from "./adminLoad";
 import { PURPOSES, PURPOSE_COPY, getModels, setBlocked, setDefaults, type ModelRow, type ModelsView, type Purpose } from "./adminModelsApi";
+import { grouped } from "./format";
 
 // Admin → Models (specs/004-admin-full-control): a switch per model (off = nobody can choose or use it), a default per purpose, and
 // what each model has been used for. The server decides what runs and whether a saved default still works; this screen only says so.
@@ -11,8 +12,6 @@ const WARNING: Record<string, string> = {
   sunset: "Past its sunset date. The service default is in use.",
   off: "Switched off. The service default is in use.",
 };
-
-const num = (n: number) => new Intl.NumberFormat("en", { notation: n >= 1_000_000 ? "compact" : "standard", maximumFractionDigits: 1 }).format(n);
 
 /** The models a purpose can offer: the ones switched on and made for it, plus the saved choice, so the screen never shows a choice it is not making. */
 export function offersFor(view: ModelsView, p: Purpose): { id: string; label: string }[] {
@@ -166,7 +165,7 @@ function ModelTable({ view, onChanged }: { view: ModelsView; onChanged: () => vo
                   </td>
                   <td role="cell">
                     <span className="cell-label">Last 30 days</span>
-                    {m.usage ? `${num(m.usage.calls)} calls · ${num(m.usage.tokens)} tokens` : "—"}
+                    {m.usage ? `${grouped(m.usage.calls)} calls · ${grouped(m.usage.tokens)} tokens` : "—"}
                   </td>
                   <td role="cell">
                     <span className="cell-label">For everyone</span>
