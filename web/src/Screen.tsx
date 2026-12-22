@@ -17,6 +17,10 @@ interface Props {
   onSignOut: () => void;
   /** Why the last sign-out did not fully work; empty when it did. */
   signOutMessage?: string;
+  /** True while a refresh is in flight; the current status stays visible. */
+  refreshing?: boolean;
+  /** True while the sign-out request is in flight. */
+  signOutBusy?: boolean;
 }
 
 interface Copy {
@@ -105,7 +109,7 @@ function copyFor(view: View): Copy {
   }
 }
 
-export function Screen({ view, onRefresh, onSignOut, signOutMessage = "" }: Props) {
+export function Screen({ view, onRefresh, onSignOut, signOutMessage = "", refreshing = false, signOutBusy = false }: Props) {
   const c = copyFor(view);
   const account = view.screen === "account" ? view.account : null;
   const showLogin = view.screen === "login" || view.screen === "login-failed";
@@ -155,8 +159,8 @@ export function Screen({ view, onRefresh, onSignOut, signOutMessage = "" }: Prop
         </p>
       )}
       {c.refresh && (
-        <button type="button" className="quiet" data-icon="regenerate" onClick={onRefresh}>
-          Refresh
+        <button type="button" className="quiet" data-icon="regenerate" onClick={onRefresh} disabled={refreshing} aria-busy={refreshing || undefined}>
+          {refreshing ? "Refreshing…" : "Refresh"}
         </button>
       )}
       {blog && (
@@ -166,8 +170,8 @@ export function Screen({ view, onRefresh, onSignOut, signOutMessage = "" }: Prop
         </div>
       )}
       {account && (
-        <button type="button" className="quiet" data-icon="logout" onClick={onSignOut}>
-          Sign out
+        <button type="button" className="quiet" data-icon="logout" onClick={onSignOut} disabled={signOutBusy} aria-busy={signOutBusy || undefined}>
+          {signOutBusy ? "Signing out…" : "Sign out"}
         </button>
       )}
       {signOutMessage && <p role="alert">{signOutMessage}</p>}

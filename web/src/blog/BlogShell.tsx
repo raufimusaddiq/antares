@@ -140,11 +140,11 @@ export function BlogShell({
               >
                 Settings
               </button>
-              <button type="button" className="quiet" data-icon="logout" disabled={signOutBusy} onClick={() => onSignOut()}>
+              <button type="button" className="quiet" data-icon="logout" onClick={() => onSignOut()} disabled={signOutBusy} aria-busy={signOutBusy || undefined}>
                 {signOutBusy ? "Signing out…" : "Sign out"}
               </button>
-              {signOutError && <p role="alert">{signOutError}</p>}
             </div>
+            {signOutError && !settings && <p className="notice" role="alert">{signOutError}</p>}
           </div>
         </header>
         <nav id="blog-rail" className="side" aria-label="Antares">

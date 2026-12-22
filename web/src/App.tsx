@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { loadSession, signOut, type Session, type SignOutResult } from "./api";
 import { AdminScreens, AdminShell, Forbidden } from "./Admin";
 import { Chat } from "./Chat";
@@ -77,7 +77,11 @@ export function signOutWords(r: SignOutResult, everywhere: boolean): string {
 
 export function App() {
   const [session, setSession] = useState<Session>({ kind: "loading" });
+  const [signOutBusy, setSignOutBusy] = useState(false);
   const [signOutMessage, setSignOutMessage] = useState("");
+  const [refreshing, setRefreshing] = useState(false);
+  const refreshCtl = useRef<AbortController | null>(null);
+  const signOutPending = useRef(false);
   const [failed] = useState(loginFailed);
   const [path, setPath] = useState(() => window.location.pathname);
   // The chat a notification pointed at: from the address, or remembered across sign-in.
@@ -113,12 +117,24 @@ export function App() {
   }, []);
 
   const refresh = useCallback(() => {
+    refreshCtl.current?.abort();
     const ctl = new AbortController();
-    void loadSession(failed, ctl.signal).then((s) => !ctl.signal.aborted && setSession(s));
-    return () => ctl.abort();
+    refreshCtl.current = ctl;
+    return loadSession(failed, ctl.signal).then((s) => {
+      if (ctl.signal.aborted) return false;
+      setSession(s);
+      return true;
+    });
   }, [failed]);
 
-  useEffect(() => refresh(), [refresh]);
+  useEffect(() => {
+    void refresh();
+    return () => refreshCtl.current?.abort();
+  }, [refresh]);
+
+  useEffect(() => {
+    if (session.kind === "account") setSignOutMessage("");
+  }, [session]);
 
   const known = isKnownPath(path);
   const view = viewOf(session, known);
@@ -126,9 +142,15 @@ export function App() {
   // Only a literal true signs out everywhere: screens that hand this straight to onClick pass a click event, which
   // must mean a plain sign-out.
   const onSignOut = (everywhere?: unknown) => {
+    if (signOutPending.current) return;
     // This device stops getting the account's alerts before the session ends (best effort).
     const all = everywhere === true;
+    signOutPending.current = true;
+    setSignOutBusy(true);
+    setSignOutMessage("");
     void revokeThisDevice().then(() => signOut(all)).then((r) => {
+      signOutPending.current = false;
+      setSignOutBusy(false);
       setSignOutMessage(signOutWords(r, all));
       if (r !== "failed") setSession({ kind: "anonymous", loginFailed: false });
     });
@@ -161,23 +183,28 @@ export function App() {
     if (isAdminPath(path)) {
       const route = parseAdminPath(path);
       return (
-        <AdminShell email={session.account.email} route={route} onNavigate={navigate} onSignOut={onSignOut}>
+        <AdminShell email={session.account.email} route={route} onNavigate={navigate} onSignOut={onSignOut} signOutBusy={signOutBusy} signOutError={signOutMessage}>
           {/* canAdmin only spares a non-admin a round of failing calls; the server guards each one. */}
           {session.account.canAdmin ? <AdminScreens route={route} onNavigate={navigate} /> : <Forbidden />}
         </AdminShell>
       );
     }
     const notices = blogWriting ? <TakedownNotices onOpen={isBlogPath(path) ? undefined : () => navigate("/blog")} /> : null;
-    if (isBlogPath(path)) return <>{notices}<BlogApp caps={blogCaps} email={session.account.email} name={session.account.displayName} route={parseBlogPath(path)} onNavigate={navigate} onChats={() => navigate("/")} onReadBlog={() => window.location.assign("/b")} onSignOut={onSignOut} /></>;
+    if (isBlogPath(path)) return <>{notices}<BlogApp caps={blogCaps} email={session.account.email} name={session.account.displayName} route={parseBlogPath(path)} onNavigate={navigate} onChats={() => navigate("/")} onReadBlog={() => window.location.assign("/b")} onSignOut={onSignOut} signOutBusy={signOutBusy} signOutError={signOutMessage} /></>;
     return <>{notices}<Chat initialChatId={chatIdFromPath(path) ?? deepLink ?? null} email={session.account.email} canAdmin={session.account.canAdmin} onAdmin={() => navigate("/admin/users")} onBlog={blogWriting ? () => navigate("/blog") : undefined} onReadBlog={() => window.location.assign("/b")} onSignOut={onSignOut} signOutError={signOutMessage} /></>;
   }
   return (
     <Screen
       view={view}
+      refreshing={refreshing}
+      signOutBusy={signOutBusy}
       signOutMessage={signOutMessage}
       onRefresh={() => {
-        setSession({ kind: "loading" });
-        refresh();
+        if (refreshing) return;
+        setRefreshing(true);
+        void refresh().then((done) => {
+          if (done) setRefreshing(false);
+        });
       }}
       onSignOut={onSignOut}
     />

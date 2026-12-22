@@ -61,7 +61,7 @@ export function SettingsDialog(props: { tab: SettingsTab; jobs: boolean; onClose
               <Notifications page />
               <h3>Sessions</h3>
               <p className="label">Ends this account's sessions on every device; each one has to sign in again.</p>
-              <button type="button" className="quiet" data-icon="logout" disabled={props.signOutBusy} onClick={props.onSignOutEverywhere}>
+              <button type="button" className="quiet" data-icon="logout" onClick={props.onSignOutEverywhere} disabled={props.signOutBusy} aria-busy={props.signOutBusy || undefined}>
                 {props.signOutBusy ? "Signing out…" : "Sign out everywhere"}
               </button>
               {props.signOutError && <p role="alert">{props.signOutError}</p>}
