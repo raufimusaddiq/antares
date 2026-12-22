@@ -455,6 +455,7 @@ button.danger:where(:not(.openui-root *)):hover:not(:disabled) { background: col
 .tablewrap.stacked td, .tablewrap.stacked th { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 12px; padding: 8px 12px; align-items: start; text-align: left; white-space: normal; border-bottom: 1px solid var(--hair); overflow-wrap: normal; }
 .tablewrap.stacked tr:last-child td { border-bottom: 0; }
 .tablewrap.stacked .cell-label { display: block; font-family: var(--font-ui); font-size: var(--fs-small); font-weight: 600; color: var(--ink-2); }
+.tablewrap.stacked .cell-label, .tablewrap.stacked .cell-label code { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
 .tablewrap.stacked .cell-value { display: block; min-width: 0; overflow-wrap: anywhere; }
 .turn th { font-family: var(--font-ui); font-size: var(--fs-small); font-weight: 600; letter-spacing: 0; text-transform: none; color: var(--ink-2); background: var(--rail); }
 .turn code { font-family: var(--font-mono); font-size: 0.88em; }
@@ -499,6 +500,11 @@ p.label { font: 400 0.875rem/1.25rem var(--font-ui); color: var(--ink-2); font-v
   .turn-controls > button[data-control="copy"] { flex: 0 0 auto; min-width: var(--ctl-lg); min-height: var(--ctl-lg); padding-inline: 0; justify-content: center; }
   .turn-controls > button[data-control="copy"] .turn-copy-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; }
 }
+@container (max-width: 23rem) {
+  .turn-controls:has(> button[data-control="copy"] span:not(.turn-copy-label)):has(> button:nth-child(3)) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; }
+  .turn-controls:has(> button[data-control="copy"] span:not(.turn-copy-label)):has(> button:nth-child(3)) > button { overflow-wrap: normal; }
+  .turn-controls:has(> button[data-control="copy"] span:not(.turn-copy-label)):has(> button:nth-child(3)) > button[data-control="copy"] { grid-column: 1 / -1; justify-self: start; padding-inline: 0.625rem; }
+}
 
 /* ---- composer: modern 2-row unified editorial card -------------------------------- */
 .composer { position: relative; container-type: inline-size; display: flex; flex-direction: column; flex-shrink: 0; align-items: stretch; gap: 0.5rem; width: 100%; max-width: 47.5rem; margin: 0 auto 0.5rem; padding: 0.75rem 0.875rem 0.625rem; background: var(--card); border: 1px solid var(--field-edge); border-radius: var(--r-lg); box-shadow: var(--hard); }
@@ -517,6 +523,17 @@ p.label { font: 400 0.875rem/1.25rem var(--font-ui); color: var(--ink-2); font-v
 @container (max-width: 512px) {
   .composer-bar .model-picker > summary .model-default-short { display: inline; }
   .composer-bar .model-picker > summary .model-default-full { display: none; }
+}
+@container (max-width: 26rem) {
+  .composer:has([data-intent]) .composer-bar-right { flex: 1 1 100%; }
+  .composer:has([data-intent]) .composer-bar-right .model-picker { flex: 1 1 0; min-width: 0; max-width: 100%; }
+  .composer:has([data-intent]) button[type="submit"] { display: none; }
+  .composer:has([data-intent]) .model-picker > summary { display: inline-flex; align-items: center; justify-content: center; max-inline-size: 100%; min-height: var(--ctl-lg); padding-inline: 6px; white-space: nowrap; overflow: hidden; overflow-wrap: normal; }
+  .composer:has([data-intent]) .model-picker > summary::after { display: none; }
+  .composer:has([data-intent]) .model-picker > summary .model-prefix { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; }
+  .composer:has([data-intent]) .model-picker > summary .model-default-short { display: inline; }
+  .composer:has([data-intent]) .model-picker > summary .model-default-full { display: none; }
+  .composer:has([data-intent]) .model-picker > summary .model-choice { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 }
 .composer textarea { width: 100%; min-width: 0; font: inherit; font-size: var(--fs-body); line-height: 1.5; padding: 0.25rem 0.25rem; color: var(--ink); background: transparent; border: 0; border-radius: 0; resize: vertical; min-height: var(--ctl-md); max-height: 12rem; field-sizing: content; }
 @supports (field-sizing: content) { .composer textarea { resize: none; } }
@@ -630,7 +647,8 @@ button.quiet.on:where(:not(.openui-root *)) { background: var(--peri); color: va
   .provider-usage .usage-table tr:last-child { border-bottom: 0; }
   .provider-usage .usage-table th, .provider-usage .usage-table td { display: flex; justify-content: space-between; align-items: baseline; gap: 0.75rem; padding: 0; border-bottom: 0; text-align: right; white-space: normal; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
   .provider-usage .usage-table tbody th { text-align: left; font-size: var(--fs-body); font-weight: 600; }
-  .provider-usage .usage-table .cell-label { display: block; font: 400 0.875rem/1.25rem var(--font-ui); color: var(--ink-2); }
+  .provider-usage .usage-table .cell-label { display: block; font: 400 0.875rem/1.25rem var(--font-ui); color: var(--ink-2); min-width: 0; white-space: normal; text-align: left; }
+  .provider-usage .usage-table td:last-child { white-space: nowrap; overflow-wrap: normal; }
   .provider-usage .usage-table > caption { display: block; box-sizing: border-box; width: 100%; margin: 0; padding: 12px 14px 4px; text-align: left; white-space: normal; font: 400 .875rem/1.25rem var(--font-ui); }
 }
 .stat-tile.lead { background: var(--peri); border-color: var(--hair); box-shadow: var(--hard-sm); }

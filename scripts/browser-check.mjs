@@ -132,8 +132,19 @@ function transcript(rich) {
 }
 const DATA = { [PLAIN]: transcript(false), [RICH]: transcript(true) };
 const b64 = (s) => Buffer.from(s).toString("base64url");
+const CUSTOM_TABLE_ANSWER = "Here is the monthly cost table.\n\n| model | `estimated_monthly_cost_idr` | monthly_usd | requests | tokens |\n|---|---:|---:|---:|---:|\n| alpha | Rp 154.000 | 9.5 | 1.200 | 40.000 |\n| beta | Rp 95.000 | 5.9 | 800 | 25.000 |";
+const CUSTOM_TABLE_TURNS = [
+  { seq: 0, role: "user", text: "Show the monthly cost table" },
+  { seq: 1, role: "assistant", text: CUSTOM_TABLE_ANSWER },
+];
+const KENARI_USAGE = {
+  state: "OK", source: "kenari.id: GET /v1/account/balance, /v1/account/quota, /v1/usage", scope: "shared-account", fetchedAt: "2026-10-25T10:00:00Z", stale: false,
+  balance: { state: "OK", data: { balanceMicroIdr: 25000000000, reservedMicroIdr: 1500000, availableMicroIdr: 24998500000, currency: "IDR" } },
+  quota: { state: "OK", data: { alertPct: 80, coupon: null, plan: { name: "Indie", windows: [{ key: "week", budgetRp: 75000, usedRp: 12000, remainingRp: 63000, usedFrac: 0.16, resetsAt: "2026-10-30T07:12:00Z" }] } } },
+  usage: { state: "OK", data: { start: 1788300000, end: 1790892000, rows: [{ model: "gemini-3-1-flash", billingKind: "payg", requests: 120, promptTokens: 480000, completionTokens: 96000, cachedPromptTokens: 0, cacheWritePromptTokens: 0, costMicroIdr: 15400000, catalogMicroIdr: 15400000 }], total: { requests: 120, promptTokens: 480000, completionTokens: 96000, cachedPromptTokens: 0, cacheWritePromptTokens: 0, costMicroIdr: 15400000, catalogMicroIdr: 15400000 } } },
+};
 
-const state = { manyPosts: false, visitor: false, meState: "ACTIVE", noWriting: false, log: [], delayMs: 15, models: false, admin: false, email: "reader@example.test", budgetReached: false, emptyList: false, hold: false, assets: new Map(), deleted: [], sent: [], failNextUpload: false, runs: new Map(), blogCheck: false, takedown: false, notices: [], posts: null, models: null, ai: null, progress: null, progressAnchor: null, entryPost: false, entryLong: false, entryDelayMs: 0, jobsTab: false, logoutFail: false, logoutDelayMs: 0, logoutStarted: false, notifications: false, templates: [], longModel: false, manyChats: false };
+const state = { manyPosts: false, visitor: false, meState: "ACTIVE", noWriting: false, log: [], delayMs: 15, models: false, admin: false, email: "reader@example.test", budgetReached: false, emptyList: false, hold: false, assets: new Map(), deleted: [], sent: [], failNextUpload: false, runs: new Map(), blogCheck: false, takedown: false, notices: [], posts: null, models: null, ai: null, progress: null, progressAnchor: null, entryPost: false, entryLong: false, entryDelayMs: 0, jobsTab: false, logoutFail: false, logoutDelayMs: 0, logoutStarted: false, notifications: false, templates: [], longModel: false, manyChats: false, customTable: false, held: [] };
 // A slow runner answers later than a fast one. MOCK_DELAY_MS adds that latency to the image endpoints of the mock (upload, delete, send) so
 // the ordering a slow CI runner produces can be reproduced on demand. Unset (the default) the mock answers at once.
 const MOCK_DELAY = Number(process.env.MOCK_DELAY_MS || 0);
@@ -250,6 +261,7 @@ function api(req, res, url) {
   if (url.pathname === "/api/quota")
     return send(200, { state: "OK", plan: "Studio", windows: [{ key: "week", usedFrac: 0.365, resetsAt: "2026-11-03T05:08:00Z" }, { key: "month", usedFrac: 0.92, resetsAt: "2026-11-19T05:08:00Z" }] });
   // The admin user list (#215): a long name, a long email and every kind of status.
+  if (state.admin && url.pathname === "/api/admin/kenari-usage" && req.method === "GET") return send(200, KENARI_USAGE);
   if (state.admin && url.pathname === "/api/admin/users")
     return send(200, {
       users: [
@@ -291,6 +303,7 @@ function api(req, res, url) {
     });
     return;
   }
+  if (/^\/api\/runs\/[0-9a-f]{32}\/steer$/.test(url.pathname) && req.method === "POST") { req.resume(); return send(200, { accepted: true }); }
   am = /^\/api\/runs\/([0-9a-f]{32})\/events$/.exec(url.pathname);
   if (am && state.runs.has(am[1])) {
     const r = state.runs.get(am[1]);
@@ -304,22 +317,29 @@ function api(req, res, url) {
       all.push({ seq: all.length, role: "assistant", text: `Received ${r.ids.length} image(s) and: ${r.input}` });
     }
     ev("run.started", {});
+    const output = `Received ${r.ids.length} image(s) and: ${r.input}`;
     // ONLY=phone-shots holds the reply open, so the composer shows Steer and Queue beside Send.
-    if (state.hold) return void ev("assistant.delta", { text: "Working on it" });
-    ev("assistant.delta", { text: `Received ${r.ids.length} image(s) and: ${r.input}` });
-    ev("run.completed", { status: "COMPLETED", output: `Received ${r.ids.length} image(s) and: ${r.input}` });
+    if (state.hold) {
+      ev("assistant.delta", { text: "Working on it" });
+      state.held.push(() => { ev("run.completed", { status: "COMPLETED", output }); res.end(); });
+      return;
+    }
+    ev("assistant.delta", { text: output });
+    ev("run.completed", { status: "COMPLETED", output });
     return void res.end();
   }
   am = /^\/api\/runs\/([0-9a-f]{32})$/.exec(url.pathname);
   if (am) return state.runs.has(am[1]) ? send(200, { runId: am[1], status: "COMPLETED" }) : send(404, { error: { code: "NOT_FOUND", message: "x", requestId: "r" } });
   if (url.pathname === "/api/chats") {
     if (state.emptyList) return send(200, { chats: [], nextCursor: "" });
+    if (state.customTable) return send(200, { chats: [{ id: PLAIN, title: "Custom table", createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z", activeRunId: "" }], nextCursor: "" });
     const c = (id, title) => ({ id, title, createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z", activeRunId: "" });
     const chats = [c(PLAIN, "Plain conversation"), c(RICH, "Rich conversation")];
     if (state.manyChats) chats.unshift(...Array.from({ length: 18 }, (_, i) => c((i + 1).toString(16).padStart(32, "0"), `Earlier chat ${i + 1}`)));
     return send(200, { chats, nextCursor: "" });
   }
   const m = /^\/api\/chats\/([0-9a-f]{32})\/messages$/.exec(url.pathname);
+  if (m && state.customTable && m[1] === PLAIN) return send(200, { messages: CUSTOM_TABLE_TURNS, nextCursor: "", total: CUSTOM_TABLE_TURNS.length });
   if (m && DATA[m[1]]) {
     const all = DATA[m[1]];
     const cur = url.searchParams.get("cursor");
@@ -2633,8 +2653,259 @@ async function visualFixes(browser) {
       check("A late sign-out " + v.name + ": no unexpected console errors", unexpectedSignOut.length === 0, unexpectedSignOut.slice(0, 2).join(" | "));
     } finally { await ctx.close(); state.manyChats = false; state.notifications = false; state.logoutFail = false; state.logoutDelayMs = 0; state.logoutStarted = false; }
   }
-}
 
+  // B: a long unbroken Markdown column header wraps inside its label column and never covers the amount.
+  for (const v of [
+    { name: "320x640-light", w: 320, h: 640, scheme: "light", big: false },
+    { name: "320x640-dark-125", w: 320, h: 640, scheme: "dark", big: true },
+    { name: "390x844-light", w: 390, h: 844, scheme: "light", big: false },
+    { name: "390x844-dark-125", w: 390, h: 844, scheme: "dark", big: true },
+    { name: "768x1024-light", w: 768, h: 1024, scheme: "light", big: false },
+    { name: "768x1024-dark-125", w: 768, h: 1024, scheme: "dark", big: true },
+  ]) {
+    state.emptyList = false; state.models = false; state.hold = false; state.customTable = true;
+    const { ctx, page, consoleErrors } = await openPage(browser, { viewport: { width: v.w, height: v.h }, colorScheme: v.scheme, deviceScaleFactor: v.w <= 640 ? 2 : 1, isMobile: v.w <= 640, hasTouch: v.w <= 640, permissions: ["clipboard-read", "clipboard-write"] });
+    try {
+      await page.goto(base + "/chat/" + PLAIN);
+      await page.waitForSelector(".tablewrap.stacked .cell-label code", { timeout: 8000 });
+      if (v.big) { await page.evaluate(() => document.documentElement.setAttribute("data-text", "larger")); await page.waitForTimeout(160); }
+      const m = await page.evaluate(() => {
+        const rr = (e) => { const r = e.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, width: r.width, height: r.height }; };
+        const union = (rects) => {
+          const live = [...rects].filter((r) => r.width > 0.1 && r.height > 0.1);
+          if (!live.length) return null;
+          return { top: Math.min(...live.map((r) => r.top)), bottom: Math.max(...live.map((r) => r.bottom)), left: Math.min(...live.map((r) => r.left)), right: Math.max(...live.map((r) => r.right)) };
+        };
+        const overlap = (a, b) => !!a && !!b && Math.min(a.right, b.right) - Math.max(a.left, b.left) > 0.5 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 0.5;
+        const wrap = document.querySelector(".tablewrap.stacked");
+        const table = wrap.querySelector("table");
+        const cells = [...wrap.querySelectorAll("tbody td")].map((td) => {
+          const label = td.querySelector(".cell-label");
+          const value = td.querySelector(".cell-value");
+          const lr = document.createRange(); lr.selectNodeContents(label);
+          const labelRect = union(lr.getClientRects());
+          const valueRect = rr(value);
+          return { label: label.textContent.trim(), overlap: overlap(labelRect, valueRect), labelRect, valueRect, valueText: value.textContent.trim(), labelInside: labelRect && labelRect.right <= valueRect.left + 0.5 };
+        });
+        return {
+          cells,
+          cols: wrap.querySelectorAll("thead th").length,
+          rows: wrap.querySelectorAll("tbody tr").length,
+          overflowX: document.documentElement.scrollWidth - innerWidth,
+          wrapOverflow: wrap.scrollWidth - wrap.clientWidth,
+          tableOverflow: table.scrollWidth - table.clientWidth,
+          targets: [...wrap.querySelectorAll(".cell-value")].map((e) => e.textContent.trim()),
+        };
+      });
+      const ok = m.cols === 5 && m.rows === 2 && m.cells.length === 10 && m.cells.every((c) => !c.overlap && c.labelInside) && m.targets.includes("Rp 154.000") && m.targets.includes("Rp 95.000") && m.overflowX <= 0 && m.wrapOverflow <= 1 && m.tableOverflow <= 1;
+      check("B custom table " + v.name + ": long header wraps inside its label column, amounts clear and intact", ok, JSON.stringify({ cols: m.cols, rows: m.rows, cells: m.cells.filter((c) => c.overlap || !c.labelInside).slice(0, 3), overflowX: m.overflowX, wrapOverflow: m.wrapOverflow, tableOverflow: m.tableOverflow, targets: m.targets }));
+      if (v.name === "390x844-light") {
+        await page.locator('.turn.assistant .turn-controls[data-latest="true"] [data-control="copy"]').click();
+        let copied = "";
+        for (let i = 0; i < 40 && copied !== CUSTOM_TABLE_ANSWER; i++) {
+          await page.waitForTimeout(25);
+          copied = await page.evaluate(() => navigator.clipboard.readText()).catch(() => "");
+        }
+        check("B custom table 390x844-light: Copy preserves the source Markdown and amounts", copied === CUSTOM_TABLE_ANSWER, JSON.stringify({ got: copied.slice(0, 120), want: CUSTOM_TABLE_ANSWER.slice(0, 120), equal: copied === CUSTOM_TABLE_ANSWER }));
+      }
+      await page.screenshot({ path: path.join(outDir, "visual-fixes-custom-table-" + v.name + ".png") });
+      check("B custom table " + v.name + ": no console errors", consoleErrors.length === 0, consoleErrors.slice(0, 2).join(" | "));
+    } finally { await ctx.close(); state.customTable = false; }
+  }
+
+  // C: during a reply on a 768 tablet with Larger text, model, Steer and Queue stay readable and clickable; Send returns.
+  for (const scheme of ["light", "dark"]) {
+    state.emptyList = false; state.models = true; state.longModel = true; state.hold = true; state.held = []; state.log.length = 0;
+    const { ctx, page, consoleErrors } = await openPage(browser, { viewport: { width: 768, height: 1024 }, colorScheme: scheme, deviceScaleFactor: 1, isMobile: false, hasTouch: false });
+    try {
+      await page.goto(base + "/chat/" + PLAIN);
+      await page.waitForSelector(".vitem", { timeout: 8000 });
+      await page.waitForSelector("#composer-input", { timeout: 8000 });
+      await page.waitForFunction(() => /Default/.test(document.querySelector(".composer-bar .model-picker > summary")?.textContent ?? ""), null, { timeout: 5000 }).catch(() => {});
+      await page.evaluate(() => document.documentElement.setAttribute("data-text", "larger"));
+      await page.waitForTimeout(120);
+      await page.fill("#composer-input", "Start a reply");
+      await page.locator('.composer button[type="submit"]').click();
+      await page.waitForSelector('.composer [data-intent="steer"]', { timeout: 8000 });
+      await page.waitForSelector('.composer [data-intent="queue"]', { timeout: 5000 });
+      await page.fill("#composer-input", "Steer this reply");
+      await page.waitForTimeout(100);
+      const m = await page.evaluate(() => {
+        const rr = (e) => { const r = e.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, width: r.width, height: r.height }; };
+        const rangeRect = (e) => { const w = document.createTreeWalker(e, NodeFilter.SHOW_TEXT); const r = document.createRange(); const tops = []; for (let n = w.nextNode(); n; n = w.nextNode()) { r.selectNodeContents(n); for (const x of r.getClientRects()) if (x.width > 0.1 && x.height > 0.1) tops.push(Math.round(x.top)); } return { count: new Set(tops).size }; };
+        const overlap = (a, b) => Math.min(a.right, b.right) - Math.max(a.left, b.left) > 0.5 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 0.5;
+        const summary = document.querySelector(".composer-bar .model-picker > summary");
+        const choice = summary.querySelector(".model-choice");
+        const prefix = summary.querySelector(".model-prefix");
+        const steer = document.querySelector('.composer [data-intent="steer"]');
+        const queue = document.querySelector('.composer [data-intent="queue"]');
+        const send = document.querySelector('.composer button[type="submit"]');
+        const comp = document.querySelector(".composer");
+        const hit = (e) => { const r = rr(e); const x = (r.left + r.right) / 2, y = (r.top + r.bottom) / 2; const t = document.elementFromPoint(x, y); return !!t && (t === e || e.contains(t)); };
+        const sm = rr(summary), st = rr(steer), qu = rr(queue);
+        const ch = getComputedStyle(choice);
+        const cr = rr(comp);
+        return {
+          viewport: { vw: innerWidth, vh: innerHeight }, comp: cr, summary: sm, choice: rr(choice), steer: st, queue: qu, send: send ? rr(send) : null,
+          sendDisplay: send ? getComputedStyle(send).display : null,
+          prefix: { w: rr(prefix).width, h: rr(prefix).height, pos: getComputedStyle(prefix).position },
+          chevron: getComputedStyle(summary, "::after").display,
+          padding: getComputedStyle(summary).paddingLeft + " / " + getComputedStyle(summary).paddingRight,
+          choiceStyle: { whiteSpace: ch.whiteSpace, overflow: ch.overflow, textOverflow: ch.textOverflow },
+          choiceText: choice.textContent.trim(), choiceLines: rangeRect(choice)?.count ?? 0,
+          steerText: steer.textContent.trim(), steerLines: rangeRect(steer)?.count ?? 0,
+          queueText: queue.textContent.trim(), queueLines: rangeRect(queue)?.count ?? 0,
+          overlapSummarySteer: overlap(sm, st), overlapSummaryQueue: overlap(sm, qu), overlapSteerQueue: overlap(st, qu),
+          inside: sm.left >= cr.left - 1 && qu.right <= cr.right + 1 && sm.top >= cr.top - 1,
+          hits: { summary: hit(summary), steer: hit(steer), queue: hit(queue) },
+          disabled: { steer: steer.disabled, queue: queue.disabled },
+        };
+      });
+      const readable = m.summary.width >= 44 && m.summary.height >= 44 && m.steer.width >= 44 && m.queue.width >= 44 && m.choiceLines === 1 && m.steerLines === 1 && m.queueLines === 1 && m.choiceText.length > 0 && m.steerText === "Steer" && m.queueText === "Queue";
+      const noOverlap = !m.overlapSummarySteer && !m.overlapSummaryQueue && !m.overlapSteerQueue && m.inside;
+      const clickable = m.hits.summary && m.hits.steer && m.hits.queue && !m.disabled.steer && !m.disabled.queue;
+      const hiddenExtras = m.sendDisplay === "none" && m.prefix.pos === "absolute" && m.prefix.w <= 1 && m.prefix.h <= 1 && m.chevron === "none" && m.padding === "6px / 6px";
+      const ellipsis = m.choiceStyle.whiteSpace === "nowrap" && m.choiceStyle.overflow === "hidden" && m.choiceStyle.textOverflow === "ellipsis";
+      check("C running 768x1024-125 " + scheme + ": model, Steer, Queue readable, apart, clickable; disabled Send hidden", readable && noOverlap && clickable && hiddenExtras && ellipsis, JSON.stringify(m));
+      await page.screenshot({ path: path.join(outDir, "visual-fixes-running-768x1024-125-" + scheme + ".png") });
+      await page.locator(".model-picker > summary").click();
+      await page.waitForSelector(".model-menu .model-row");
+      const menuHasFull = await page.evaluate(() => document.querySelector(".model-menu")?.textContent.includes("litellm-reasoning-preview-2026-12-16-with-extended-context") || false);
+      check("C running 768x1024-125 " + scheme + ": the menu keeps the full long model name", menuHasFull);
+      await page.keyboard.press("Escape");
+      await page.waitForFunction(() => !document.querySelector(".model-picker").open);
+      await page.locator('.composer [data-intent="steer"]').click();
+      let steered = false;
+      for (let i = 0; i < 100 && !steered; i++) { await page.waitForTimeout(20); steered = state.log.some((l) => l.startsWith("POST ") && l.includes("/steer")); }
+      check("C running 768x1024-125 " + scheme + ": Steer is clickable and sends the live run its message", steered, state.log.slice(-3).join(" | "));
+      await page.fill("#composer-input", "Queue this next");
+      await page.waitForTimeout(80);
+      await page.locator('.composer [data-intent="queue"]').click();
+      let queued = false;
+      for (let i = 0; i < 100 && !queued; i++) { await page.waitForTimeout(20); queued = state.log.some((l) => l.startsWith("POST ") && l.includes("/queue")); }
+      check("C running 768x1024-125 " + scheme + ": Queue is clickable and stores the follow-up", queued, state.log.slice(-3).join(" | "));
+      for (const fn of state.held.splice(0)) fn();
+      await page.waitForFunction(() => !document.querySelector(".composer [data-intent]"), null, { timeout: 5000 });
+      await page.waitForTimeout(120);
+      const done = await page.evaluate(() => {
+        const send = document.querySelector('.composer button[type="submit"]');
+        const comp = document.querySelector(".composer");
+        if (!send) return null;
+        const r = send.getBoundingClientRect(), c = comp.getBoundingClientRect();
+        return { display: getComputedStyle(send).display, top: r.top, bottom: r.bottom, left: r.left, right: r.right, width: r.width, height: r.height, vw: innerWidth, vh: innerHeight, comp: { left: c.left, right: c.right, top: c.top, bottom: c.bottom } };
+      });
+      const sendBack = done && done.display !== "none" && done.width >= 44 && done.height >= 44 && done.top >= 0 && done.bottom <= done.vh + 0.5 && done.left >= 0 && done.right <= done.vw + 0.5 && done.top >= done.comp.top - 1 && done.bottom <= done.comp.bottom + 1;
+      check("C running 768x1024-125 " + scheme + ": after completion Send returns whole inside the visible composer", sendBack, JSON.stringify(done));
+      check("C running 768x1024-125 " + scheme + ": no console errors", consoleErrors.filter((e) => !/status of 404/.test(e)).length === 0, consoleErrors.slice(0, 2).join(" | "));
+    } finally { await ctx.close(); state.hold = false; state.held = []; state.longModel = false; state.models = false; }
+  }
+
+  // D: Copy feedback becomes a two-column row with the feedback spanning both columns; no word breaks mid-word.
+  for (const v of [
+    { name: "320x640-dark-125-copied", w: 320, h: 640, scheme: "dark", big: true, fail: false },
+    { name: "320x640-light-125-failed", w: 320, h: 640, scheme: "light", big: true, fail: true },
+    { name: "390x844-dark-failed", w: 390, h: 844, scheme: "dark", big: false, fail: true },
+  ]) {
+    state.emptyList = false; state.models = false; state.hold = false; state.customTable = false;
+    const { ctx, page, consoleErrors } = await openPage(browser, { viewport: { width: v.w, height: v.h }, colorScheme: v.scheme, deviceScaleFactor: 2, isMobile: true, hasTouch: true, permissions: ["clipboard-read", "clipboard-write"] });
+    try {
+      await page.goto(base + "/chat/" + PLAIN);
+      await page.waitForSelector('.turn.assistant .turn-controls[data-latest="true"] [data-control="copy"]', { timeout: 8000 });
+      if (v.big) { await page.evaluate(() => document.documentElement.setAttribute("data-text", "larger")); await page.waitForTimeout(120); }
+      if (v.fail) await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: () => Promise.reject(new Error("denied")), readText: () => Promise.resolve("") } }));
+      await page.locator('.turn.assistant .turn-controls[data-latest="true"] [data-control="copy"]').click();
+      await page.waitForFunction((want) => document.querySelector('.turn.assistant .turn-controls[data-latest="true"] [data-control="copy"]')?.textContent.trim() === want, v.fail ? "Copy failed" : "Copied", { timeout: 3000 });
+      await page.waitForTimeout(80);
+      const measure = () => page.evaluate(() => {
+        const rr = (e) => { const r = e.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, width: r.width, height: r.height }; };
+        const wordBreaks = (el) => {
+          const bad = [];
+          const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+          const range = document.createRange();
+          for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+            const re = /\S+/g; let m;
+            while ((m = re.exec(n.textContent))) {
+              range.setStart(n, m.index); range.setEnd(n, m.index + m[0].length);
+              const rects = [...range.getClientRects()].filter((r) => r.width > 0.1 && r.height > 0.1);
+              if (new Set(rects.map((r) => Math.round(r.top))).size > 1) bad.push({ word: m[0], lines: rects.length });
+            }
+          }
+          return bad;
+        };
+        const controls = document.querySelector('.turn.assistant .turn-controls[data-latest="true"]');
+        const buttons = [...controls.querySelectorAll("button")];
+        const copy = controls.querySelector('[data-control="copy"]');
+        const others = buttons.filter((b) => b.dataset.control !== "copy");
+        const cr = rr(controls), cpy = rr(copy);
+        const reply = controls.closest(".turn");
+        const feedbackSpan = copy.querySelector("span:not(.turn-copy-label)");
+        return {
+          vw: innerWidth, controls: cr, reply: rr(reply), copy: cpy, copyText: copy.textContent.trim(), feedbackSpan: !!feedbackSpan,
+          others: others.map((b) => ({ control: b.dataset.control, text: b.textContent.trim(), ...rr(b), overflow: b.scrollWidth - b.clientWidth, breaks: wordBreaks(b) })),
+          copyBreaks: wordBreaks(copy), copyOverflow: copy.scrollWidth - copy.clientWidth,
+          othersGap: others.length === 2 ? Math.round(others[1].getBoundingClientRect().left - others[0].getBoundingClientRect().right) : null,
+        };
+      });
+      const m = await measure();
+      const want = v.fail ? "Copy failed" : "Copied";
+      const feedbackLayout = m.copyText === want && m.feedbackSpan && m.copy.top + m.copy.height <= m.others[0].top + 1 && Math.abs(m.copy.left - m.controls.left) <= 1.5 && m.others.length === 2 && Math.abs(m.others[0].top - m.others[1].top) <= 1.5 && Math.abs(m.others[0].width - m.others[1].width) <= 1.5 && Math.abs((m.othersGap ?? 0) - 4) <= 1.5 && m.controls.left >= m.reply.left - 1 && m.controls.right <= m.reply.right + 1 && m.controls.right <= m.vw + 1;
+      const noBreaks = m.copyBreaks.length === 0 && m.others.every((b) => b.breaks.length === 0 && b.overflow <= 1) && m.copyOverflow <= 1;
+      check("D copy feedback " + v.name + ": feedback spans both columns aligned start, two equal columns 4px apart, words intact", feedbackLayout && noBreaks, JSON.stringify(m));
+      await page.screenshot({ path: path.join(outDir, "visual-fixes-copy-feedback-" + v.name + ".png") });
+      await page.waitForFunction(() => document.querySelector('.turn.assistant .turn-controls[data-latest="true"] [data-control="copy"]')?.textContent.trim() === "Copy", null, { timeout: 3500 });
+      await page.waitForTimeout(60);
+      const idle = await measure();
+      const idleRow = await page.evaluate(() => { const bs = [...document.querySelectorAll('.turn.assistant .turn-controls[data-latest="true"] button')].map((b) => b.getBoundingClientRect()); return Math.max(...bs.map((r) => r.top)) - Math.min(...bs.map((r) => r.top)) <= 2; });
+      check("D copy feedback " + v.name + ": idle Copy label and one-row layout return", idle.copyText === "Copy" && idle.copy.width >= 44 && idle.copy.height >= 44 && idleRow, JSON.stringify({ idleText: idle.copyText, idleRow }));
+      check("D copy feedback " + v.name + ": no console errors", consoleErrors.length === 0, consoleErrors.slice(0, 2).join(" | "));
+    } finally { await ctx.close(); }
+  }
+
+  // F: decimal provider charges stay on one line while the label wraps first, and the normal desktop table stays a table.
+  for (const v of [
+    { name: "320x640-light-125", w: 320, h: 640, scheme: "light", big: true, stacked: true },
+    { name: "320x640-dark-125", w: 320, h: 640, scheme: "dark", big: true, stacked: true },
+    { name: "1024x768-light", w: 1024, h: 768, scheme: "light", big: false, stacked: false },
+  ]) {
+    state.admin = true; state.writing = null;
+    const { ctx, page, consoleErrors } = await openPage(browser, { viewport: { width: v.w, height: v.h }, colorScheme: v.scheme, deviceScaleFactor: v.w <= 640 ? 2 : 1, isMobile: v.w <= 640, hasTouch: v.w <= 640 });
+    try {
+      await page.goto(base + "/admin/usage");
+      await page.waitForSelector(".provider-usage .usage-table tbody tr", { timeout: 8000 });
+      if (v.big) { await page.evaluate(() => document.documentElement.setAttribute("data-text", "larger")); await page.waitForTimeout(150); }
+      const m = await page.evaluate(() => {
+        const rr = (e) => { const r = e.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, width: r.width, height: r.height }; };
+        const union = (rects) => { const live = [...rects].filter((r) => r.width > 0.1 && r.height > 0.1); return live.length ? { top: Math.min(...live.map((r) => r.top)), bottom: Math.max(...live.map((r) => r.bottom)), left: Math.min(...live.map((r) => r.left)), right: Math.max(...live.map((r) => r.right)) } : null; };
+        const wrap = document.querySelector(".provider-usage");
+        const table = wrap.querySelector(".usage-table");
+        const thead = table.querySelector("thead");
+        const rows = [...table.querySelectorAll("tbody tr")].map((tr) => {
+          const td = tr.querySelector("td:last-child");
+          const label = td.querySelector(".cell-label");
+          const node = [...td.childNodes].find((n) => n.nodeType === 3 && n.textContent.trim() !== "");
+          const lr = document.createRange(); lr.selectNodeContents(label);
+          const vr = document.createRange(); vr.selectNodeContents(node);
+          const labelRect = union(lr.getClientRects());
+          const valueRects = [...vr.getClientRects()].filter((r) => r.width > 0.1 && r.height > 0.1);
+          const valueRect = union(valueRects);
+          const overlap = !!labelRect && Math.min(labelRect.right, valueRect.right) - Math.max(labelRect.left, valueRect.left) > 0.5 && Math.min(labelRect.bottom, valueRect.bottom) - Math.max(labelRect.top, valueRect.top) > 0.5;
+          const tdr = rr(td);
+          const labelHidden = getComputedStyle(label).display === "none" || !labelRect;
+          return { text: node.textContent.replace(/\s|\u00a0/g, " ").trim(), valueLines: valueRects.length, overlap, labelRect, valueRect, labelHidden, labelInside: labelHidden || (labelRect.left >= tdr.left - 1 && labelRect.right <= tdr.right + 1), valueInside: valueRect.left >= tdr.left - 1 && valueRect.right <= tdr.right + 1 };
+        });
+        const thVisible = getComputedStyle(thead).position !== "absolute" && thead.getBoundingClientRect().height > 1;
+        return { rows, thVisible, overflowX: document.documentElement.scrollWidth - innerWidth, wrapOverflow: wrap.scrollWidth - wrap.clientWidth, tableOverflow: table.scrollWidth - table.clientWidth, stacked: getComputedStyle(table).display === "block" };
+      });
+      const amountsOneLine = m.rows.length === 2 && m.rows.every((r) => r.text === "Rp 15,4" && r.valueLines === 1 && !r.overlap && r.labelInside && r.valueInside);
+      const layout = v.stacked ? (m.stacked && !m.thVisible && m.wrapOverflow <= 1 && m.tableOverflow <= 1 && m.overflowX <= 0) : (m.thVisible && !m.stacked && m.wrapOverflow <= 1 && m.tableOverflow <= 1 && m.overflowX <= 0);
+      check("F provider charge " + v.name + ": decimal amounts stay one line, label wraps first without overlap, table mode correct", amountsOneLine && layout, JSON.stringify(m));
+      await page.locator(".provider-usage").scrollIntoViewIfNeeded();
+      await page.waitForTimeout(60);
+      await page.screenshot({ path: path.join(outDir, "visual-fixes-provider-charge-" + v.name + ".png") });
+      check("F provider charge " + v.name + ": no console errors", consoleErrors.length === 0, consoleErrors.slice(0, 2).join(" | "));
+    } finally { await ctx.close(); state.admin = false; }
+  }
+}
 
 // ONLY=visual-nice: nice visual check items 3-10 and the signed-in blog index header.
 async function visualNice(browser) {
