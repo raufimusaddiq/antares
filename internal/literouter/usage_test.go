@@ -19,6 +19,9 @@ func fakeGateway(t *testing.T, hits *atomic.Int32, body func(r *http.Request) st
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hits.Add(1)
+		if r.URL.Query().Get("dayBoundary") != "utc" {
+			t.Errorf("dayBoundary = %q", r.URL.Query().Get("dayBoundary"))
+		}
 		if r.URL.Path != "/v1/usage" {
 			t.Errorf("path = %s", r.URL.Path)
 		}
@@ -37,7 +40,7 @@ func TestDecodeStrictAndCache(t *testing.T) {
 	since := time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)
 	body := func(r *http.Request) string {
 		tenant := r.URL.Query().Get("tenant")
-		return `{"currency":"USD","since":"2026-12-20T00:00:00Z","rows":[` +
+		return `{"currency":"USD","dayBoundary":"utc","since":"2026-12-20T00:00:00Z","rows":[` +
 			`{"day":"2026-12-21","tenant":"` + tenant + `","model":"m","provider":"p","calls":2,"inputTokens":10,"outputTokens":20,"cachedTokens":3,"costUsd":1.25,"unpricedCalls":1}` +
 			`],"labelledSince":"2026-12-21T00:00:00Z"}`
 	}
@@ -84,7 +87,7 @@ func TestCollapsesConcurrentIdenticalRequests(t *testing.T) {
 		hits.Add(1)
 		close(start)
 		<-release
-		w.Write([]byte(`{"currency":"USD","since":"2026-12-20T00:00:00Z","rows":[],"labelledSince":null}`))
+		w.Write([]byte(`{"currency":"USD","dayBoundary":"utc","since":"2026-12-20T00:00:00Z","rows":[],"labelledSince":null}`))
 	}))
 	defer srv.Close()
 	c := New(srv.URL+"/v1", testKey, nil)
@@ -112,13 +115,14 @@ func TestCollapsesConcurrentIdenticalRequests(t *testing.T) {
 func TestRefusesBadShapes(t *testing.T) {
 	since := time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)
 	cases := map[string]string{
-		"non-USD":          `{"currency":"IDR","since":"2026-12-20T00:00:00Z","rows":[],"labelledSince":null}`,
-		"negative calls":   `{"currency":"USD","since":"2026-12-20T00:00:00Z","rows":[{"day":"2026-12-21","tenant":"alice","model":"m","provider":"p","calls":-1,"inputTokens":0,"outputTokens":0,"cachedTokens":0,"costUsd":0,"unpricedCalls":0}],"labelledSince":null}`,
-		"negative cost":    `{"currency":"USD","since":"2026-12-20T00:00:00Z","rows":[{"day":"2026-12-21","tenant":"alice","model":"m","provider":"p","calls":1,"inputTokens":0,"outputTokens":0,"cachedTokens":0,"costUsd":-0.1,"unpricedCalls":0}],"labelledSince":null}`,
-		"wrong tenant":     `{"currency":"USD","since":"2026-12-20T00:00:00Z","rows":[{"day":"2026-12-21","tenant":"bob","model":"m","provider":"p","calls":1,"inputTokens":0,"outputTokens":0,"cachedTokens":0,"costUsd":0,"unpricedCalls":0}],"labelledSince":null}`,
-		"missing field":    `{"currency":"USD","since":"2026-12-20T00:00:00Z","rows":[{"day":"2026-12-21","tenant":"alice","model":"m","provider":"p","calls":1,"inputTokens":0,"outputTokens":0,"cachedTokens":0,"unpricedCalls":0}],"labelledSince":null}`,
-		"rows missing":     `{"currency":"USD","since":"2026-12-20T00:00:00Z","labelledSince":null}`,
-		"fractional calls": `{"currency":"USD","since":"2026-12-20T00:00:00Z","rows":[{"day":"2026-12-21","tenant":"alice","model":"m","provider":"p","calls":1.5,"inputTokens":0,"outputTokens":0,"cachedTokens":0,"costUsd":0,"unpricedCalls":0}],"labelledSince":null}`,
+		"non-USD":          `{"currency":"IDR","dayBoundary":"utc","since":"2026-12-20T00:00:00Z","rows":[],"labelledSince":null}`,
+		"negative calls":   `{"currency":"USD","dayBoundary":"utc","since":"2026-12-20T00:00:00Z","rows":[{"day":"2026-12-21","tenant":"alice","model":"m","provider":"p","calls":-1,"inputTokens":0,"outputTokens":0,"cachedTokens":0,"costUsd":0,"unpricedCalls":0}],"labelledSince":null}`,
+		"negative cost":    `{"currency":"USD","dayBoundary":"utc","since":"2026-12-20T00:00:00Z","rows":[{"day":"2026-12-21","tenant":"alice","model":"m","provider":"p","calls":1,"inputTokens":0,"outputTokens":0,"cachedTokens":0,"costUsd":-0.1,"unpricedCalls":0}],"labelledSince":null}`,
+		"wrong tenant":     `{"currency":"USD","dayBoundary":"utc","since":"2026-12-20T00:00:00Z","rows":[{"day":"2026-12-21","tenant":"bob","model":"m","provider":"p","calls":1,"inputTokens":0,"outputTokens":0,"cachedTokens":0,"costUsd":0,"unpricedCalls":0}],"labelledSince":null}`,
+		"missing field":    `{"currency":"USD","dayBoundary":"utc","since":"2026-12-20T00:00:00Z","rows":[{"day":"2026-12-21","tenant":"alice","model":"m","provider":"p","calls":1,"inputTokens":0,"outputTokens":0,"cachedTokens":0,"unpricedCalls":0}],"labelledSince":null}`,
+		"local days":       `{"currency":"USD","dayBoundary":"local","since":"2026-12-20T00:00:00Z","rows":[],"labelledSince":null}`,
+		"rows missing":     `{"currency":"USD","dayBoundary":"utc","since":"2026-12-20T00:00:00Z","labelledSince":null}`,
+		"fractional calls": `{"currency":"USD","dayBoundary":"utc","since":"2026-12-20T00:00:00Z","rows":[{"day":"2026-12-21","tenant":"alice","model":"m","provider":"p","calls":1.5,"inputTokens":0,"outputTokens":0,"cachedTokens":0,"costUsd":0,"unpricedCalls":0}],"labelledSince":null}`,
 	}
 	for name, body := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -152,5 +156,33 @@ func TestNoRedirectAndNoBodyLeak(t *testing.T) {
 	_, err = New(old.URL+"/v1", testKey, nil).Usage(context.Background(), "alice", since, ScreenMaxAge)
 	if !errors.Is(err, ErrUnavailable) || err.Error() == "secret-body-text" {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+// The caller that started a shared read may leave; the callers waiting on it still get their answer.
+func TestSharedReadSurvivesTheFirstCallerLeaving(t *testing.T) {
+	started, release := make(chan struct{}), make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(started)
+		<-release
+		w.Write([]byte(`{"currency":"USD","dayBoundary":"utc","since":"2026-12-20T00:00:00Z","rows":[],"labelledSince":null}`))
+	}))
+	defer srv.Close()
+	c := New(srv.URL+"/v1", testKey, nil)
+	since := time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)
+	first, leave := context.WithCancel(context.Background())
+	go func() { _, _ = c.Usage(first, "alice", since, ScreenMaxAge) }()
+	<-started
+	second := make(chan error, 1)
+	go func() {
+		_, err := c.Usage(context.Background(), "alice", since, ScreenMaxAge)
+		second <- err
+	}()
+	time.Sleep(20 * time.Millisecond)
+	leave()
+	time.Sleep(20 * time.Millisecond)
+	close(release)
+	if err := <-second; err != nil {
+		t.Fatalf("waiting caller: %v", err)
 	}
 }

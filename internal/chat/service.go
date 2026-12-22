@@ -589,6 +589,11 @@ func (s *Service) Cancel(ctx context.Context, userID, runID string) (run store.R
 	if store.RunTerminal(run.Status) {
 		return run, false, nil
 	}
+	ctx = context.WithoutCancel(ctx) // the stream is closed below, so the outcome must be recorded even if the browser leaves
+	// A stop is not "go on", even when the run turns out to have finished: hold the queue before anything can move it.
+	if err := store.PauseQueueIfWaiting(ctx, s.db, userID, run.ChatID, store.RunCancelled); err != nil {
+		log.Printf("chat: run %s: could not pause its chat's queue: %v", runID, err)
+	}
 	l := s.liveFor(runID)
 	if l != nil {
 		if stop := l.markCancelled(); stop != nil {
@@ -596,6 +601,7 @@ func (s *Service) Cancel(ctx context.Context, userID, runID string) (run store.R
 		}
 	}
 	var probed *nouride.RunStatus
+	asked := false
 	if run.HermesRunID != "" {
 		sctx, scancel := context.WithTimeout(context.WithoutCancel(s.base), 15*time.Second)
 		b, _, gerr := s.gate(sctx, userID)
@@ -612,6 +618,7 @@ func (s *Service) Cancel(ctx context.Context, userID, runID string) (run store.R
 				upstreamStopped = false
 			case outcome.Reported && outcome.Stopped <= 0:
 				// Nothing was stopped: read the run's real state once rather than guess.
+				asked = true
 				if st, rerr := s.reconcile(ctx, userID, run.HermesRunID); rerr == nil {
 					probed = &st
 					s.recordUsage(userID, runID, st.Usage)
@@ -623,7 +630,7 @@ func (s *Service) Cancel(ctx context.Context, userID, runID string) (run store.R
 				upstreamStopped = true
 			}
 		}
-		if probed == nil {
+		if !asked {
 			// What the run spent before it stopped still counts against the budget:
 			// read Nouride's usage once. Nothing reported records nothing.
 			if st, rerr := s.reconcile(ctx, userID, run.HermesRunID); rerr == nil {

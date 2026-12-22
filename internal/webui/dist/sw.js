@@ -1,14 +1,7 @@
-<<<<<<< HEAD
-const CACHE = "antares-public-34b44b2b3621e6da1ec6d97f9d71761b6cb570a2c7573961c355945a8d28a27d";
-const PUBLIC = ["/offline.html","/assets/index-D3eVbk_n.js","/assets/index-ioSX64we.css","/assets/lucide-shared-DjyiHeUs.js","/assets/offline-ef31f7914e3f8ae2.css","/assets/rolldown-runtime-BWaJ3C7D.js"];
+const CACHE = "antares-public-a670fd3b7126d7c62aea8c136a33de338099548e9c89e0ab6a0a1732562cf6bb";
+const PUBLIC = ["/offline.html","/assets/index-Dax5wVyi.js","/assets/index-ioSX64we.css","/assets/lucide-shared-DjyiHeUs.js","/assets/offline-ef31f7914e3f8ae2.css","/assets/rolldown-runtime-BWaJ3C7D.js"];
 // On-demand chunks (OpenUI Block, Chart): not fetched at install, cached the first time the page asks for them.
-const OPTIONAL = ["/assets/Block-CTnHCzOZ.js","/assets/Editor-CO281fXK.js","/assets/ReaderBlock-Cc503lpt.js","/assets/_antares-lucide-all-C9I3PF2T.js","/assets/ci-info-Bauk7qhZ.js","/assets/components-BLj1qi0c.css","/assets/lib-BRzl790n.js","/assets/lib-Gvp5I0Ke.js","/assets/prism-Bw-NYU1a.js","/assets/rehype-katex-n6XpB9b4.js","/assets/shareBlocks-Bjnaq58R.js","/assets/shareBlocks-T-QkYEKx.js","/assets/validate-DfvoOckw.js","/assets/with-selector-Dv-bOrLq.js"];
-=======
-const CACHE = "antares-public-09ed03c31bb2bc791d136cc0514048a7ae47803b9c55d95eb8749b9c54e2c6ba";
-const PUBLIC = ["/offline.html","/assets/index--bqR3Ihy.js","/assets/index-ioSX64we.css","/assets/lucide-shared-DjyiHeUs.js","/assets/offline-ef31f7914e3f8ae2.css","/assets/rolldown-runtime-BWaJ3C7D.js"];
-// On-demand chunks (OpenUI Block, Chart): not fetched at install, cached the first time the page asks for them.
-const OPTIONAL = ["/assets/Block-MewUVqvy.js","/assets/Editor-DwcXZRD0.js","/assets/ReaderBlock-DvTcOhYG.js","/assets/_antares-lucide-all-C9I3PF2T.js","/assets/ci-info-Bauk7qhZ.js","/assets/components-BLj1qi0c.css","/assets/lib-BKjXs1oO.js","/assets/lib-Gvp5I0Ke.js","/assets/prism-Ds0Vdl6e.js","/assets/rehype-katex-CKMJsYxz.js","/assets/shareBlocks-BTcqS2x4.js","/assets/shareBlocks-Cz6KIjNF.js","/assets/validate-BPgn_GrE.js","/assets/with-selector-Dv-bOrLq.js"];
->>>>>>> feat/tenant-label-version-check
+const OPTIONAL = ["/assets/Block-nlupz_gu.js","/assets/Editor-Dr1uJmFq.js","/assets/ReaderBlock-BHxvWwD5.js","/assets/_antares-lucide-all-C9I3PF2T.js","/assets/ci-info-Bauk7qhZ.js","/assets/components-BLj1qi0c.css","/assets/lib-DWTvhMaE.js","/assets/lib-Gvp5I0Ke.js","/assets/prism-uf0PF7u9.js","/assets/rehype-katex-C09yaUz4.js","/assets/shareBlocks-CnCkmtML.js","/assets/shareBlocks-OvGzNSfe.js","/assets/validate-C36v-_Eq.js","/assets/with-selector-Dv-bOrLq.js"];
 const optional = new Set(OPTIONAL.map(path => new URL(path, self.location.origin).href));
 const allowed = new Set([...PUBLIC, ...OPTIONAL].map(path => new URL(path, self.location.origin).href));
 

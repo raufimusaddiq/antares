@@ -718,6 +718,8 @@ export interface ModelEntry {
   reasoningEfforts: string[];
   modalities: { input: string[]; output: string[] } | null;
   contextWindow: number | null;
+  /** The provider is retiring it; it still works. */
+  deprecated?: boolean;
   price: ModelPrice | null;
 }
 
@@ -774,6 +776,7 @@ export function parseModels(v: unknown): ModelCatalog | null {
             reasoningEfforts: strings(mo.reasoningEfforts),
             modalities: mod ? { input: strings(mod.input), output: strings(mod.output) } : null,
             contextWindow: numOrNull(mo.contextWindow),
+            ...(mo.deprecated === true ? { deprecated: true } : {}),
             price: pr ? { source: str(pr.source), currency: str(pr.currency), unit: str(pr.unit), free: pr.free === true, input: numOrNull(pr.input), output: numOrNull(pr.output), cacheRead: numOrNull(pr.cacheRead) } : null,
           }];
         }),

@@ -15,6 +15,7 @@ func TestCancelStoppedZeroOnFinishedRunShowsTheFinishedReply(t *testing.T) {
 	_, fr := a.hx.runWithInput(t, "long task")
 	s := u.open(run, "")
 	recv(t, fr.opens, "upstream stream")
+	u.enqueue(chat, "next")
 	a.hx.setStatus(fr, "completed", "finished answer")
 	a.hx.mu.Lock()
 	a.hx.stopAnswer = `{"stopped":0}`
@@ -41,6 +42,10 @@ func TestCancelStoppedZeroOnFinishedRunShowsTheFinishedReply(t *testing.T) {
 	}
 	if st := u.runStatus(run); st != store.RunCompleted {
 		t.Fatalf("stored status = %s", st)
+	}
+	// The owner pressed Stop, so the next queued message waits even though this reply had finished.
+	if q := u.queue(chat); q.Paused != store.RunCancelled || len(q.Items) != 1 {
+		t.Fatalf("queue after the stop: %+v", q)
 	}
 }
 

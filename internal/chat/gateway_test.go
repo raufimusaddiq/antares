@@ -69,7 +69,7 @@ func newFakeGateway(t testing.TB) *fakeGateway {
 				InputTokens: row.InputTokens, OutputTokens: row.OutputTokens, CachedTokens: row.CachedTokens,
 				CostUSD: row.CostUSD, UnpricedCalls: row.UnpricedCalls})
 		}
-		body := map[string]any{"currency": "USD", "since": r.URL.Query().Get("since"), "rows": out, "labelledSince": labelled}
+		body := map[string]any{"currency": "USD", "dayBoundary": r.URL.Query().Get("dayBoundary"), "since": r.URL.Query().Get("since"), "rows": out, "labelledSince": labelled}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(body)
 	}))

@@ -346,6 +346,7 @@ function badges(m: ModelEntry): string {
     `Reasoning: ${m.reasoning === null ? "unknown" : m.reasoning ? "yes" : "no"}`,
     `Context window: ${m.contextWindow === null ? "unknown" : `${grouped(m.contextWindow)} tokens`}`,
     mediaPrice(m) ?? describePrice(m.price),
+    ...(m.deprecated ? ["Being retired: still works for now"] : []),
   ].join(" · ");
 }
 

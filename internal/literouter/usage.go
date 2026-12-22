@@ -146,7 +146,8 @@ func (c *Client) Usage(ctx context.Context, tenant string, since time.Time, maxA
 	c.inflight[key] = f
 	c.mu.Unlock()
 
-	u, err := c.fetch(ctx, tenant, s)
+	// Others may be waiting on this read, so the first caller leaving must not end it; the client's timeout still does.
+	u, err := c.fetch(context.WithoutCancel(ctx), tenant, s)
 	c.mu.Lock()
 	if err == nil {
 		c.entries[key] = cached{usage: u, at: c.now()}
@@ -173,6 +174,7 @@ func (c *Client) fetch(ctx context.Context, tenant string, since time.Time) (Usa
 	q := url.Values{}
 	q.Set("since", since.Format(time.RFC3339))
 	q.Set("tenant", tenant)
+	q.Set("dayBoundary", "utc") // limits and the dashboard count UTC days; the gateway defaults to its local day
 	u := c.base + "/usage?" + q.Encode()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
@@ -195,6 +197,14 @@ func (c *Client) fetch(ctx context.Context, tenant string, since time.Time) (Usa
 		return Usage{}, ErrUnavailable
 	}
 	return decode(body, tenant)
+}
+
+// orEmpty keeps a row whose model or provider the gateway did not record: its cost still counts.
+func orEmpty(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
 }
 
 func parseISO(s string) bool {
@@ -224,13 +234,14 @@ func decode(body []byte, tenant string) (Usage, error) {
 	var d struct {
 		Currency      *string         `json:"currency"`
 		Since         *string         `json:"since"`
+		DayBoundary   string          `json:"dayBoundary"`
 		Rows          *[]wireRow      `json:"rows"`
 		LabelledSince json.RawMessage `json:"labelledSince"`
 	}
 	if err := json.Unmarshal(body, &d); err != nil {
 		return Usage{}, ErrUnavailable
 	}
-	if d.Currency == nil || *d.Currency != "USD" || d.Since == nil || !parseISO(*d.Since) || d.Rows == nil || len(d.LabelledSince) == 0 {
+	if d.Currency == nil || *d.Currency != "USD" || d.DayBoundary != "utc" || d.Since == nil || !parseISO(*d.Since) || d.Rows == nil || len(d.LabelledSince) == 0 {
 		return Usage{}, ErrUnavailable
 	}
 	u := Usage{Currency: *d.Currency, Since: *d.Since, Rows: make([]Row, 0, len(*d.Rows))}
@@ -242,7 +253,7 @@ func decode(body []byte, tenant string) (Usage, error) {
 		u.LabelledSince = &ls
 	}
 	for _, r := range *d.Rows {
-		if r.Day == nil || r.Tenant == nil || r.Model == nil || r.Provider == nil ||
+		if r.Day == nil || r.Tenant == nil ||
 			r.Calls == nil || r.InputTokens == nil || r.OutputTokens == nil || r.CachedTokens == nil ||
 			r.CostUSD == nil || r.UnpricedCalls == nil {
 			return Usage{}, ErrUnavailable
@@ -250,7 +261,7 @@ func decode(body []byte, tenant string) (Usage, error) {
 		if _, err := time.Parse("2006-01-02", *r.Day); err != nil {
 			return Usage{}, ErrUnavailable
 		}
-		if *r.Tenant != tenant || *r.Model == "" || *r.Provider == "" {
+		if *r.Tenant != tenant {
 			return Usage{}, ErrUnavailable
 		}
 		for _, n := range []*int64{r.Calls, r.InputTokens, r.OutputTokens, r.CachedTokens, r.UnpricedCalls} {
@@ -262,7 +273,7 @@ func decode(body []byte, tenant string) (Usage, error) {
 			return Usage{}, ErrUnavailable
 		}
 		u.Rows = append(u.Rows, Row{
-			Day: *r.Day, Tenant: *r.Tenant, Model: *r.Model, Provider: *r.Provider,
+			Day: *r.Day, Tenant: *r.Tenant, Model: orEmpty(r.Model), Provider: orEmpty(r.Provider),
 			Calls: *r.Calls, InputTokens: *r.InputTokens, OutputTokens: *r.OutputTokens, CachedTokens: *r.CachedTokens,
 			CostUSD: *r.CostUSD, UnpricedCalls: *r.UnpricedCalls,
 		})

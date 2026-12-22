@@ -19,7 +19,7 @@ const catalog = {
       slug: "custom", name: "Custom", available: true,
       models: [
         model("m-reason", { reasoning: true, reasoningEfforts: ["low", "high"], modalities: { input: ["text", "image"], output: ["text"] }, contextWindow: 1000000, price: { source: "kenari", currency: "IDR", unit: "micro_idr_per_1m_tokens", free: false, input: 2750000000, output: 5500000000, cacheRead: null } }),
-        model("m-plain", { reasoning: false }),
+        model("m-plain", { reasoning: false, deprecated: true }),
         model("m-quiet", { reasoning: true }),
       ],
     },
@@ -69,6 +69,7 @@ describe("ModelPicker", () => {
     expect(el.textContent).toContain("Context window: unknown"); // never inferred
     expect(el.textContent).toContain("Context window: 1.000.000 tokens");
     expect(el.textContent).toContain("Input: text, image");
+    expect(el.textContent!.split("Being retired: still works for now")).toHaveLength(2); // only the model marked so
     expect(el.querySelector("select")).toBeNull(); // m-plain publishes no reasoning levels
     expect(el.textContent).toContain("Service tier: not offered"); // with the reason, never a toggle
     expect(el.textContent).toContain("The model catalogue does not publish a service tier");

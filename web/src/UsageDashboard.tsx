@@ -17,7 +17,7 @@ const unit = (n: number) => (n === 1 ? "call" : "calls");
 
 function costText(data: UsageRange, t: UsageTotals): string {
   if (!data.costsAvailable || t.estimate === null) return "costs unavailable";
-  return `${rp(t.estimate)}${t.unpriced > 0 ? " (minimum; unpriced calls not counted)" : ""}`;
+  return t.unpriced > 0 ? `at least ${rpMoney(t.estimate)}` : rp(t.estimate);
 }
 
 function caveats(t: UsageTotals): string {
@@ -91,7 +91,7 @@ export function UsageDashboard({ page = false }: { page?: boolean } = {}) {
                   Costs are unavailable right now; the token numbers are what Antares recorded.
                 </p>
               )}
-              {hasCosts && data.costSince && <p className="label">Costs are counted since {formatDay(data.costSince)}.</p>}
+              {hasCosts && data.costSince && <p className="label">Calls, tokens and costs above and by model are counted since {formatDay(data.costSince)}. The list by chat covers the whole period.</p>}
 
               <h3>Tokens per day</h3>
               {chartEmpty ? (

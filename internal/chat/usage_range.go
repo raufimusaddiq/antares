@@ -157,10 +157,10 @@ func (s *Service) getUsageRange(w http.ResponseWriter, r *http.Request) {
 	usage, gerr := s.tenantUsage(r.Context(), uid, since, literouter.ScreenMaxAge)
 	if gerr == nil {
 		v.CostsAvailable = true
-		if usage.LabelledSince != nil {
-			if t, ok := parseISODay(*usage.LabelledSince); ok && t.After(since) {
-				v.CostSince = t.Format("2006-01-02")
-			}
+		if usage.LabelledSince == nil { // nothing is counted for this person yet, so older replies are not in the totals
+			v.CostSince = s.now().UTC().Format("2006-01-02")
+		} else if t, ok := parseISODay(*usage.LabelledSince); ok && t.After(since) {
+			v.CostSince = t.Format("2006-01-02")
 		}
 		var total gatewayTotals
 		bydays := make([]gatewayTotals, days)

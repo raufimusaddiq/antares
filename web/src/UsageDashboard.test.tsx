@@ -77,9 +77,9 @@ describe("usage dashboard", () => {
     expect(text).toContain("4 calls");
     expect(text).toContain("estimated spend");
     expect(text).toContain("1 unpriced call; spend is a minimum");
-    expect(text).toContain("minimum; unpriced calls not counted");
+    expect(text).toContain("at least Rp");
     expect(text).toContain("not the provider's bill");
-    expect(text).toContain("Costs are counted since 22 Oct 2026.");
+    expect(text).toContain("are counted since 22 Oct 2026.");
     expect(text).toContain("Deleted chats");
     expect(text).not.toMatch(/Rp 0\b/);
     expect(container.querySelectorAll(".usage-bar")).toHaveLength(7);
