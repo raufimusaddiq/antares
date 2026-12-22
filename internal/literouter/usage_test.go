@@ -68,8 +68,10 @@ func TestDecodeStrictAndCache(t *testing.T) {
 	if err != nil || len(b.Rows) != 1 || hits.Load() != 2 {
 		t.Fatalf("bob reused alice cache: %+v %v hits %d", b, err, hits.Load())
 	}
-	// Gate freshness: older than 5s fetches again, screen still serves under 30s.
-	clock = clock.Add(6 * time.Second)
+	// Gate freshness: maxAge 0 bypasses the screen's cache even within it, then the screen uses the refreshed entry.
+	if GateMaxAge != 0 {
+		t.Fatalf("GateMaxAge = %v, want 0", GateMaxAge)
+	}
 	if _, err := c.Usage(ctx, "alice", since, GateMaxAge); err != nil || hits.Load() != 3 {
 		t.Fatalf("gate freshness: %v hits %d", err, hits.Load())
 	}
@@ -109,6 +111,106 @@ func TestCollapsesConcurrentIdenticalRequests(t *testing.T) {
 	}
 	if hits.Load() != 1 {
 		t.Fatalf("hits = %d, want 1 shared request", hits.Load())
+	}
+}
+
+func TestFreshReadDoesNotJoinAnOlderInFlightRequest(t *testing.T) {
+	started1, started2 := make(chan struct{}), make(chan struct{})
+	release1, release2 := make(chan struct{}), make(chan struct{})
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch hits.Add(1) {
+		case 1:
+			close(started1)
+			<-release1
+		case 2:
+			close(started2)
+			<-release2
+		}
+		w.Write([]byte(`{"currency":"USD","dayBoundary":"utc","since":"2026-12-20T00:00:00Z","rows":[],"labelledSince":null}`))
+	}))
+	defer srv.Close()
+	c := New(srv.URL+"/v1", testKey, nil)
+	since := time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)
+	errs := make(chan error, 2)
+	go func() {
+		_, err := c.Usage(context.Background(), "alice", since, ScreenMaxAge)
+		errs <- err
+	}()
+	<-started1
+	go func() {
+		_, err := c.Usage(context.Background(), "alice", since, GateMaxAge)
+		errs <- err
+	}()
+	select {
+	case <-started2:
+	case <-time.After(time.Second):
+		close(release1)
+		close(release2)
+		t.Fatal("fresh read joined the older in-flight request")
+	}
+	close(release1)
+	close(release2)
+	for range 2 {
+		if err := <-errs; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if hits.Load() != 2 {
+		t.Fatalf("hits = %d, want 2 separate requests", hits.Load())
+	}
+	if _, err := c.Usage(context.Background(), "alice", since, GateMaxAge); err != nil || hits.Load() != 3 {
+		t.Fatalf("fresh read reused cache: %v hits %d", err, hits.Load())
+	}
+}
+
+func TestFreshReadDoesNotTouchAnotherInFlight(t *testing.T) {
+	started, release := make(chan struct{}), make(chan struct{})
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if hits.Add(1) == 1 {
+			close(started)
+			<-release
+		}
+		w.Write([]byte(`{"currency":"USD","dayBoundary":"utc","since":"2026-12-20T00:00:00Z","rows":[],"labelledSince":null}`))
+	}))
+	defer srv.Close()
+	c := New(srv.URL+"/v1", testKey, nil)
+	var clock atomic.Int64
+	clock.Store(time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC).UnixNano())
+	c.now = func() time.Time { return time.Unix(0, clock.Load()) }
+	since := time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)
+	first := make(chan error, 1)
+	go func() {
+		_, err := c.Usage(context.Background(), "alice", since, ScreenMaxAge)
+		first <- err
+	}()
+	<-started
+	if _, err := c.Usage(context.Background(), "alice", since, GateMaxAge); err != nil {
+		t.Fatal(err)
+	}
+	if hits.Load() != 2 {
+		t.Fatalf("fresh read hits = %d, want 2", hits.Load())
+	}
+	if _, err := c.Usage(context.Background(), "alice", since, ScreenMaxAge); err != nil || hits.Load() != 2 {
+		t.Fatalf("fresh read was not cached: hits=%d err=%v", hits.Load(), err)
+	}
+	clock.Add(int64(ScreenMaxAge + time.Second))
+	second := make(chan error, 1)
+	go func() {
+		_, err := c.Usage(context.Background(), "alice", since, ScreenMaxAge)
+		second <- err
+	}()
+	time.Sleep(20 * time.Millisecond)
+	got := hits.Load()
+	close(release)
+	for i, ch := range []chan error{first, second} {
+		if err := <-ch; err != nil {
+			t.Fatalf("read %d: %v", i, err)
+		}
+	}
+	if got != 2 {
+		t.Fatalf("fresh read displaced the shared read: hits = %d, want 2", got)
 	}
 }
 

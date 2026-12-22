@@ -17,7 +17,8 @@ import (
 // must never be read as free: only pricing.free says that.
 
 const (
-	priceTTL        = time.Hour
+	priceTTL        = 5 * time.Minute
+	priceStale      = 15 * time.Minute
 	priceRetryAfter = time.Minute
 	priceTimeout    = 10 * time.Second
 	microPerIDR     = 1_000_000
@@ -39,11 +40,12 @@ type mediaModel struct {
 	usable      bool // takes a text prompt and is not past its sunset
 }
 
-// mediaPrices keeps the last list that was read, so a job's length and price come from the same answer. A failed refresh
-// keeps the old list.
+// mediaPrices keeps the last list that was read, so a job's length and price come from the same answer. A list is fresh
+// for priceTTL; after that a failed refresh keeps it until it is priceStale old.
 type mediaPrices struct {
 	mu     sync.Mutex
 	models map[string]mediaModel // nil until a list was read
+	read   time.Time
 	next   time.Time
 }
 
@@ -93,15 +95,19 @@ func parseMediaModels(raw []byte) (map[string]mediaModel, bool) {
 func (k *KenariClient) mediaModels(ctx context.Context) map[string]mediaModel {
 	k.prices.mu.Lock()
 	defer k.prices.mu.Unlock()
-	if now := time.Now(); !now.Before(k.prices.next) {
+	now := time.Now()
+	if !now.Before(k.prices.next) {
 		pctx, cancel := context.WithTimeout(ctx, priceTimeout)
 		defer cancel()
 		k.prices.next = now.Add(priceRetryAfter)
 		if status, raw, _, err := k.doJSON(pctx, http.MethodGet, "/models", nil, 2<<20); err == nil && status == http.StatusOK {
 			if list, ok := parseMediaModels(raw); ok {
-				k.prices.models, k.prices.next = list, now.Add(priceTTL)
+				k.prices.models, k.prices.read, k.prices.next = list, now, now.Add(priceTTL)
 			}
 		}
+	}
+	if k.prices.models == nil || !now.Before(k.prices.read.Add(priceStale)) {
+		return nil
 	}
 	return k.prices.models
 }
@@ -125,8 +131,8 @@ func unitPrice(lines []priceLine, endpoint, billable, unit, variant string) (int
 	return price, found
 }
 
-// The model is never configured: every job takes the cheapest one Kenari lists at that moment. Equal prices go by model id,
-// so the choice is stable. A model without a readable price is never chosen.
+// The model is never configured: every image job and every video clip takes the model with the lowest listed price at
+// that moment. Equal prices go by model id, so the choice is stable. A model without a readable price is never chosen.
 
 var (
 	errNoList   = &mediaError{code: reasonProviderError, msg: "Kenari's model list can't be read right now, so nothing was started or charged. Try again in a minute."}
@@ -162,20 +168,48 @@ func (k *KenariClient) cheapestImage(ctx context.Context) (string, int64, error)
 type videoPick struct {
 	id, resolution string
 	durations      []int
+	duration       int
+	durationKnown  bool
 	perSecond      int64 // micro-IDR
 }
 
-// cheapestVideo is the video model with the lowest price per second at the resolution it would make for this request.
-func (k *KenariClient) cheapestVideo(ctx context.Context, want string) (videoPick, error) {
-	id, m, p, err := k.cheapest(ctx, func(m mediaModel) (int64, bool) {
-		_, p, ok := m.videoTier(want)
-		return p, ok
-	})
-	if err != nil {
-		return videoPick{}, err
+// cheapestVideo is the video model whose clip would cost least for this request, at the resolution it would make and the
+// duration it would be sent. Equal totals go by model id. A model whose total cost cannot be known is chosen only when
+// no model has one, ranked by price per second.
+func (k *KenariClient) cheapestVideo(ctx context.Context, want string, duration *int) (videoPick, error) {
+	models := k.mediaModels(ctx)
+	if models == nil {
+		return videoPick{}, errNoList
 	}
-	tier, _, _ := m.videoTier(want)
-	return videoPick{id: id, resolution: tier, durations: m.durations, perSecond: p}, nil
+	var best, fallback videoPick
+	var low, lowPer int64
+	knownTotal, anyPrice := false, false
+	for _, id := range slices.Sorted(maps.Keys(models)) {
+		m := models[id]
+		if !m.usable {
+			continue
+		}
+		tier, per, ok := m.videoTier(want)
+		if !ok {
+			continue
+		}
+		seconds, lengthKnown := nearestInt(m.durations, duration)
+		total, costKnown := clipCost(per, seconds)
+		pick := videoPick{id: id, resolution: tier, durations: m.durations, duration: seconds, durationKnown: lengthKnown, perSecond: per}
+		if costKnown && (!knownTotal || total < low) {
+			best, low, knownTotal = pick, total, true
+		}
+		if !anyPrice || per < lowPer {
+			fallback, lowPer, anyPrice = pick, per, true
+		}
+	}
+	if knownTotal {
+		return best, nil
+	}
+	if !anyPrice {
+		return videoPick{}, errNoPriced
+	}
+	return fallback, nil
 }
 
 // videoTier is the resolution the model would make when asked for want, with its price per second: want itself when the

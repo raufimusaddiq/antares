@@ -692,6 +692,9 @@ func (s *Service) Steer(ctx context.Context, userID, runID, text string) error {
 	if err != nil {
 		return err
 	}
+	if err := s.hardLimitRefusal(ctx, userID); err != nil {
+		return err
+	}
 	if err := s.hx.SteerRun(ctx, b, run.HermesRunID, text); err != nil {
 		return err
 	}

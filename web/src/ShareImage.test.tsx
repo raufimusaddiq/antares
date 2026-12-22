@@ -25,6 +25,16 @@ describe("Share as image", () => {
     await waitFor(() => expect(drawn).toHaveBeenLastCalledWith("q?", "the long answer", expect.any(Date), "# Short\n- one point"));
     expect(summarize).toHaveBeenCalledTimes(1);
   });
+  it("shows the server's refusal for a budget limit and keeps the whole answer", async () => {
+    const summarized = "This conversation has reached the token limit you set; raise or remove it to continue";
+    const summarize = vi.fn(async () => ({ ok: false as const, code: "BUDGET_REACHED", status: 403, message: summarized }));
+    render(<ShareImageDialog question="q?" answer="the answer" summarize={summarize} onClose={() => {}} />);
+    fireEvent.click(screen.getByRole("button", { name: "Summary" }));
+    await waitFor(() => expect(screen.getByText(summarized)).toBeTruthy());
+    expect(screen.queryByText(/No summary could be written/)).toBeNull();
+    expect(screen.getByRole("button", { name: "Full answer" }).getAttribute("aria-pressed")).toBe("true");
+    await waitFor(() => expect(drawn).toHaveBeenLastCalledWith("q?", "the answer", expect.any(Date), undefined));
+  });
   it("keeps the whole answer, and says so, when no summary can be written", async () => {
     const summarize = vi.fn(async () => ({ ok: false as const, code: "SUMMARY_UNAVAILABLE", status: 503 }));
     render(<ShareImageDialog question="q?" answer="the answer" summarize={summarize} onClose={() => {}} />);

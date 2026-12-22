@@ -4,15 +4,20 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 
 	"github.com/raufimusaddiq/antares/internal/store"
 )
 
-type fakeSummarizer struct{ question, answer, reply string }
+type fakeSummarizer struct {
+	question, answer, reply string
+	calls                   int
+}
 
 func (f *fakeSummarizer) Summary(_ context.Context, q, a string) (string, error) {
+	f.calls++
 	f.question, f.answer = q, a
 	return f.reply, nil
 }
@@ -60,6 +65,68 @@ func TestSummaryOfATurnForAPicture(t *testing.T) {
 		t.Errorf("an unusable summary: %d", w.Code)
 	}
 }
+func prepareSummaryTurn(t *testing.T, a *app, u *person) (chatID, ref string) {
+	t.Helper()
+	id := u.newChat()
+	c, err := store.GetChat(a.svc.base, a.db, u.id, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.hx.mu.Lock()
+	a.hx.msgs[c.HermesSessionID] = []map[string]any{{"role": "user", "content": "cheapest .dev?"}, {"role": "assistant", "content": "a long answer"}}
+	a.hx.mu.Unlock()
+	for _, m := range decodeBody[struct {
+		Messages []struct {
+			Seq int
+			Ref string
+		}
+	}](t, u.get("/api/chats/"+id+"/messages")).Messages {
+		if m.Seq == 1 {
+			ref = m.Ref
+		}
+	}
+	return id, ref
+}
+
+// A summary is a paid call, so the daily hard limit applies before it, with the same 403s as chat and blog.
+// A user without a hard limit makes no gateway request and still gets the summary.
+func TestSummaryHonorsTheDailyHardLimit(t *testing.T) {
+	f := newFakeGateway(t)
+	sum := &fakeSummarizer{reply: "# Cheapest .dev renewal\n- **Price:** Rp 221.400"}
+	a := newApp(t, appOpts{summary: sum, gateway: f.client()})
+	alice, bob := a.user("alice"), a.user("bobby")
+	chat, ref := prepareSummaryTurn(t, a, alice)
+	putSpending(t, alice, map[string]any{"dailySoft": nil, "monthlySoft": nil, "dailyHard": 10000})
+	f.add(alice.profile, usdRow(today(), 1, 0)) // Rp 18.000
+	w := alice.do("POST", "/api/chats/"+chat+"/messages/1/summary?ref="+ref, nil, nil)
+	if w.Code != 403 || errCode(t, w) != "BUDGET_REACHED" || !strings.Contains(w.Body.String(), "You have reached the daily spending limit you set; raise or remove it to continue") {
+		t.Fatalf("over hard limit: %d %s", w.Code, w.Body.String())
+	}
+	if sum.calls != 0 {
+		t.Fatalf("summary model called at the hard limit")
+	}
+	f.fail(503)
+	w = alice.do("POST", "/api/chats/"+chat+"/messages/1/summary?ref="+ref, nil, nil)
+	if w.Code != 403 || errCode(t, w) != "SPENDING_UNKNOWN" || !strings.Contains(w.Body.String(), spendingUnknownMessage) {
+		t.Fatalf("spending unreadable: %d %s", w.Code, w.Body.String())
+	}
+	if sum.calls != 0 {
+		t.Fatalf("summary model called with unreadable spending")
+	}
+	bchat, bref := prepareSummaryTurn(t, a, bob)
+	before := f.requests()
+	w = bob.do("POST", "/api/chats/"+bchat+"/messages/1/summary?ref="+bref, nil, nil)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "Cheapest .dev renewal") {
+		t.Fatalf("no hard limit summary: %d %s", w.Code, w.Body.String())
+	}
+	if f.requests() != before {
+		t.Fatalf("gateway asked for a user without a hard limit: %d -> %d", before, f.requests())
+	}
+	if sum.calls != 1 {
+		t.Fatalf("summary calls = %d, want 1", sum.calls)
+	}
+}
+
 func TestSummaryModelSendsTheUsersTenantSlug(t *testing.T) {
 	var mu sync.Mutex
 	var header string

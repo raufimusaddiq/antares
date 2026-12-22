@@ -795,12 +795,14 @@ const status=await get("/api/control/status",true);
 const memory=await get("/api/control/memory/agents/assistant",true);
 console.log(JSON.stringify({health:{code:health.code,body:health.body&&{status:health.body.status,eventProtocol:health.body.eventProtocol}},status:{code:status.code,body:{agents:(status.body&&status.body.agents||[]).map(a=>({id:a.id,enabled:a.enabled===true,everyTool:a.everyTool===true,tools:a.tools||[]}))}},memory:{code:memory.code}}));`
 
-// mergedTools maps the names the provisioner writes to the ones Nouride 0.8.70 merged them into.
-var mergedTools = map[string]string{
-	"memory_read":   "memory",
-	"memory_search": "memory",
-	"person_record": "person",
-	"person_notes":  "person",
+// legacyTools are the pre-0.8.70 names; preflight still accepts them from an older image,
+// but configs only write the current names.
+var legacyTools = []string{"memory_read", "memory_search", "person_record", "person_notes"}
+
+// legacyAliases maps a current memory/person tool to the old names it replaced.
+var legacyAliases = map[string][]string{
+	"memory": {"memory_read", "memory_search"},
+	"person": {"person_record", "person_notes"},
 }
 
 // preflightGrantedTools is what the preflight tenant's assistant is given: every offered toolset.
@@ -816,7 +818,7 @@ var preflightGrantedTools = func() []string {
 // name, the media server's tools, and the tools the daemon hands every agent.
 var preflightAcceptedTools = func() map[string]bool {
 	out := map[string]bool{"media__image_generate": true, "media__video_generate": true}
-	for _, tool := range slices.Concat(preflightGrantedTools, assistantHandedTools, slices.Collect(maps.Values(mergedTools))) {
+	for _, tool := range slices.Concat(preflightGrantedTools, legacyTools, assistantHandedTools) {
 		out[tool] = true
 	}
 	return out
@@ -873,7 +875,13 @@ func validatePreflightOutput(raw []byte) error {
 		}
 		assistant = true
 		for _, tool := range preflightGrantedTools {
-			if !slices.Contains(agent.Tools, tool) && !slices.Contains(agent.Tools, mergedTools[tool]) {
+			found := slices.Contains(agent.Tools, tool)
+			for _, alias := range legacyAliases[tool] {
+				if slices.Contains(agent.Tools, alias) {
+					found = true
+				}
+			}
+			if !found {
 				return fmt.Errorf("assistant lost granted tool %q", tool)
 			}
 		}

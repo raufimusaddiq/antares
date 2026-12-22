@@ -41,7 +41,7 @@ export interface ToolNote {
   detail: string;
 }
 
-export type ApiResult<T> = { ok: true; value: T } | { ok: false; code: string; status: number };
+export type ApiResult<T> = { ok: true; value: T } | { ok: false; code: string; status: number; message?: string };
 
 const CODES = [
   "UNAUTHENTICATED",
@@ -154,11 +154,20 @@ async function call<T>(method: string, path: string, parse: (b: unknown) => T | 
       purgeUserState();
       purgeDrafts(); // the session ended mid-use: unsent text leaves the device too (#172)
     }
-    return { ok: false, code: code ?? "BACKEND_UNAVAILABLE", status: res.status };
+    const shown = code === "BUDGET_REACHED" || code === "SPENDING_UNKNOWN" ? serverMessageOf(json) : undefined;
+    return { ok: false, code: code ?? "BACKEND_UNAVAILABLE", status: res.status, ...(shown ? { message: shown } : {}) };
   }
   const value = parse(json);
   // A success we cannot read is a failure, never a guessed value.
   return value === null ? { ok: false, code: "BACKEND_UNAVAILABLE", status: res.status } : { ok: true, value };
+}
+
+function serverMessageOf(json: unknown): string | undefined {
+  if (typeof json !== "object" || json === null) return undefined;
+  const e = (json as Record<string, unknown>).error;
+  if (typeof e !== "object" || e === null) return undefined;
+  const m = (e as Record<string, unknown>).message;
+  return typeof m === "string" && m !== "" ? m : undefined;
 }
 
 function codeOf(json: unknown): string | null {

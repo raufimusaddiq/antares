@@ -627,6 +627,7 @@ func (s *Service) steerRun(w http.ResponseWriter, r *http.Request) {
 		notFound(w)
 	case errors.Is(err, ErrNotSteerable):
 		apiError(w, http.StatusConflict, nouride.CodeSteerRefused, "The run is not accepting guidance (it may have just finished)")
+	case writeHardLimit(w, err):
 	case err != nil:
 		s.gateError(w, err)
 	default:

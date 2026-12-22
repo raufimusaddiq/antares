@@ -362,11 +362,11 @@ func TestToolsetListsMatchProvisioner(t *testing.T) {
 		gotExp := ExpectedToolsForToolsets([]string{ts})
 		extra := 0
 		if ts == "memory" {
-			// The provisioner keeps writing 0.8.61 names; the verifier also accepts 0.8.70's merged names.
-			extra = 2
-			for _, alias := range []string{"memory", "person"} {
-				if !gotExp[alias] {
-					t.Fatalf("toolset memory missing 0.8.70 alias %q in ExpectedToolsForToolsets", alias)
+			// The provisioner writes the current names; the verifier also accepts the pre-0.8.70 names.
+			extra = 4
+			for _, legacy := range []string{"memory_read", "memory_search", "person_record", "person_notes"} {
+				if !gotExp[legacy] {
+					t.Fatalf("toolset memory missing legacy name %q in ExpectedToolsForToolsets", legacy)
 				}
 			}
 		}
