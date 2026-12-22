@@ -258,7 +258,8 @@
   margin: 0;
 }
 .entry .welcome > .signin-action {
-  min-width: 17.25rem;
+  min-width: min(17.25rem, 100%);
+  max-inline-size: 100%;
   margin-top: 1.875rem;
 }
 .entry .privacy {
@@ -591,6 +592,7 @@
   }
   .entry .welcome > .signin-action {
     width: 100%;
+    min-inline-size: 0;
     margin-top: 1.625rem;
   }
   .entry .signin-action {
@@ -613,6 +615,19 @@
   .entry .intro span {
     display: block;
   }
+}
+
+@media (max-width: 560px) {
+  .entry .welcome.failed .sky { display: none; }
+}
+@media (max-width: 359px) {
+  .entry .signin-action { padding-inline: 0.75rem; }
+}
+@media (max-height: 455px) {
+  .entry .welcome.failed .sky { display: none; }
+}
+@media (max-height: 560px) {
+  :root[data-text] .entry .welcome .sky { display: none; }
 }
 
 /* ---- short viewports --------------------------------------------------------- */

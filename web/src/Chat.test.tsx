@@ -353,8 +353,9 @@ describe("usage text", () => {
     const t = describeSpending(sp).join("\n");
     expect(t).toContain("Estimated spend today (UTC): about Rp 5.500; minimum (1 call has no known price and is not counted)");
     expect(t).toContain("Estimated spend this month: — (unknown)");
-    expect(t).toContain("Daily warning at Rp 1.000: reached (a warning only; messages still go through)");
-    expect(t).toContain("Daily spending limit of Rp 5.500 reached: new messages are refused");
+    expect(t).toContain("Daily warning at Rp 1.000: reached");
+    expect(t).toContain("Daily spending limit of Rp 5.500 reached");
+    expect(t).not.toMatch(/messages still go through|new messages are refused/);
     expect(t).not.toMatch(/Rp 0\b/);
     expect(describeSpending({ ...sp, costsAvailable: false }).join("\n")).toContain("unavailable (costs can't be read right now)");
     expect(describeGlance({ ...base, spending: sp })).toBe("Daily spending limit reached");
@@ -413,11 +414,27 @@ describe("usage text", () => {
     expect(describeHardLimits(both)).toBe("Token limit and daily spending limit reached");
     expect(describeHardLimits({ ...base, spending: sp })).toBe("Daily spending limit reached");
     expect(describeGlance(both)).toBe("Token limit and daily spending limit reached");
-    expect(describeLimitNotice(both)).toBe("Token limit and daily spending limit reached: new messages are refused. Spending warning: daily limit reached.");
-    expect(describeLimitNotice({ ...base, spending: sp })).toBe("Daily spending limit reached: new messages are refused. Spending warning: daily limit reached.");
+    expect(describeLimitNotice(both)).toBe("Token limit and daily spending limit reached: new messages are refused.");
+    expect(describeLimitNotice({ ...base, spending: sp })).toBe("Daily spending limit reached: new messages are refused.");
     const soft = { ...sp, hardReached: false };
-    expect(describeLimitNotice({ ...base, spending: soft })).toBe("Spending warning: daily limit reached. Messages still go through.");
+    expect(describeLimitNotice({ ...base, spending: soft })).toBe("Daily spending warning reached. Messages still go through.");
     expect(describeLimitNotice(base)).toBe("");
+  });
+
+  it("hard blocks win over warnings and only describeLimitNotice states sendability", () => {
+    const sp = parseSpending({ currency: "IDR", costsAvailable: true, day: { spent: 120000, unpricedRuns: 0 }, month: { spent: 120000, unpricedRuns: 0 }, dailySoft: 100000, monthlySoft: 100000, dailyHard: 120000, warnings: ["daily", "monthly"], hardReached: true })!;
+    const details = describeSpending(sp).join("\n");
+    expect(details).toContain("Daily warning at Rp 100.000: reached");
+    expect(details).toContain("Monthly warning at Rp 100.000: reached");
+    expect(details).not.toMatch(/messages still go through|new messages are refused/);
+    expect(describeLimitNotice({ ...base, spending: sp })).toBe("Daily spending limit reached: new messages are refused.");
+    expect(describeLimitNotice({ ...base, budget: { ...base.budget, reached: true }, spending: sp })).toBe("Token limit and daily spending limit reached: new messages are refused.");
+    const soft = { ...sp, hardReached: false };
+    const tokenHard = { ...base, budget: { ...base.budget, reached: true }, spending: soft };
+    expect(describeLimitNotice(tokenHard)).toBe("Token limit reached: new messages are refused.");
+    expect(describeLimitNotice({ ...base, spending: { ...soft, warnings: ["daily"] } })).toBe("Daily spending warning reached. Messages still go through.");
+    expect(describeLimitNotice({ ...base, spending: { ...soft, warnings: ["monthly"] } })).toBe("Monthly spending warning reached. Messages still go through.");
+    expect(describeLimitNotice({ ...base, spending: { ...soft, warnings: ["daily", "monthly"] } })).toBe("Daily and monthly spending warning reached. Messages still go through.");
   });
 
   it("lists each reply without a cost line", () => {

@@ -384,3 +384,49 @@ describe("the web app manifest is valid", () => {
     expect(manifest.share_target?.enctype).toMatch(/^(application\/x-www-form-urlencoded|multipart\/form-data)$/);
   });
 });
+
+describe("final visual check must-fix contracts", () => {
+  const media = readFileSync(join(__dirname, "media.css"), "utf8");
+  it("keeps the sign-out refusal inside the account menu scroller", () => {
+    const rule = block(".bar-actions .notice {");
+    expect(rule).toMatch(/margin:\s*4px 0 0/);
+    expect(rule).toMatch(/padding:\s*8px 12px/);
+    expect(rule).toMatch(/white-space:\s*normal/);
+  });
+  it("gives usage meters their own container and stacks below 38rem, and wraps usage forms", () => {
+    expect(block(".usage-meters {")).toMatch(/container-type:\s*inline-size/);
+    expect(css).toMatch(/@container \(max-width: 37\.99rem\)[\s\S]*?\.usage-meters \.quota-row \{[^}]*grid-template-columns: minmax\(0, 1fr\)[^}]*gap: 4px/);
+    expect(css).toMatch(/\.usage-meters \.quota-label, \.usage-meters \.quota-pct \{[^}]*justify-self: start;[^}]*text-align: left/);
+    const form = block(".extras details.usage > form {");
+    expect(form).toMatch(/display:\s*flex/);
+    expect(form).toMatch(/flex-wrap:\s*wrap/);
+    expect(form).toMatch(/gap:\s*8px/);
+    const label = block(".extras details.usage > form label {");
+    expect(label).toMatch(/display:\s*grid/);
+    expect(label).toMatch(/gap:\s*4px/);
+    expect(label).toMatch(/flex:\s*1 1 14rem/);
+    expect(label).toMatch(/min-width:\s*0/);
+    expect(block(".extras details.usage > form input {")).toMatch(/width:\s*100%[^}]*min-width:\s*0/);
+  });
+  it("floats the model menu from the measured viewport without the old 12rem phone floor", () => {
+    expect(block(".model-menu {")).toMatch(/position:\s*fixed/);
+    expect(css).not.toMatch(/max\(12rem/);
+  });
+  it("lays out narrow attachment strips as a capped two-column grid with a 40px preview and 44px remove icon", () => {
+    expect(media).toMatch(/\.composer \[data-media="strip"\] \{[^}]*display:\s*grid;[^}]*grid-template-columns:\s*repeat\(2, minmax\(0, 1fr\)\)[^}]*gap:\s*4px[^}]*max-height:\s*min\(120px, 30dvh\)[^}]*overflow-y:\s*auto/);
+    expect(media).toMatch(/\.composer \[data-media="thumb"\] \{ width: 40px; height: 40px; \}/);
+    expect(media).toMatch(/\.composer \[data-media="item"\] \{[^}]*grid-template-columns: 40px minmax\(0, 1fr\) var\(--ctl-lg\)/);
+    expect(media).toMatch(/\[data-media="remove"\][^}]*min-width:\s*var\(--ctl-lg\)[^}]*min-height:\s*var\(--ctl-lg\)/);
+    expect(media).toMatch(/\.composer \[data-media="item"\]\[data-status="failed"\] \{[^}]*grid-column:\s*1 \/ -1/);
+    expect(media).toMatch(/@media \(max-width: 40rem\) and \(max-height: 36rem\)[\s\S]*?\.composer \[data-media="detail"\]/);
+    expect(css).not.toMatch(/\.composer \[data-media="item"\] \{ flex: none;/);
+  });
+  it("bounds the Google action on phones and drops failed/short-large-text art", () => {
+    expect(entry).toMatch(/min-width:\s*min\(17\.25rem, 100%\)/);
+    expect(entry).toMatch(/max-inline-size:\s*100%/);
+    expect(entry).toMatch(/\.entry \.welcome > \.signin-action \{[^}]*width:\s*100%[^}]*min-inline-size:\s*0/);
+    expect(entry).toMatch(/@media \(max-width: 359px\) \{[\s\S]*?\.entry \.signin-action \{ padding-inline: 0\.75rem; \}/);
+    expect(entry).toMatch(/@media \(max-width: 560px\) \{[\s\S]*?\.entry \.welcome\.failed \.sky \{ display: none; \}/);
+    expect(entry).toMatch(/@media \(max-height: 560px\) \{[\s\S]*?:root\[data-text\] \.entry \.welcome \.sky \{ display: none; \}/);
+  });
+});

@@ -124,7 +124,7 @@ export function ImageStrip({ items, onRemove, onRetry }: { items: Attachment[]; 
           <img src={a.previewUrl} alt={a.file.name || "Attached image"} data-media="thumb" />
           <span data-media="meta">
             <span data-media="name">{a.file.name || "image"}</span>
-            <span>
+            <span data-media="detail">
               {a.file.type.replace("image/", "").toUpperCase()} · {kb(a.file.size)}
             </span>
             {a.status === "uploading" && <progress max={1} value={a.progress} aria-label={`Uploading ${a.file.name || "image"}`} />}
@@ -135,8 +135,10 @@ export function ImageStrip({ items, onRemove, onRetry }: { items: Attachment[]; 
               Retry
             </button>
           )}
-          <button type="button" aria-label={`Remove ${a.file.name || "image"}`} onClick={() => onRemove(a.key)}>
-            Remove
+          <button type="button" data-media="remove" aria-label={`Remove ${a.file.name || "image"}`} onClick={() => onRemove(a.key)}>
+            <svg className="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+              <path d="M6 6l12 12M18 6L6 18" />
+            </svg>
           </button>
         </li>
       ))}

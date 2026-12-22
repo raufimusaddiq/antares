@@ -864,7 +864,12 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
   // per-chat options are behind their toggle on a phone only. Both stay one tap away.
   const [menuOpen, setMenuOpen] = useState(false);
   const menuToggleRef = useRef<HTMLButtonElement>(null);
+  const signOutAlertRef = useRef<HTMLParagraphElement>(null);
   const [settings, setSettings] = useState<SettingsTab | null>(() => settingsFromSearch(window.location.search));
+  useEffect(() => {
+    if (!signOutError || !menuOpen || settings) return;
+    signOutAlertRef.current?.scrollIntoView?.({ block: "nearest" });
+  }, [signOutError, menuOpen, settings]);
   const settingsRef = useRef<SettingsTab | null>(settings);
   settingsRef.current = settings;
   const settingsReturnRef = useRef<HTMLElement | null>(null);
@@ -2035,12 +2040,13 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
             <button type="button" className="quiet" data-icon="logout" disabled={signOutBusy} aria-busy={signOutBusy || undefined} onClick={() => onSignOut()}>
               {signOutBusy ? "Signing out…" : "Sign out"}
             </button>
+            {signOutError && !settingsTab && menuOpen && <p ref={signOutAlertRef} className="notice" role="alert">{signOutError}</p>}
           </div>
-          {signOutError && !settingsTab && <p className="notice" role="alert">{signOutError}</p>}
         </div>
       </header>
       {settingsTab && <SettingsDialog tab={settingsTab} jobs={jobsTab} onClose={closeSettings} onTab={chooseSettingsTab} onSignOutEverywhere={() => onSignOut(true)} signOutBusy={signOutBusy} signOutError={signOutError} />}
       <nav id="chat-rail" className="side" aria-label="Conversations">
+        {signOutError && !settingsTab && !menuOpen && drawerOpen && <p className="notice" role="alert">{signOutError}</p>}
         <button type="button" data-icon="plus" onClick={() => void startChat()}>
           New chat
         </button>
@@ -2152,6 +2158,7 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
             {banner}
           </p>
         )}
+        {signOutError && !settingsTab && !menuOpen && !drawerOpen && <p className="notice" role="alert">{signOutError}</p>}
         {turnsError && (
           <p className="notice" role="alert">
             History unavailable: {turnsError}

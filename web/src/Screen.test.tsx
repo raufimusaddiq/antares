@@ -113,16 +113,20 @@ describe("status screens", () => {
     expect(html).not.toContain('role="alert"');
   });
 
-  it("a failed sign-in keeps the frame, explains the verification failure once and offers Google again", () => {
+  it("a failed sign-in uses its own heading and puts one alert above the Google retry link", () => {
     const html = render({ screen: "login-failed" });
     expect(html).toContain('class="entry"');
-    expect(html).toContain("Sign in to Antares");
+    expect(html).toContain('class="welcome failed"');
+    expect(html).toContain("Sign-in did not complete<");
+    expect(html).not.toContain("Sign in to Antares");
+    expect(html).not.toContain("Private AI chat.");
     expect(html).toContain('href="/api/auth/google/start"');
     expect(html).toContain("Sign in with Google");
+    expect(html).toContain("Google shares your name, email and photo.");
     expect(html.match(/role="alert"/g)).toHaveLength(1);
-    expect(html).toContain("Sign-in did not complete.");
-    expect(html).toContain("Google sign-in could not be verified");
-    expect(html).toContain("you have not been signed in");
+    expect(html).toContain("We couldn’t verify your Google sign-in. Try again.");
+    expect(html).not.toContain("Sign-in did not complete.");
+    expect(html.indexOf('role="alert"')).toBeLessThan(html.indexOf('class="signin-action"'));
   });
 
   it("an expired session says so, keeps the Google action and preserves the other-device warning", () => {
