@@ -3,20 +3,28 @@ import { useEffect, useState } from "react";
 import { describeCode, getUsageRange, type UsageRange, type UsageTotals } from "./chatApi";
 import { formatDay, grouped, rupiah as rpMoney } from "./format";
 
-// Usage dashboard (#151, PRD §21.7): the caller's own replies over 7, 30 or 90 UTC days, by model, by chat and by day.
-// Tokens are what the assistant reported; replies that reported nothing are counted, never shown as zero. Rupiah
-// figures are this app's estimate from its dated price list, not the provider's bill. Read only while open.
+// Usage dashboard (#151, PRD §21.7): gateway totals, by day and by model include helper calls and carry cost, tokens
+// and cached tokens; by chat stays Antares' own token numbers with no cost. Costs are gateway costs converted to
+// rupiah estimates. When the gateway cannot be read, Antares' tokens are shown and costs are unavailable. Read only
+// while open.
 
 const num = grouped;
+type TokenGroup = { runs: number; unreported?: number; input: number; output: number };
 /** Tokens of a group: unknown when it has replies and none of them reported usage, never 0. */
-export const tokens = (t: UsageTotals) => (t.runs > 0 && t.unreported === t.runs ? "unknown" : num(t.input + t.output));
-const rp = (n: number | null) => (n === null ? "—" : `≈ ${rpMoney(n)}`);
+export const tokens = (t: TokenGroup) => (t.runs > 0 && (t.unreported ?? 0) === t.runs ? "unknown" : num(t.input + t.output));
+const rp = (n: number | null) => (n === null ? "unavailable" : `≈ ${rpMoney(n)}`);
+const unit = (n: number) => (n === 1 ? "call" : "calls");
+
+function costText(data: UsageRange, t: UsageTotals): string {
+  if (!data.costsAvailable || t.estimate === null) return "costs unavailable";
+  return t.unpriced > 0 ? `at least ${rpMoney(t.estimate)}` : rp(t.estimate);
+}
 
 function caveats(t: UsageTotals): string {
   const parts: string[] = [];
   if (t.unreported) parts.push(`${t.unreported} with no usage reported`);
-  if (t.unpriced) parts.push(`${t.unpriced} on a model with no known price`);
-  return parts.length ? ` (${parts.join(", ")}; not counted in the estimate)` : "";
+  if (t.unpriced) parts.push(`${t.unpriced} unpriced ${unit(t.unpriced)}; spend is a minimum`);
+  return parts.length ? ` (${parts.join(", ")})` : "";
 }
 
 export function UsageDashboard({ page = false }: { page?: boolean } = {}) {
@@ -42,8 +50,9 @@ export function UsageDashboard({ page = false }: { page?: boolean } = {}) {
 
   const peak = data ? Math.max(1, ...data.byDay.map((d) => d.input + d.output)) : 1;
   // No replies in the range is a real answer, not a broken panel: say so, and say why a chat's chip can be larger.
-  const empty = data !== null && data.total.runs === 0;
+  const empty = data !== null && data.total.runs === 0 && data.byChat.length === 0;
   const chartEmpty = data !== null && data.byDay.every((d) => d.input + d.output === 0);
+  const hasCosts = data?.costsAvailable === true;
 
   return (
     <Panel page={page} className="usage-panel" title="Usage" onToggle={setOpen}>
@@ -69,15 +78,20 @@ export function UsageDashboard({ page = false }: { page?: boolean } = {}) {
                   </>
                 ) : (
                   <>
-                    <strong>{tokens(data.total)} tokens</strong> in {num(data.total.runs)} replies in the last {data.days} days (since{" "}
-                    {formatDay(data.since)}, UTC) · estimated spend {rp(data.total.estimate)}
+                    <strong>{tokens(data.total)} tokens</strong> in {num(data.total.runs)} {hasCosts ? "calls" : "replies"} in the last {data.days} days (since{" "}
+                    {formatDay(data.since)}, UTC) ·{hasCosts ? ` estimated spend ${costText(data, data.total)}` : " costs unavailable"}
                     {caveats(data.total)}
                   </>
                 )}
               </p>
-              <p className="label">
-                Estimates use the {data.currency} price list read on {formatDay(data.priceDate)}. They are not the provider's bill.
-              </p>
+              {hasCosts ? (
+                <p className="label">Costs are rupiah estimates converted from dollar prices, not the provider's bill.</p>
+              ) : (
+                <p className="label" role="status">
+                  Costs are unavailable right now; the token numbers are what Antares recorded.
+                </p>
+              )}
+              {hasCosts && data.costSince && <p className="label">Calls, tokens and costs above and by model are counted since {formatDay(data.costSince)}. The list by chat covers the whole period.</p>}
 
               <h3>Tokens per day</h3>
               {chartEmpty ? (
@@ -87,7 +101,11 @@ export function UsageDashboard({ page = false }: { page?: boolean } = {}) {
                   {data.byDay.map((d) => {
                     const t = d.input + d.output;
                     return (
-                      <span key={d.day} className="usage-bar" title={`${formatDay(d.day)}: ${tokens(d)} tokens, ${num(d.runs)} replies, ${rp(d.estimate)}`}>
+                      <span
+                        key={d.day}
+                        className="usage-bar"
+                        title={`${formatDay(d.day)}: ${tokens(d)} tokens, ${num(d.runs)} ${hasCosts ? "calls" : "replies"}, ${hasCosts ? `estimated cost ${costText(data, d)}` : "costs unavailable"}`}
+                      >
                         <span style={{ height: `${t === 0 ? 0 : Math.max(2, (t / peak) * 100)}%` }} />
                       </span>
                     );
@@ -99,11 +117,23 @@ export function UsageDashboard({ page = false }: { page?: boolean } = {}) {
                 <div className="table-wrap">
                   <table className="usage-table">
                     <thead>
-                      <tr><th scope="col">Day (UTC)</th><th scope="col">Replies</th><th scope="col">Tokens</th><th scope="col">Estimate</th></tr>
+                      <tr>
+                        <th scope="col">Day (UTC)</th>
+                        {hasCosts && <th scope="col">Est. cost</th>}
+                        <th scope="col">{hasCosts ? "Calls" : "Replies"}</th>
+                        <th scope="col">Tokens</th>
+                        <th scope="col">Cached</th>
+                      </tr>
                     </thead>
                     <tbody>
                       {data.byDay.map((d) => (
-                        <tr key={d.day}><td>{formatDay(d.day)}</td><td>{num(d.runs)}</td><td>{tokens(d)}</td><td>{rp(d.estimate)}</td></tr>
+                        <tr key={d.day}>
+                          <td>{formatDay(d.day)}</td>
+                          {hasCosts && <td>{costText(data, d)}</td>}
+                          <td>{num(d.runs)}</td>
+                          <td>{tokens(d)}</td>
+                          <td>{num(d.cacheRead)}</td>
+                        </tr>
                       ))}
                     </tbody>
                   </table>
@@ -117,11 +147,25 @@ export function UsageDashboard({ page = false }: { page?: boolean } = {}) {
                 <div className="table-wrap">
                   <table className="usage-table">
                     <thead>
-                      <tr><th scope="col">Model</th><th scope="col">Replies</th><th scope="col">Input</th><th scope="col">Output</th><th scope="col">Estimate</th></tr>
+                      <tr>
+                        <th scope="col">Model</th>
+                        {hasCosts && <th scope="col">Est. cost</th>}
+                        <th scope="col">{hasCosts ? "Calls" : "Replies"}</th>
+                        <th scope="col">Input</th>
+                        <th scope="col">Output</th>
+                        <th scope="col">Cached</th>
+                      </tr>
                     </thead>
                     <tbody>
                       {data.byModel.map((m) => (
-                        <tr key={m.model}><td>{m.model || "not reported"}</td><td>{num(m.runs)}</td><td>{num(m.input)}</td><td>{num(m.output)}</td><td>{m.unpriced ? "no known price" : rp(m.estimate)}</td></tr>
+                        <tr key={m.model}>
+                          <td>{m.model || "not reported"}</td>
+                          {hasCosts && <td>{costText(data, m)}</td>}
+                          <td>{num(m.runs)}</td>
+                          <td>{num(m.input)}</td>
+                          <td>{num(m.output)}</td>
+                          <td>{num(m.cacheRead)}</td>
+                        </tr>
                       ))}
                     </tbody>
                   </table>
@@ -133,17 +177,23 @@ export function UsageDashboard({ page = false }: { page?: boolean } = {}) {
                 <p className="label">No replies in this range.</p>
               ) : (
                 <div className="table-wrap">
-                  <table className="usage-table">
+                  <table className="usage-table usage-chat">
                     <thead>
-                      <tr><th scope="col">Chat</th><th scope="col">Replies</th><th scope="col">Tokens</th><th scope="col">Estimate</th></tr>
+                      <tr>
+                        <th scope="col">Chat</th>
+                        <th scope="col">Replies</th>
+                        <th scope="col">Tokens</th>
+                      </tr>
                     </thead>
                     <tbody>
                       {data.byChat.map((c) => (
                         <tr key={c.chatId || "deleted"}>
                           <td>{c.deleted ? "Deleted chats" : c.title || "Untitled"}</td>
-                          <td>{num(c.runs)}{c.unreported ? ` (${c.unreported} unreported)` : ""}</td>
+                          <td>
+                            {num(c.runs)}
+                            {c.unreported ? ` (${c.unreported} unreported)` : ""}
+                          </td>
                           <td>{tokens(c)}</td>
-                          <td>{rp(c.estimate)}</td>
                         </tr>
                       ))}
                     </tbody>

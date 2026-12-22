@@ -576,6 +576,7 @@ button.quiet.on:where(:not(.openui-root *)) { background: var(--ink); color: var
 @media (max-width: 40rem) { .stat-tile.lead { grid-column: 1 / -1; } }
 .usage-table th, .usage-table td { white-space: nowrap; overflow-wrap: normal; }
 .usage-panel .usage-table tbody td:first-child { white-space: normal; overflow-wrap: anywhere; min-width: 7rem; }
+.usage-panel .usage-chat tbody td:nth-child(2) { white-space: normal; }
 .stat-tile.lead { background: var(--peri); border-color: var(--hair); box-shadow: var(--hard-sm); }
 .stat-tile.lead dt { color: var(--ink-2); }
 .stat-tile.lead dd { color: var(--ink); font-size: var(--fs-title-lg); }
@@ -993,7 +994,6 @@ textarea:where(:not(.openui-root *)) { font-family: var(--font-ui); color: var(-
 @media (max-width: 40rem) {
   .usage-panel .usage-table th, .usage-panel .usage-table td { padding: 0.125rem 0.25rem; }
   .usage-panel .usage-table tbody td:first-child { min-width: 4.5rem; }
-  .usage-panel .usage-table td:last-child { white-space: normal; overflow-wrap: anywhere; }
 }
 
 /* #167 dictation, beside the recorder. */
@@ -1665,6 +1665,7 @@ img.ProseMirror-separator {
 .purpose-row select.invalid { border-color: var(--chart-4); border-width: 2px; }
 .purpose-note { font-size: var(--fs-body-sm); color: var(--ink-2); overflow-wrap: anywhere; }
 .purpose-note.warn { color: var(--chart-4); font-weight: 600; }
+.models-actions { margin-top: 0.75rem; }
 @media (max-width: 40rem) { .purpose-row { grid-template-columns: minmax(0, 1fr); } }
 .switch-cell { display: inline-flex; align-items: center; gap: 0.625rem; min-height: var(--ctl-lg); min-width: 2.75rem; cursor: pointer; }
 input.switch { appearance: none; position: relative; flex: 0 0 auto; width: 2.75rem; height: 1.55rem; margin: 0; border: 1px solid var(--hair); border-radius: var(--r-pill); background: var(--rail); cursor: pointer; }

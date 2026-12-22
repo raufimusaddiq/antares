@@ -26,7 +26,7 @@ func spent(t *testing.T, s *Store, slug string) tenantUsage {
 func TestReserveChargeLimits(t *testing.T) {
 	t.Setenv("MEDIA_MCP_DAILY_IDR", "5000")
 	dir := t.TempDir()
-	s, err := NewStore(dir, "", "")
+	s, err := NewStore(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +62,7 @@ func TestReserveChargeLimits(t *testing.T) {
 	if _, err := s.ReserveCharge(alice, "video", 0, false); err != nil {
 		t.Fatalf("an unknown price is left to the count limit: %v", err)
 	}
-	reloaded, err := NewStore(dir, "", "")
+	reloaded, err := NewStore(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +83,7 @@ func TestSpendLimitStopsTheJobBeforeTheProvider(t *testing.T) {
 	failure.Store("")
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /models", func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(`{"data":[{"id":"veo-3.1-lite","video_durations":[8],"video_resolutions":["720p"],"pricing_lines":[{"billable":"output_video","endpoint":"videos","micro_idr":500000000,"unit":"second","variant":"720p"}]}]}`))
+		_, _ = w.Write([]byte(`{"data":[{"id":"test-video","endpoints":["videos"],"modalities":{"input":["text"]},"video_durations":[8],"video_resolutions":["720p"],"pricing_lines":[{"billable":"output_video","endpoint":"videos","micro_idr":500000000,"unit":"second","variant":"720p"}]}]}`))
 	})
 	mux.HandleFunc("POST /videos/generations", func(w http.ResponseWriter, r *http.Request) {
 		posts.Add(1)
@@ -120,7 +120,7 @@ func TestSpendLimitStopsTheJobBeforeTheProvider(t *testing.T) {
 
 	failure.Store("")
 	text, isErr, _ := callTool(t, h.ts.URL, tok, "video_generate", args)
-	if isErr || !strings.Contains(text, "\nEstimated cost: Rp 4.000.") {
+	if isErr || !strings.Contains(text, "\nModel: test-video. Estimated cost: Rp 4.000.") {
 		t.Fatalf("first video: %q", text)
 	}
 	before := posts.Load()
@@ -130,8 +130,8 @@ func TestSpendLimitStopsTheJobBeforeTheProvider(t *testing.T) {
 	}
 }
 
-// A video whose cost cannot be worked out is never sent: not when the price list cannot be read, the model is missing
-// or has no pricing lines, or the list has a price but no length for the clip. A length the caller gives is then used and priced.
+// A video whose cost cannot be worked out is never sent: not when the price list cannot be read, and not when the list
+// has a price but no length for the clip. A length the caller gives is then used and priced.
 func TestVideoWithUnknownCostIsNotStarted(t *testing.T) {
 	t.Setenv("MEDIA_MCP_DAILY_IDR", "5000")
 	var posts atomic.Int32
@@ -149,7 +149,8 @@ func TestVideoWithUnknownCostIsNotStarted(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const noLengths = `{"data":[{"id":"veo-3.1-lite","video_resolutions":["720p"],"pricing_lines":[{"billable":"output_video","endpoint":"videos","micro_idr":500000000,"unit":"second","variant":"720p"}]}]}`
+	const noLengths = `{"data":[{"id":"test-video","endpoints":["videos"],"modalities":{"input":["text"]},"video_resolutions":["720p"],"pricing_lines":[{"billable":"output_video","endpoint":"videos","micro_idr":500000000,"unit":"second","variant":"720p"}]}]}`
+	const noPrices = `{"data":[{"id":"test-video","endpoints":["videos"],"modalities":{"input":["text"]},"video_resolutions":["720p"]}]}`
 	for _, c := range []struct {
 		name  string
 		list  func(http.ResponseWriter)
@@ -157,13 +158,8 @@ func TestVideoWithUnknownCostIsNotStarted(t *testing.T) {
 		want  string
 		posts int32
 	}{
-		{"list unreadable", func(w http.ResponseWriter) { w.WriteHeader(http.StatusBadGateway) }, map[string]any{"prompt": "a cat"}, "prices can't be read", 0},
-		{"model missing from list", func(w http.ResponseWriter) {
-			_, _ = w.Write([]byte(`{"data":[{"id":"other-model","pricing_lines":[{"billable":"output_video","endpoint":"videos","micro_idr":500000000,"unit":"second","variant":"720p"}]}]}`))
-		}, map[string]any{"prompt": "a cat"}, "can't be worked out", 0},
-		{"model without pricing lines", func(w http.ResponseWriter) {
-			_, _ = w.Write([]byte(`{"data":[{"id":"veo-3.1-lite","video_resolutions":["720p"]}]}`))
-		}, map[string]any{"prompt": "a cat"}, "can't be worked out", 0},
+		{"list unreadable", func(w http.ResponseWriter) { w.WriteHeader(http.StatusBadGateway) }, map[string]any{"prompt": "a cat"}, "can't be read right now", 0},
+		{"no priced video model", func(w http.ResponseWriter) { _, _ = w.Write([]byte(noPrices)) }, map[string]any{"prompt": "a cat"}, "lists no model with a price", 0},
 		{"no length anywhere", func(w http.ResponseWriter) { _, _ = w.Write([]byte(noLengths)) }, map[string]any{"prompt": "a cat"}, "can't be worked out", 0},
 		{"over the limit by the given length", func(w http.ResponseWriter) { _, _ = w.Write([]byte(noLengths)) }, map[string]any{"prompt": "a cat", "duration": 12}, "Rp 5.000", 0},
 		{"given length is used", func(w http.ResponseWriter) { _, _ = w.Write([]byte(noLengths)) }, map[string]any{"prompt": "a cat", "duration": 6}, "", 1},
@@ -184,13 +180,13 @@ func TestVideoWithUnknownCostIsNotStarted(t *testing.T) {
 	}
 }
 
-// With no settings there is no daily limit, and an unreadable price list does not stop a video.
+// With no settings there is no daily limit.
 func TestNoDailyLimitsByDefault(t *testing.T) {
 	for _, k := range []string{"MEDIA_MCP_DAILY_IMAGES", "MEDIA_MCP_DAILY_VIDEOS", "MEDIA_MCP_DAILY_IDR"} {
 		t.Setenv(k, "")
 	}
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /models", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusBadGateway) })
+	mux.HandleFunc("GET /models", func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(testModelList)) })
 	mux.HandleFunc("POST /videos/generations", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"id": "vid_1"})
 	})
@@ -230,7 +226,7 @@ func TestNoDailyLimitsByDefault(t *testing.T) {
 func TestUnclearCreationOutcomeCounts(t *testing.T) {
 	const imageCost = int64(125_000_000)
 	const videoCost = int64(4_000_000_000)
-	const models = `{"data":[{"id":"agnes-image-2-5-flash:free","pricing_lines":[{"billable":"output_image","endpoint":"images","micro_idr":125000000,"unit":"image","variant":null}]},{"id":"veo-3.1-lite","video_durations":[8],"video_resolutions":["720p"],"pricing_lines":[{"billable":"output_video","endpoint":"videos","micro_idr":500000000,"unit":"second","variant":"720p"}]}]}`
+	const models = `{"data":[{"id":"agnes-image-2-5-flash:free","modalities":{"input":["text"]},"pricing_lines":[{"billable":"output_image","endpoint":"images","micro_idr":125000000,"unit":"image","variant":null}]},{"id":"veo-3.1-lite","modalities":{"input":["text"]},"video_durations":[8],"video_resolutions":["720p"],"pricing_lines":[{"billable":"output_video","endpoint":"videos","micro_idr":500000000,"unit":"second","variant":"720p"}]}]}`
 	outcomes := []struct {
 		name    string
 		mode    string
@@ -297,7 +293,7 @@ func TestUnclearCreationOutcomeCounts(t *testing.T) {
 					base := dead.URL
 					dead.Close()
 					dir := t.TempDir()
-					store, err := NewStore(dir, "", "")
+					store, err := NewStore(dir)
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -309,11 +305,10 @@ func TestUnclearCreationOutcomeCounts(t *testing.T) {
 					ts := httptest.NewServer(srv)
 					t.Cleanup(ts.Close)
 					h = &harness{srv: srv, store: store, dataDir: dir, ts: ts}
-					if kind == "video" {
-						if cached, ok := parseMediaModels([]byte(models)); ok {
-							h.srv.mcp.kenari.prices.models = cached
-							h.srv.mcp.kenari.prices.next = time.Now().Add(time.Hour)
-						}
+					if cached, ok := parseMediaModels([]byte(models)); ok {
+						h.srv.mcp.kenari.prices.models = cached
+						h.srv.mcp.kenari.prices.read = time.Now()
+						h.srv.mcp.kenari.prices.next = time.Now().Add(time.Hour)
 					}
 				} else {
 					opts := KenariOptions{}
@@ -387,9 +382,9 @@ func TestUnclearCreationOutcomeCounts(t *testing.T) {
 			hooks := jobHooks{Accepted: func() { accepted.Add(1) }}
 			var callErr error
 			if kind == "image" {
-				_, _, callErr = k.GenerateImageJob(context.Background(), "agnes-image-2-5-flash:free", "a cat", "1:1", hooks)
+				_, _, callErr = k.GenerateImageJob(context.Background(), "a cat", "1:1", hooks)
 			} else {
-				_, _, _, callErr = k.GenerateVideoJob(context.Background(), "veo-3.1-lite", "a cat", "16:9", "720p", nil, hooks)
+				_, _, _, callErr = k.GenerateVideoJob(context.Background(), "a cat", "16:9", "720p", nil, hooks)
 			}
 			var u unclearCreate
 			if callErr == nil || errors.As(callErr, &u) || accepted.Load() != 0 || posts.Load() != 0 {
@@ -412,9 +407,9 @@ func TestUnclearCreationOutcomeCounts(t *testing.T) {
 			hooks := jobHooks{Accepted: func() { accepted.Add(1) }}
 			var callErr error
 			if kind == "image" {
-				_, _, callErr = k.GenerateImageJob(ctx, "agnes-image-2-5-flash:free", "a cat", "1:1", hooks)
+				_, _, callErr = k.GenerateImageJob(ctx, "a cat", "1:1", hooks)
 			} else {
-				_, _, _, callErr = k.GenerateVideoJob(ctx, "veo-3.1-lite", "a cat", "16:9", "720p", nil, hooks)
+				_, _, _, callErr = k.GenerateVideoJob(ctx, "a cat", "16:9", "720p", nil, hooks)
 			}
 			var u unclearCreate
 			if callErr == nil || errors.As(callErr, &u) || accepted.Load() != 0 || posts.Load() != 0 {

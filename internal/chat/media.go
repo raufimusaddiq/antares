@@ -49,7 +49,7 @@ type imageVerdict struct {
 // imageInput resolves the model the chat's next run would use (its saved choice, else the
 // profile default Nouride reports) and checks the catalogue's published input modalities for that id.
 func (s *Service) imageInput(ctx context.Context, b nouride.Binding, uid, chatID string) imageVerdict {
-	v := imageVerdict{Source: "kenari"}
+	v := imageVerdict{Source: "literouter"}
 	if s.kenari == nil {
 		v.Reason = reasonNoCatalogue
 		return v

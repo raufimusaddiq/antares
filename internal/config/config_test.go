@@ -19,6 +19,7 @@ var googleOK = map[string]string{
 	"ANTARES_PUBLIC_ORIGIN":        "https://chat.example.test",
 	"ANTARES_PROVISIONER_URL":      "http://provisioner.example.test:8750",
 	"ANTARES_PROVISIONER_TOKEN":    "fabricated-provisioner-token-0123456789",
+	"ANTARES_MODELS_URL":           "http://literouter.example.test:20128/v1/models",
 }
 
 // env layers m over a valid Google configuration; raw is for tests of its absence.
@@ -357,12 +358,16 @@ func TestKenariAPIKeyIsOptionalAndNeverPrints(t *testing.T) {
 
 func TestModelsCatalogueConfig(t *testing.T) {
 	base := map[string]string{"ANTARES_DB_PATH": "/x/a.db", "ANTARES_SECRET_KEY": goodKey}
-	c, err := Load(env(base))
-	if err != nil || c.ModelsURL != "https://kenari.id/v1/models" || len(c.ModelsAPIKey) != 0 {
-		t.Fatalf("default: err=%v url=%q", err, c.ModelsURL)
+	if _, err := Load(env(map[string]string{"ANTARES_DB_PATH": "/x/a.db", "ANTARES_SECRET_KEY": goodKey, "ANTARES_MODELS_URL": ""})); err == nil || !strings.Contains(err.Error(), "ANTARES_MODELS_URL is required") {
+		t.Fatalf("missing ANTARES_MODELS_URL: %v", err)
 	}
-	base["ANTARES_MODELS_URL"], base["ANTARES_MODELS_API_KEY"] = "http://literouter:20128/v1/models", " lr-fabricated-key-0123456789 "
-	c, err = Load(env(base))
+	c, err := Load(env(base))
+	if err != nil || c.ModelsURL != "http://literouter.example.test:20128/v1/models" || c.TitleBaseURL != "" {
+		t.Fatalf("default fixture: err=%v url=%q titleBase=%q", err, c.ModelsURL, c.TitleBaseURL)
+	}
+	m := map[string]string{"ANTARES_DB_PATH": "/x/a.db", "ANTARES_SECRET_KEY": goodKey,
+		"ANTARES_MODELS_URL": "http://literouter:20128/v1/models", "ANTARES_MODELS_API_KEY": " lr-fabricated-key-0123456789 "}
+	c, err = Load(env(m))
 	if err != nil || c.ModelsURL != "http://literouter:20128/v1/models" || string(c.ModelsAPIKey) != "lr-fabricated-key-0123456789" {
 		t.Fatalf("custom: err=%v url=%q", err, c.ModelsURL)
 	}
@@ -370,23 +375,51 @@ func TestModelsCatalogueConfig(t *testing.T) {
 		t.Fatal("models key leaked")
 	}
 	for _, bad := range []string{"ftp://x/v1/models", "http://u:p@x/v1/models", "http://x/v1/models?k=1", "not a url"} {
-		base["ANTARES_MODELS_URL"] = bad
-		if _, err := Load(env(base)); err == nil || !strings.Contains(err.Error(), "ANTARES_MODELS_URL") {
+		m["ANTARES_MODELS_URL"] = bad
+		if _, err := Load(env(m)); err == nil || !strings.Contains(err.Error(), "ANTARES_MODELS_URL") {
 			t.Errorf("%q accepted: %v", bad, err)
 		}
 	}
-	delete(base, "ANTARES_MODELS_URL")
+	for models, want := range map[string]string{
+		"http://literouter:20128/v1/models":  "http://literouter:20128/v1",
+		"https://ai.example.test/v1/models/": "https://ai.example.test/v1",
+	} {
+		c, err = Load(env(map[string]string{"ANTARES_DB_PATH": "/x/a.db", "ANTARES_SECRET_KEY": goodKey,
+			"ANTARES_MODELS_URL": models, "ANTARES_TITLE_API_KEY": "fabricated-title-key"}))
+		if err != nil || c.TitleBaseURL != want {
+			t.Errorf("title base from %q: err=%v got=%q want %q", models, err, c.TitleBaseURL, want)
+		}
+	}
 	for _, good := range []string{"http://literouter:20128/v1/", "https://ai.example.test/v1"} {
-		base["ANTARES_TITLE_BASE_URL"] = good
-		c, err := Load(env(base))
+		c, err = Load(env(map[string]string{"ANTARES_DB_PATH": "/x/a.db", "ANTARES_SECRET_KEY": goodKey,
+			"ANTARES_TITLE_BASE_URL": good, "ANTARES_TITLE_API_KEY": "fabricated-title-key"}))
 		if err != nil || c.TitleBaseURL != strings.TrimRight(good, "/") {
 			t.Errorf("%q: err=%v got=%q", good, err, c.TitleBaseURL)
 		}
 	}
 	for _, bad := range []string{"ftp://x/v1", "http://u:p@x/v1", "http://x/v1?k=1", "http://x/v1#frag"} {
-		base["ANTARES_TITLE_BASE_URL"] = bad
-		if _, err := Load(env(base)); err == nil || !strings.Contains(err.Error(), "ANTARES_TITLE_BASE_URL") {
+		m["ANTARES_TITLE_BASE_URL"] = bad
+		if _, err := Load(env(m)); err == nil || !strings.Contains(err.Error(), "ANTARES_TITLE_BASE_URL") {
 			t.Errorf("%q accepted: %v", bad, err)
+		}
+	}
+}
+
+func TestIDRPerUSDConfig(t *testing.T) {
+	base := map[string]string{"ANTARES_DB_PATH": "/x/a.db", "ANTARES_SECRET_KEY": goodKey}
+	c, err := Load(env(base))
+	if err != nil || c.IDRPerUSD != 18000 {
+		t.Fatalf("default: %v %v", c.IDRPerUSD, err)
+	}
+	base["ANTARES_IDR_PER_USD"] = " 15500.5 "
+	c, err = Load(env(base))
+	if err != nil || c.IDRPerUSD != 15500.5 {
+		t.Fatalf("override: %v %v", c.IDRPerUSD, err)
+	}
+	for _, bad := range []string{"0", "-1", "NaN", "Inf", "abc"} {
+		base["ANTARES_IDR_PER_USD"] = bad
+		if _, err := Load(env(base)); err == nil || !strings.Contains(err.Error(), "ANTARES_IDR_PER_USD") {
+			t.Errorf("%q accepted or unnamed: %v", bad, err)
 		}
 	}
 }

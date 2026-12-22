@@ -20,7 +20,7 @@ import (
 // list is therefore not a model the catalogue lacks. Nouride runs the choice; Antares calls no provider directly.
 // What the catalogue does not publish is null in the answer, and the UI renders null as unknown, never as a default or zero.
 
-const catalogueSource = "kenari"
+const catalogueSource = "literouter"
 
 // tierUnsupported is why no service tier is offered: the model catalogue publishes none, and
 // Nouride's per-model flags describe its own providers, not a catalogue model.
@@ -28,7 +28,7 @@ const tierUnsupported = "The model catalogue does not publish a service tier, so
 
 type modelsView struct {
 	Source    string `json:"source"`    // where the models and their metadata come from
-	FetchedAt string `json:"fetchedAt"` // when Kenari was last read
+	FetchedAt string `json:"fetchedAt"` // when the model list was last read
 	// Stale is true when that read is older than the freshness window because the latest read failed.
 	Stale     bool           `json:"stale"`
 	Default   *defaultView   `json:"default"`
@@ -65,6 +65,7 @@ type modelView struct {
 	ContextWindow    *float64        `json:"contextWindow"`
 	Price            *priceView      `json:"price"`
 	SunsetAt         string          `json:"sunsetAt,omitempty"`
+	Deprecated       bool            `json:"deprecated,omitempty"`
 }
 
 type modalitiesView struct {
@@ -72,7 +73,7 @@ type modalitiesView struct {
 	Output []string `json:"output"`
 }
 
-// priceView is Kenari's published price, in its own currency and unit; nothing is converted.
+// priceView is LiteRouter's published price, in its own currency and unit; nothing is converted.
 type priceView struct {
 	Source    string   `json:"source"`
 	Currency  string   `json:"currency"`
@@ -93,7 +94,7 @@ func transport(inv nouride.ModelCatalog) (nouride.CatalogProvider, bool) {
 	return inv.Providers[i], inv.Providers[i].Authenticated
 }
 
-// selectable is true for a model Kenari lists for chat that has not been sunset.
+// selectable is true for a model LiteRouter lists for chat that has not been sunset.
 func selectable(m kenari.Model, now time.Time) bool {
 	if !m.Chat() {
 		return false
@@ -138,7 +139,7 @@ func buildModels(inv nouride.ModelCatalog, cat []kenari.Model, fetched time.Time
 			continue
 		}
 		mv := modelView{ID: m.ID, Name: m.Name, Available: usable, Hidden: slices.Contains(hidden, m.ID), Reasoning: m.Reasoning,
-			ReasoningEfforts: efforts(m), ContextWindow: m.ContextLength, SunsetAt: m.SunsetAt}
+			ReasoningEfforts: efforts(m), ContextWindow: m.ContextLength, SunsetAt: m.SunsetAt, Deprecated: m.Deprecated}
 		if m.HasModalities {
 			mv.Modalities = &modalitiesView{Input: m.Modalities.Input, Output: m.Modalities.Output}
 		}
@@ -151,7 +152,7 @@ func buildModels(inv nouride.ModelCatalog, cat []kenari.Model, fetched time.Time
 	return v
 }
 
-// catalogue reads Kenari's rows. A catalogue that is not configured or cannot be read is an
+// catalogue reads LiteRouter's rows. A catalogue that is not configured or cannot be read is an
 // explicit answer: the picker never falls back to another list.
 func (s *Service) catalogue(ctx context.Context) ([]kenari.Model, error) {
 	if s.kenari == nil {

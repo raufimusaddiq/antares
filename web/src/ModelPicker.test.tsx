@@ -10,7 +10,7 @@ import { ModelPicker } from "./ModelPicker";
 const model = (id: string, o: Record<string, unknown> = {}) => ({ id, available: true, hidden: false, reasoning: null, reasoningEfforts: [], modalities: null, contextWindow: null, price: null, ...o });
 
 const catalog = {
-  source: "kenari",
+  source: "literouter",
   fetchedAt: "t",
   default: { provider: "custom", model: "m-plain" },
   unsupported: { serviceTier: "The model catalogue does not publish a service tier, so none can be selected" },
@@ -18,8 +18,8 @@ const catalog = {
     {
       slug: "custom", name: "Custom", available: true,
       models: [
-        model("m-reason", { reasoning: true, reasoningEfforts: ["low", "high"], modalities: { input: ["text", "image"], output: ["text"] }, contextWindow: 1000000, price: { source: "kenari", currency: "IDR", unit: "micro_idr_per_1m_tokens", free: false, input: 2750000000, output: 5500000000, cacheRead: null } }),
-        model("m-plain", { reasoning: false }),
+        model("m-reason", { reasoning: true, reasoningEfforts: ["low", "high"], modalities: { input: ["text", "image"], output: ["text"] }, contextWindow: 1000000, price: { source: "literouter", currency: "IDR", unit: "micro_idr_per_1m_tokens", free: false, input: 2750000000, output: 5500000000, cacheRead: null } }),
+        model("m-plain", { reasoning: false, deprecated: true }),
         model("m-quiet", { reasoning: true }),
       ],
     },
@@ -40,7 +40,7 @@ describe("parseModels", () => {
   });
   it("prints a price with its provenance and a missing number as unknown, never 0", () => {
     const c = parseModels(catalog)!;
-    expect(describePrice(c.providers[0].models[0].price)).toBe("Price (Kenari): in Rp 2.750, out Rp 5.500, cached in unknown per 1M tokens");
+    expect(describePrice(c.providers[0].models[0].price)).toBe("Price: in Rp 2.750, out Rp 5.500, cached in unknown per 1M tokens");
     expect(describePrice(null)).toBe("Price: unknown");
   });
 });
@@ -69,6 +69,7 @@ describe("ModelPicker", () => {
     expect(el.textContent).toContain("Context window: unknown"); // never inferred
     expect(el.textContent).toContain("Context window: 1.000.000 tokens");
     expect(el.textContent).toContain("Input: text, image");
+    expect(el.textContent!.split("Being retired: still works for now")).toHaveLength(2); // only the model marked so
     expect(el.querySelector("select")).toBeNull(); // m-plain publishes no reasoning levels
     expect(el.textContent).toContain("Service tier: not offered"); // with the reason, never a toggle
     expect(el.textContent).toContain("The model catalogue does not publish a service tier");
@@ -268,6 +269,20 @@ describe("ModelPicker settings", () => {
     expect(screen.getByRole("alert")).toBeTruthy();
   });
 
+  it("never renders a hidden id the catalogue does not list as a model", async () => {
+    const d = deferred();
+    render(<ModelPicker chatId="A" disabled={false} />);
+    await answerGet(d, "/api/chats/A", 0, chatOf("A", null));
+    await open(d);
+    fireEvent.click(screen.getByLabelText("Hide m-reason"));
+    await waitFor(() => expect(d.find("PUT", "/api/me/model-visibility")).toHaveLength(1));
+    await act(async () => d.find("PUT", "/api/me/model-visibility")[0].resolve(200, { hidden: ["m-reason", "ghost-model"] }));
+    expect(screen.queryByText("ghost-model")).toBeNull();
+    fireEvent.click(screen.getByLabelText("Show hidden models"));
+    expect(screen.queryByText("ghost-model")).toBeNull();
+    expect(screen.queryByLabelText("ghost-model")).toBeNull();
+  });
+
   it("names a catalogue outage instead of showing another list", async () => {
     const d = deferred();
     render(<ModelPicker chatId="A" disabled={false} />);
@@ -425,7 +440,7 @@ describe("ModelPicker on demand (#145)", () => {
     expect(document.body.textContent).toMatch(/lists no models/i);
   });
 
-  it("says when the catalogue is stale and when Kenari was last read", async () => {
+  it("says when the model list is stale and when it was last read", async () => {
     const d = deferred();
     render(<ModelPicker chatId="A" disabled={false} />);
     await answerGet(d, "/api/chats/A", 0, chatOf("A", null));

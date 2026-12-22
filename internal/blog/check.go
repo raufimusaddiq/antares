@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/raufimusaddiq/antares/internal/chat"
 	"github.com/raufimusaddiq/antares/internal/modelpolicy"
 	"github.com/raufimusaddiq/antares/internal/nouride"
 	"github.com/raufimusaddiq/antares/internal/store"
@@ -36,6 +37,7 @@ const (
 
 var (
 	ErrBudget       = errors.New("blog: the daily spending limit is reached")
+	ErrSpendUnknown = errors.New("blog: spending cannot be checked")
 	ErrNoCheck      = errors.New("blog: no check")
 	ErrCheckRunning = errors.New("blog: a check is already running")
 	ErrUnavailable  = errors.New("blog: checking is not available")
@@ -338,29 +340,6 @@ func (s *Service) probeWebSearch(ctx context.Context, author string) bool {
 	return false
 }
 
-// stopStale ends the workers of a post's checks that an edit made out of date: their answer would be dropped anyway.
-func (s *Service) stopStale(ctx context.Context, postID string) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id FROM post_checks WHERE post_id = ? AND state = 'out_of_date'`, postID)
-	if err != nil {
-		return
-	}
-	var ids []string
-	for rows.Next() {
-		var id string
-		if rows.Scan(&id) == nil {
-			ids = append(ids, id)
-		}
-	}
-	rows.Close()
-	s.rt.mu.Lock()
-	defer s.rt.mu.Unlock()
-	for _, id := range ids {
-		if cancel, ok := s.rt.cancel[id]; ok {
-			cancel()
-		}
-	}
-}
-
 // ---- reading ----
 
 func latestCheck(ctx context.Context, q querier, author, postID string) (*CheckView, error) {
@@ -468,6 +447,9 @@ func (s *Service) StartCheck(ctx context.Context, author, postID string) (*Check
 	if s.spend != nil {
 		reached, err := s.spend.HardLimitReached(ctx, author)
 		if err != nil {
+			if errors.Is(err, chat.ErrSpendingUnknown) {
+				return nil, fmt.Errorf("%w: %v", ErrSpendUnknown, err)
+			}
 			return nil, err
 		}
 		if reached {
@@ -861,26 +843,6 @@ func unpinUnused(ctx context.Context, tx *sql.Tx, postID string) error {
 	_, err := tx.ExecContext(ctx, `UPDATE post_versions SET pinned = 0 WHERE post_id = ? AND version = (SELECT latest_version FROM posts WHERE id = ?)
 		AND version != (SELECT published_version FROM posts WHERE id = ?)
 		AND NOT EXISTS (SELECT 1 FROM post_checks c WHERE c.post_id = ? AND c.version = post_versions.version AND c.state IN ('running','ready'))`, postID, postID, postID, postID)
-	return err
-}
-
-// outOfDate is called inside a save: a check of an older version, running or finished, no longer describes the draft.
-func outOfDate(ctx context.Context, tx *sql.Tx, author, postID, now string) error {
-	res, err := tx.ExecContext(ctx, `UPDATE post_checks SET state = 'out_of_date', finished_at = ? WHERE post_id = ? AND author_id = ? AND state IN ('running','ready')
-		AND version < (SELECT latest_version FROM posts WHERE id = ?)`, now, postID, author, postID)
-	if err != nil {
-		return err
-	}
-	if n, _ := res.RowsAffected(); n > 0 {
-		// The versions the edit left behind are ordinary history again: only the published one is kept, so a check does not
-		// leave a frozen row per run.
-		if _, err = tx.ExecContext(ctx, `DELETE FROM post_versions WHERE post_id = ? AND version < (SELECT latest_version FROM posts WHERE id = ?)
-			AND version != (SELECT published_version FROM posts WHERE id = ?)`, postID, postID, postID); err != nil {
-			return err
-		}
-		_, err = tx.ExecContext(ctx, `UPDATE posts SET status = COALESCE((SELECT prev_status FROM post_checks WHERE post_id = ? ORDER BY started_at DESC, rowid DESC LIMIT 1), 'draft')
-			WHERE id = ? AND author_id = ? AND status IN ('checking','ready')`, postID, postID, author)
-	}
 	return err
 }
 

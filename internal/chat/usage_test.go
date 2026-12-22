@@ -2,7 +2,6 @@ package chat
 
 import (
 	"context"
-	"math"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -22,16 +21,7 @@ type usageBody struct {
 		RunID, Status, Model string
 		Tokens               *struct{ Input, Output, CacheRead, CacheWrite, Total int64 }
 	}
-	Runs struct{ Finished, Reported int }
-	Cost struct {
-		Estimated        bool
-		Currency         string
-		Amount           *float64
-		UnpricedRuns     int
-		PriceListDate    string
-		PriceListSource  string
-		UnknownModelRuns int
-	}
+	Runs    struct{ Finished, Reported int }
 	Context struct {
 		WindowTokens, CarriedTokens *int64
 		Occupancy                   string
@@ -81,26 +71,8 @@ func runWithUsage(t *testing.T, a *app, p *person, chatID, text, frame string) s
 	return runID
 }
 
-// Price list kenari.id/v1/models read 2026-10-23: deepseek-v4-1-flash is
-// 2750 IDR per 1M input, 5500 per 1M output, 65 per 1M cache-read tokens.
-func TestEstimateMatchesPriceListOf20261023(t *testing.T) {
-	p := prices["deepseek-v4-1-flash"]
-	got := estimateIDR(p, store.RunUsage{Input: 1_000_000, Output: 1_000_000, CacheRead: 1_000_000})
-	// input includes the cache reads: 0 fresh input + 1M output + 1M cache read.
-	if want := 5500.0 + 65.0; math.Abs(got-want) > 1e-6 {
-		t.Fatalf("cache-only input: got %v IDR, want %v", got, want)
-	}
-	got = estimateIDR(p, store.RunUsage{Input: 1_000_000, Output: 100_000, CacheRead: 200_000})
-	if want := 800_000*2750.0/1e6 + 100_000*5500.0/1e6 + 200_000*65.0/1e6; math.Abs(got-want) > 1e-6 || math.Abs(want-2763) > 1e-6 {
-		t.Fatalf("mixed: got %v IDR, want %v (=2763)", got, want)
-	}
-	if priceListDate != "2026-10-23" || priceCurrency != "IDR" {
-		t.Fatal("the price list date and currency are part of what the numbers mean")
-	}
-}
-
-func TestUsageFromHermesAndLabelledEstimate(t *testing.T) {
-	a := newApp(t)
+func TestUsageFromHermesAndContextWindowFromCatalogue(t *testing.T) {
+	a := mediaApp(t, "deepseek-v4-1-flash")
 	alice := a.user("alice")
 	chat := alice.newChat()
 	runWithUsage(t, a, alice, chat, "q1", usageFrame)
@@ -116,12 +88,20 @@ func TestUsageFromHermesAndLabelledEstimate(t *testing.T) {
 	if u.b.Runs.Finished != 2 || u.b.Runs.Reported != 2 {
 		t.Fatalf("runs: %+v", u.b.Runs)
 	}
-	want := 2 * (600*2750.0/1e6 + 200*5500.0/1e6 + 400*65.0/1e6)
-	if !u.b.Cost.Estimated || u.b.Cost.Currency != "IDR" || u.b.Cost.Amount == nil || math.Abs(*u.b.Cost.Amount-want) > 1e-9 || u.b.Cost.PriceListDate != "2026-10-23" {
-		t.Fatalf("cost: %+v want %v", u.b.Cost, want)
-	}
 	if u.b.Context.CarriedTokens != nil || u.b.Context.Occupancy != "UNKNOWN" || u.b.Context.WindowTokens == nil || *u.b.Context.WindowTokens != 1_000_000 {
-		t.Fatalf("context: carried must be unknown (Hermes does not report it), window is the provider's: %+v", u.b.Context)
+		t.Fatalf("context: carried must be unknown, window comes from the model catalogue: %+v", u.b.Context)
+	}
+}
+
+// Without a readable catalogue the context window stays unknown, never zero.
+func TestUsageContextWindowUnknownWithoutCatalogue(t *testing.T) {
+	a := newApp(t)
+	alice := a.user("alice")
+	chat := alice.newChat()
+	runWithUsage(t, a, alice, chat, "q1", usageFrame)
+	u := alice.usage(chat)
+	if u.b.Context.WindowTokens != nil {
+		t.Fatalf("window guessed without catalogue: %+v", u.b.Context)
 	}
 }
 
@@ -145,10 +125,6 @@ func TestUsageFallsBackToThePoll(t *testing.T) {
 	if u.b.Tokens == nil || u.b.Tokens.Total != 57 {
 		t.Fatalf("polled usage not recorded: %+v", u.b)
 	}
-	// No model reported: tokens are shown, the cost is not guessed.
-	if u.b.Cost.Amount != nil || u.b.Cost.UnpricedRuns != 1 || u.b.Cost.UnknownModelRuns != 1 {
-		t.Fatalf("unpriced run must not get a cost: %+v", u.b.Cost)
-	}
 }
 
 // Hermes reports 0 for a counter it did not have; that is "unknown", not "free".
@@ -158,7 +134,7 @@ func TestUnreportedUsageIsUnknownNotZero(t *testing.T) {
 	chat := alice.newChat()
 	runWithUsage(t, a, alice, chat, "silent", `{"usage":{"input_tokens":0,"output_tokens":0,"total_tokens":0}}`)
 	u := alice.usage(chat)
-	if u.code != 200 || u.b.Tokens != nil || u.b.Cost.Amount != nil || u.b.Runs.Finished != 1 || u.b.Runs.Reported != 0 {
+	if u.code != 200 || u.b.Tokens != nil || u.b.Runs.Finished != 1 || u.b.Runs.Reported != 0 {
 		t.Fatalf("want unknown, got %d %+v", u.code, u.b)
 	}
 }
@@ -314,19 +290,6 @@ func TestCancelledRunUsageIsCounted(t *testing.T) {
 	}
 }
 
-// unpricedRuns counts replies, not models.
-func TestUnpricedRunsCountsReplies(t *testing.T) {
-	a := newApp(t)
-	alice := a.user("alice")
-	chat := alice.newChat()
-	for _, q := range []string{"a", "b", "c"} {
-		runWithUsage(t, a, alice, chat, q, `{"usage":{"input_tokens":5,"output_tokens":1},"runtime":{"model":"some-unpriced-model"}}`)
-	}
-	if u := alice.usage(chat); u.b.Cost.UnpricedRuns != 3 || u.b.Cost.Amount != nil {
-		t.Fatalf("want 3 unpriced replies, got %+v", u.b.Cost)
-	}
-}
-
 // At the limit a chat with a run in flight is busy (409), not over budget (403).
 func TestBusyChatAtLimitIsRunConflict(t *testing.T) {
 	a := newApp(t)
@@ -419,9 +382,6 @@ func TestUnknownUsageIsNotZero(t *testing.T) {
 	b := u.b.Budget
 	if b.UsedTokens != nil || b.UsageKnown || b.Enforced || b.Reached || b.LimitTokens == nil || *b.LimitTokens != 50_000 {
 		t.Fatalf("unknown usage view: %+v", b)
-	}
-	if u.b.Cost.PriceListSource != "" {
-		t.Fatal("the upstream price URL is serialized")
 	}
 }
 

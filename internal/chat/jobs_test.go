@@ -199,6 +199,38 @@ func TestJobsAreOwnerScoped(t *testing.T) {
 	}
 }
 
+// A manual run is user-started and pays like a message, so the daily hard limit refuses it before Nouride runs it;
+// a user without a hard limit is unchanged and makes no gateway request.
+func TestManualJobRunHonorsTheDailyHardLimit(t *testing.T) {
+	f := newFakeGateway(t)
+	a := newApp(t, appOpts{gateway: f.client()})
+	alice, bob := a.user("alice"), a.user("bobby")
+	job := createJob(t, alice, "manual", "every 2h")
+	putSpending(t, alice, map[string]any{"dailySoft": nil, "monthlySoft": nil, "dailyHard": 10000})
+	f.add(alice.profile, usdRow(today(), 1, 0))
+	w := alice.do("POST", "/api/jobs/"+job.ID+"/run", nil, map[string]any{})
+	if w.Code != 403 || errCode(t, w) != "BUDGET_REACHED" || !strings.Contains(w.Body.String(), "You have reached the daily spending limit you set; raise or remove it to continue") {
+		t.Fatalf("run over hard limit: %d %s", w.Code, w.Body.String())
+	}
+	if j := a.hx.jobsOf(alice.profile)[job.ID]; j["lastStatus"] != nil {
+		t.Fatalf("refused manual run still executed upstream: %v", j)
+	}
+	f.fail(503)
+	w = alice.do("POST", "/api/jobs/"+job.ID+"/run", nil, map[string]any{})
+	if w.Code != 403 || errCode(t, w) != "SPENDING_UNKNOWN" || !strings.Contains(w.Body.String(), spendingUnknownMessage) {
+		t.Fatalf("run with unreadable spending: %d %s", w.Code, w.Body.String())
+	}
+	bjob := createJob(t, bob, "bob manual", "every 2h")
+	before := f.requests()
+	w = bob.do("POST", "/api/jobs/"+bjob.ID+"/run", nil, map[string]any{})
+	if w.Code != 200 {
+		t.Fatalf("bob without hard limit: %d %s", w.Code, w.Body.String())
+	}
+	if f.requests() != before {
+		t.Fatalf("gateway asked for bob without hard limit: %d -> %d", before, f.requests())
+	}
+}
+
 // A job delivers locally, runs at most once an hour, starts only after its parsed schedule passes, takes no
 // caller-chosen field, and an account has at most ten.
 func TestJobCreationRules(t *testing.T) {

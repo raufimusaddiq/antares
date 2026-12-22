@@ -51,8 +51,6 @@ func main() {
 	internalToken := []byte(os.Getenv("MEDIA_MCP_INTERNAL_TOKEN"))
 	upstreamURL := os.Getenv("MEDIA_MCP_UPSTREAM_BASE_URL")
 	upstreamKey := os.Getenv("MEDIA_MCP_UPSTREAM_API_KEY")
-	envImg := os.Getenv("MEDIA_MCP_IMAGE_MODEL")
-	envVid := os.Getenv("MEDIA_MCP_VIDEO_MODEL")
 
 	if len(tokenSecret) < MinSecretLen {
 		log.Fatalf("MEDIA_MCP_TOKEN_SECRET must be at least %d characters", MinSecretLen)
@@ -61,7 +59,7 @@ func main() {
 		log.Fatalf("MEDIA_MCP_INTERNAL_TOKEN must be at least %d characters", MinSecretLen)
 	}
 
-	store, err := NewStore(dataDir, envImg, envVid)
+	store, err := NewStore(dataDir)
 	if err != nil {
 		log.Fatalf("storage init: %v", err)
 	}

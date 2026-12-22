@@ -19,20 +19,11 @@ import (
 func newHarnessWithOptions(t *testing.T, upstream http.Handler, opts KenariOptions) *harness {
 	t.Helper()
 	dir := t.TempDir()
-	store, err := NewStore(dir, "", "")
+	store, err := NewStore(dir)
 	if err != nil {
 		t.Fatalf("NewStore: %v", err)
 	}
-	// Every video needs a readable model list; a test that has nothing to say about it gets one without its model.
-	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if mux, ok := upstream.(*http.ServeMux); ok && r.URL.Path == "/models" {
-			if _, pattern := mux.Handler(r); pattern == "" {
-				_, _ = w.Write([]byte(`{"data":[{"id":"another-model"}]}`))
-				return
-			}
-		}
-		upstream.ServeHTTP(w, r)
-	}))
+	up := httptest.NewServer(withModelList(upstream))
 	t.Cleanup(up.Close)
 	if opts.PollInterval <= 0 {
 		opts.PollInterval = 2 * time.Millisecond
@@ -416,7 +407,7 @@ func TestPerTenantSlotsAndDailyCaps(t *testing.T) {
 		imageOK(w, r)
 	})
 	// Reuse same store by constructing handler over it.
-	up2 := httptest.NewServer(failUp)
+	up2 := httptest.NewServer(withModelList(failUp))
 	t.Cleanup(up2.Close)
 	k2, _ := NewKenariClient(up2.URL, testUpstreamKey, KenariOptions{PollInterval: 2 * time.Millisecond, PollDeadline: 2 * time.Second})
 	srv2 := NewServer(testTokenSecret, testInternalToken, h.store, k2, "rev2")
@@ -441,7 +432,7 @@ func TestPerTenantSlotsAndDailyCaps(t *testing.T) {
 	}
 
 	// Counts survive a restart (new Store on same dir).
-	reloaded, err := NewStore(h.dataDir, "", "")
+	reloaded, err := NewStore(h.dataDir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -507,7 +498,7 @@ func TestPerTenantSlotsAndDailyCaps(t *testing.T) {
 func TestDailyCapZeroAndDayRollover(t *testing.T) {
 	t.Setenv("MEDIA_MCP_DAILY_IMAGES", "0")
 	dir := t.TempDir()
-	store, err := NewStore(dir, "", "")
+	store, err := NewStore(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -525,7 +516,7 @@ func TestDailyCapZeroAndDayRollover(t *testing.T) {
 
 	// Rollover: yesterday's full count does not block today.
 	t.Setenv("MEDIA_MCP_DAILY_IMAGES", "1")
-	store2, err := NewStore(dir, "", "")
+	store2, err := NewStore(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -539,7 +530,7 @@ func TestDailyCapZeroAndDayRollover(t *testing.T) {
 
 	// Invalid env values are rejected.
 	t.Setenv("MEDIA_MCP_DAILY_IMAGES", "-1")
-	if _, err := NewStore(dir, "", ""); err == nil {
+	if _, err := NewStore(dir); err == nil {
 		t.Fatal("expected invalid MEDIA_MCP_DAILY_IMAGES to fail")
 	}
 }
@@ -649,4 +640,87 @@ func (l *lockedWriter) Write(p []byte) (int, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.w.Write(p)
+}
+
+func TestVideoJobGoneIsJobLevelMessage(t *testing.T) {
+	const goneMsg = "The video is no longer available from the provider, which may still have charged for it."
+	for _, tc := range []struct {
+		name     string
+		creation bool
+		poll404  bool
+		dl404    bool
+		want     string
+		counted  int
+	}{
+		{"creation", true, false, false, "model is unavailable", 0},
+		{"poll", false, true, false, goneMsg, 1},
+		{"download", false, false, true, goneMsg, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			up := http.NewServeMux()
+			up.HandleFunc("POST /videos/generations", func(w http.ResponseWriter, r *http.Request) {
+				if tc.creation {
+					w.WriteHeader(http.StatusNotFound)
+					_, _ = w.Write([]byte(`{"error":{"code":"model_not_found"}}`))
+					return
+				}
+				writeJSON(w, http.StatusOK, map[string]any{"id": "vid_gone"})
+			})
+			up.HandleFunc("GET /videos/{id}", func(w http.ResponseWriter, r *http.Request) {
+				if tc.poll404 {
+					w.WriteHeader(http.StatusNotFound)
+					_, _ = w.Write([]byte(`{"error":{"code":"model_not_found"}}`))
+					return
+				}
+				writeJSON(w, http.StatusOK, map[string]any{"status": "done"})
+			})
+			up.HandleFunc("GET /videos/{id}/content", func(w http.ResponseWriter, r *http.Request) {
+				if tc.dl404 {
+					w.WriteHeader(http.StatusNotFound)
+					_, _ = w.Write([]byte(`{"error":{"code":"model_not_found"}}`))
+					return
+				}
+				w.Header().Set("Content-Type", "video/mp4")
+				_, _ = w.Write(sampleMP4)
+			})
+			h := newHarnessWithOptions(t, up, KenariOptions{})
+			tok, _ := MintTenantToken(testTokenSecret, "u_alice001")
+			text, isErr, raw := callTool(t, h.ts.URL, tok, "video_generate", map[string]any{"prompt": "p"})
+			if !isErr || !strings.Contains(text, tc.want) {
+				t.Fatalf("text=%q raw=%s want %q", text, raw, tc.want)
+			}
+			if u := spent(t, h.store, "u_alice001"); int(u.Videos) != tc.counted {
+				t.Fatalf("videos counted=%d want %d", u.Videos, tc.counted)
+			}
+		})
+	}
+}
+
+func TestVideoRetryPauseDeadlineUsesLateMessage(t *testing.T) {
+	for _, mode := range []string{"poll", "download"} {
+		t.Run(mode, func(t *testing.T) {
+			up := http.NewServeMux()
+			up.HandleFunc("POST /videos/generations", func(w http.ResponseWriter, r *http.Request) {
+				writeJSON(w, http.StatusOK, map[string]any{"id": "vid_sleep"})
+			})
+			up.HandleFunc("GET /videos/{id}", func(w http.ResponseWriter, r *http.Request) {
+				if mode == "poll" {
+					w.WriteHeader(http.StatusServiceUnavailable)
+					return
+				}
+				writeJSON(w, http.StatusOK, map[string]any{"status": "done"})
+			})
+			up.HandleFunc("GET /videos/{id}/content", func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(http.StatusServiceUnavailable)
+			})
+			h := newHarnessWithOptions(t, up, KenariOptions{
+				CallTimeout: 350 * time.Millisecond, PollInterval: time.Millisecond, RetryBackoff: 100 * time.Millisecond,
+			})
+			tok, _ := MintTenantToken(testTokenSecret, "u_alice001")
+			text, isErr, raw := callTool(t, h.ts.URL, tok, "video_generate", map[string]any{"prompt": "p"})
+			if !isErr || !strings.Contains(text, videoLateMsg) {
+				t.Fatalf("text=%q raw=%s want %q", text, raw, videoLateMsg)
+			}
+		})
+	}
 }

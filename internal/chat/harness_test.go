@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/raufimusaddiq/antares/internal/auth"
+	"github.com/raufimusaddiq/antares/internal/literouter"
 	"github.com/raufimusaddiq/antares/internal/nouride"
 	"github.com/raufimusaddiq/antares/internal/push"
 	"github.com/raufimusaddiq/antares/internal/secrets"
@@ -92,10 +93,11 @@ type fakeNouride struct {
 	knowledge map[string]map[string]fakeKnowledgeCol // profile -> colID -> col
 	notes     map[string]map[string]string           // profile -> chatID -> notes text
 
-	failNext  map[string]int // "METHOD prefix" -> status to return once (sticky when negative)
-	hang      map[string]bool
-	closed    chan struct{}
-	closeOnce sync.Once
+	failNext   map[string]int // "METHOD prefix" -> status to return once (sticky when negative)
+	hang       map[string]bool
+	stopAnswer string // raw POST /api/control/stop answer when set; the run state is left as it is
+	closed     chan struct{}
+	closeOnce  sync.Once
 }
 
 func newFakeNouride(t testing.TB) *fakeNouride {
@@ -669,12 +671,16 @@ func (f *fakeNouride) serve(profile string, w http.ResponseWriter, r *http.Reque
 		}
 		_ = json.Unmarshal(body, &in)
 		f.mu.Lock()
-		if fr := f.byChat[profile+":"+in.ChatID]; fr != nil {
-			fr.stopped = true
-			fr.status = "cancelled"
+		answer := f.stopAnswer
+		if answer == "" {
+			if fr := f.byChat[profile+":"+in.ChatID]; fr != nil {
+				fr.stopped = true
+				fr.status = "cancelled"
+			}
+			answer = `{"stopped":1}`
 		}
 		f.mu.Unlock()
-		_, _ = io.WriteString(w, `{"stopped":1}`)
+		_, _ = io.WriteString(w, answer)
 
 	case r.Method == http.MethodGet && strings.HasPrefix(path, "/api/control/sessions/") && strings.HasSuffix(path, "/live"):
 		rawSID := strings.TrimSuffix(strings.TrimPrefix(path, "/api/control/sessions/"), "/live")
@@ -988,6 +994,8 @@ type appOpts struct {
 	titler    Titler
 	summary   Summarizer
 	media     MediaSource
+	gateway   *literouter.Client
+	idrPerUSD float64
 }
 
 func newApp(t testing.TB, o ...appOpts) *app {
@@ -1025,6 +1033,8 @@ func newApp(t testing.TB, o ...appOpts) *app {
 		Media:      opt.media,
 		Titler:     opt.titler,
 		Summarizer: opt.summary,
+		Gateway:    opt.gateway,
+		IDRPerUSD:  opt.idrPerUSD,
 	})
 	if err != nil {
 		t.Fatal(err)

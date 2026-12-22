@@ -59,10 +59,6 @@ type Helper interface {
 // none is set: the helper and the verifier keep their configured defaults.
 type ToolPolicy func(ctx context.Context) (names []string, version string, err error)
 
-// MediaModels reads the admin's default image and video generation models (store.TenantMediaModels); "" is the
-// plugin's own default. Its version is part of ToolPolicy's, so a change during a run is caught the same way.
-type MediaModels func(ctx context.Context) (image, video string, err error)
-
 // Verifier is the pre-READY check suite.
 type Verifier interface {
 	Verify(ctx context.Context, t nouride.Target) nouride.Report
@@ -77,8 +73,7 @@ type Options struct {
 	Now         func() time.Time
 	MaxAttempts int
 	BaseBackoff time.Duration
-	ToolPolicy  ToolPolicy  // nil: no admin policy, the configured defaults apply
-	MediaModels MediaModels // nil: no default media models
+	ToolPolicy  ToolPolicy // nil: no admin policy, the configured defaults apply
 }
 
 // Service owns provisioning runs. It is safe for concurrent use; a given user
@@ -92,7 +87,6 @@ type Service struct {
 	max      int
 	base     time.Duration
 	policy   ToolPolicy
-	media    MediaModels
 
 	mu       sync.Mutex
 	inflight map[string]bool
@@ -117,7 +111,7 @@ func New(o Options) (*Service, error) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Service{db: o.DB, box: o.Box, helper: o.Helper, verifier: o.Verifier, now: o.Now,
-		max: o.MaxAttempts, base: o.BaseBackoff, policy: o.ToolPolicy, media: o.MediaModels, inflight: map[string]bool{}, ctx: ctx, cancel: cancel}, nil
+		max: o.MaxAttempts, base: o.BaseBackoff, policy: o.ToolPolicy, inflight: map[string]bool{}, ctx: ctx, cancel: cancel}, nil
 }
 
 // Kick schedules a run for one user and returns immediately. It is idempotent:
@@ -226,11 +220,6 @@ func (s *Service) Process(ctx context.Context, userID string) error {
 		return s.finish(ctx, c, fail("could not read the tenant tool policy", false))
 	}
 	p := nouride.Policy{Toolsets: toolsets}
-	if s.media != nil {
-		if p.ImageModel, p.VideoModel, err = s.media(ctx); err != nil {
-			return s.finish(ctx, c, fail("could not read the default media models", false))
-		}
-	}
 	if err := s.obtainCredential(ctx, &c, p); err != nil {
 		return s.finish(ctx, c, err)
 	}

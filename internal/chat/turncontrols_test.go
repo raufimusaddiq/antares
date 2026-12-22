@@ -89,6 +89,29 @@ func TestSteerRefusedWhenRunIsOverOrHermesDeclines(t *testing.T) {
 	}
 }
 
+func TestSteerHonorsTheDailyHardLimit(t *testing.T) {
+	f := newFakeGateway(t)
+	a := newApp(t, appOpts{gateway: f.client()})
+	u := a.user("alice")
+	run := u.send(u.newChat(), "long task")
+	_, fr := a.hx.runWithInput(t, "long task")
+	s := u.open(run, "")
+	recv(t, fr.opens, "upstream stream")
+	putSpending(t, u, map[string]any{"dailySoft": nil, "monthlySoft": nil, "dailyHard": 10000})
+	f.add(u.profile, usdRow(today(), 1, 0))
+	w := u.do("POST", "/api/runs/"+run+"/steer", nil, map[string]string{"input": "shorten"})
+	if w.Code != 403 || errCode(t, w) != "BUDGET_REACHED" || !strings.Contains(w.Body.String(), "You have reached the daily spending limit you set; raise or remove it to continue") || steerCalls(a) != 0 {
+		t.Fatalf("steer over hard limit: %d %s calls %d", w.Code, w.Body.String(), steerCalls(a))
+	}
+	f.fail(503)
+	w = u.do("POST", "/api/runs/"+run+"/steer", nil, map[string]string{"input": "shorten"})
+	if w.Code != 403 || errCode(t, w) != "SPENDING_UNKNOWN" || !strings.Contains(w.Body.String(), spendingUnknownMessage) || steerCalls(a) != 0 {
+		t.Fatalf("steer with unreadable spending: %d %s calls %d", w.Code, w.Body.String(), steerCalls(a))
+	}
+	a.hx.push(fr, "run.completed", `{"output":"done"}`)
+	s.waitFor(t, "run.completed")
+}
+
 func TestSteerAndTurnControlsRefuseAnotherUsersChat(t *testing.T) {
 	a := newApp(t)
 	alice, bob := a.user("alice"), a.user("bobby")

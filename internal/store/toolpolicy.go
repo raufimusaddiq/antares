@@ -17,8 +17,8 @@ func TenantToolPolicy(ctx context.Context, db *sql.DB) ([]string, string, error)
 func toolPolicy(ctx context.Context, q interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }) ([]string, string, error) {
-	var raw, at, image, video string
-	err := q.QueryRowContext(ctx, `SELECT toolsets, updated_at, image_model, video_model FROM tenant_tool_policy WHERE id = 1`).Scan(&raw, &at, &image, &video)
+	var raw, at string
+	err := q.QueryRowContext(ctx, `SELECT toolsets, updated_at FROM tenant_tool_policy WHERE id = 1`).Scan(&raw, &at)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, "", nil
 	}
@@ -29,42 +29,7 @@ func toolPolicy(ctx context.Context, q interface {
 	if err := json.Unmarshal([]byte(raw), &names); err != nil {
 		return nil, "", errors.New("store: tenant tool policy is not a JSON list")
 	}
-	return names, at + "|" + raw + "|" + image + "|" + video, nil
-}
-
-// TenantMediaModels returns the admin's default image and video generation models; "" is the plugin's own default.
-func TenantMediaModels(ctx context.Context, db *sql.DB) (image, video string, err error) {
-	err = db.QueryRowContext(ctx, `SELECT image_model, video_model FROM tenant_tool_policy WHERE id = 1`).Scan(&image, &video)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", "", nil
-	}
-	return image, video, err
-}
-
-// SetTenantMediaModels stores the default image and video models (validated by the caller) and puts every ready or
-// failed account back through verification, which reapplies them to each profile. It returns those accounts.
-func SetTenantMediaModels(ctx context.Context, db *sql.DB, actor, image, video, reqID string, now time.Time) ([]string, error) {
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback()
-	if err := requireAdmin(ctx, tx, actor); err != nil {
-		return nil, err
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO tenant_tool_policy (id, toolsets, updated_by, updated_at, image_model, video_model) VALUES (1,'null',?,?,?,?)
-		ON CONFLICT (id) DO UPDATE SET image_model = excluded.image_model, video_model = excluded.video_model,
-		updated_by = excluded.updated_by, updated_at = excluded.updated_at`, actor, ts(now), image, video); err != nil {
-		return nil, err
-	}
-	if err := auditGlobal(ctx, tx, actor, "media_models.set", "ok", reqID, now); err != nil {
-		return nil, err
-	}
-	ids, err := requeueTenants(ctx, tx, actor, reqID, now)
-	if err != nil {
-		return nil, err
-	}
-	return ids, tx.Commit()
+	return names, at + "|" + raw, nil
 }
 
 // SetTenantToolPolicy stores the policy (names already validated by the caller) and, in the same transaction,

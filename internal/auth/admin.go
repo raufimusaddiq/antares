@@ -117,8 +117,6 @@ func (a *Auth) registerAdmin(mux *http.ServeMux) {
 	mux.Handle("PUT /api/admin/writing-rules", a.adminRoute(true, a.adminSetWritingRules))
 	mux.Handle("GET /api/admin/tool-policy", a.adminRoute(false, a.adminToolPolicy))
 	mux.Handle("PUT /api/admin/tool-policy", a.adminRoute(true, a.adminSetToolPolicy))
-	mux.Handle("GET /api/admin/media-models", a.adminRoute(false, a.adminMediaModels))
-	mux.Handle("PUT /api/admin/media-models", a.adminRoute(true, a.adminSetMediaModels))
 	mux.Handle("GET /api/admin/runtime-update", a.adminRoute(false, a.adminNourideStatus))
 	mux.Handle("POST /api/admin/runtime-update", a.adminRoute(true, a.adminNourideUpdate))
 	mux.Handle("GET /api/admin/kenari-usage", a.adminRoute(false, a.adminKenariUsage))
@@ -494,6 +492,25 @@ func (a *Auth) adminSetModelPolicy(w http.ResponseWriter, r *http.Request) {
 	was, err := store.BlockedModels(r.Context(), a.db)
 	if err != nil {
 		a.apiError(w, r, http.StatusInternalServerError, "INTERNAL", "Something went wrong")
+		return
+	}
+	view, err := a.modelsView(r.Context())
+	if err != nil {
+		a.apiError(w, r, http.StatusInternalServerError, "INTERNAL", "Something went wrong")
+		return
+	}
+	// A blocked id the screen does not show is hidden (missing from the list, or the list unreadable); keep it saved.
+	shown := map[string]bool{}
+	for _, m := range view.Models {
+		shown[m.ID] = true
+	}
+	for _, id := range was {
+		if !shown[id] && !slices.Contains(body.Blocked, id) {
+			body.Blocked = append(body.Blocked, id)
+		}
+	}
+	if len(body.Blocked) > store.MaxModelIDs {
+		a.apiError(w, r, http.StatusBadRequest, "INVALID_REQUEST", "Body must be {\"blocked\": [model ids]} and nothing else")
 		return
 	}
 	added := []string{}

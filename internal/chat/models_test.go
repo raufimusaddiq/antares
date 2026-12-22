@@ -101,7 +101,7 @@ func TestModelsAreTheKenariCatalogue(t *testing.T) {
 	a := mediaApp(t, visionModel)
 	u := a.user("a")
 	m := u.models()
-	if m.Source != "kenari" || m.Default == nil || m.Default.Model != visionModel || m.Default.Provider != "custom" {
+	if m.Source != "literouter" || m.Default == nil || m.Default.Model != visionModel || m.Default.Provider != "custom" {
 		t.Fatalf("unexpected header: %+v", m)
 	}
 	if len(m.Providers) != 1 || m.Providers[0].Slug != "custom" || !m.Providers[0].Available {
@@ -120,7 +120,7 @@ func TestModelsAreTheKenariCatalogue(t *testing.T) {
 	if ds.ContextWindow == nil || *ds.ContextWindow != 1000000 || ds.Modalities == nil || !slices.Contains(ds.Modalities.Input, "image") {
 		t.Fatalf("metadata not taken from Kenari: %+v", ds)
 	}
-	if ds.Price == nil || ds.Price.Source != "kenari" || ds.Price.Currency != "IDR" || ds.Price.Input == nil || *ds.Price.Input != 2750000000 {
+	if ds.Price == nil || ds.Price.Source != "literouter" || ds.Price.Currency != "IDR" || ds.Price.Input == nil || *ds.Price.Input != 2750000000 {
 		t.Fatalf("price: %+v", ds.Price)
 	}
 	// Kenari's "none" is not a level Hermes accepts, so it is not offered.
@@ -378,6 +378,17 @@ func TestModelVisibilityIsPerUserAndPolicyWins(t *testing.T) {
 		if w := ua.do("PUT", "/api/me/model-visibility", nil, body); w.Code != 400 {
 			t.Errorf("%s: %d", name, w.Code)
 		}
+	}
+}
+
+func TestAHiddenModelNotInTheListIsNotOffered(t *testing.T) {
+	a := mediaApp(t, visionModel)
+	u := a.user("a")
+	if w := u.do("PUT", "/api/me/model-visibility", nil, map[string]any{"hidden": []string{"not-a-model"}}); w.Code != 200 {
+		t.Fatalf("%d %s", w.Code, w.Body.String())
+	}
+	if _, ok := u.models().find("not-a-model"); ok {
+		t.Fatal("a hidden id not in the model list was shown as a model")
 	}
 }
 

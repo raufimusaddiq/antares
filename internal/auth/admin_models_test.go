@@ -3,18 +3,22 @@ package auth
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/raufimusaddiq/antares/internal/kenari"
-	"github.com/raufimusaddiq/antares/internal/nouride"
-	"github.com/raufimusaddiq/antares/internal/store"
 )
 
 // Admin → Models (specs/004-admin-full-control): one read for the screen, defaults per purpose, switches that refuse to leave a
 // purpose without a model. Each test is one thing an administrator or a user can see.
+
+type fakeCatalogue struct {
+	models []kenari.Model
+	err    error
+}
+
+func (f fakeCatalogue) List(context.Context) ([]kenari.Model, error) { return f.models, f.err }
 
 func modelsHarness(t *testing.T) (*harness, *browser, *browser) {
 	t.Helper()
@@ -22,7 +26,6 @@ func modelsHarness(t *testing.T) (*harness, *browser, *browser) {
 	h.a.catalogue = fakeCatalogue{models: []kenari.Model{
 		{ID: "gpt-oss-20b", Name: "GPT OSS 20B", Endpoints: []string{"chat"}}, {ID: "deepseek", Name: "DeepSeek", Endpoints: []string{"chat"}},
 		{ID: "glm", Name: "GLM", Endpoints: []string{"chat"}}, {ID: "old", Name: "Old", Endpoints: []string{"chat"}, SunsetAt: "2020-01-01T00:00:00Z"},
-		row("agnes-image-2-5-flash:free", "images", "text"), row("veo-3.1-lite", "videos", "text"),
 	}}
 	h.a.now = func() time.Time { return time.Date(2026, 11, 10, 0, 0, 0, 0, time.UTC) }
 	return h, h.userIn("adm", "APPROVED", "READY", "ADMIN", true), h.userIn("usr", "APPROVED", "READY", "USER", true)
@@ -83,7 +86,7 @@ func TestOnlyAnAdministratorReadsOrSetsModels(t *testing.T) {
 
 func TestTheModelsReadListsEveryModelWithItsPurposesAndNoAccountField(t *testing.T) {
 	h, admin, _ := modelsHarness(t)
-	h.exec(`INSERT INTO model_blocked (model_id, blocked_by, created_at) VALUES ('glm', ?, 'x')`, h.userID("adm"))
+	h.exec(`INSERT INTO model_blocked (model_id, blocked_by, created_at) VALUES ('glm', ?, 'x'), ('agnes-image-2-5-flash:free', ?, 'x')`, h.userID("adm"), h.userID("adm"))
 	user := h.userID("usr")
 	var binding string
 	if err := h.db.QueryRow(`SELECT id FROM tenant_bindings WHERE user_id = ?`, user).Scan(&binding); err != nil {
@@ -110,8 +113,21 @@ func TestTheModelsReadListsEveryModelWithItsPurposesAndNoAccountField(t *testing
 			t.Errorf("usage totals: %+v", m.Usage)
 		}
 	}
-	if _, df, _ := v.model("agnes-image-2-5-flash:free"); strings.Join(df, ",") != "image" {
-		t.Errorf("the plugin's own image default counts as a default: %v", df)
+	if _, _, ok := v.model("agnes-image-2-5-flash:free"); ok {
+		t.Errorf("a switched-off model the list does not offer must not be listed")
+	}
+	if n := h.count(`SELECT COUNT(*) FROM model_blocked WHERE model_id = 'agnes-image-2-5-flash:free'`); n != 1 {
+		t.Errorf("a hidden blocked id was dropped from the database")
+	}
+	for _, m := range v.Models {
+		if strings.Contains(strings.Join(m.Purposes, ","), "image") || strings.Contains(strings.Join(m.Purposes, ","), "video") {
+			t.Errorf("%s lists a purpose images and videos no longer have: %v", m.ID, m.Purposes)
+		}
+	}
+	for _, p := range []string{"image", "video"} {
+		if _, ok := v.Purposes[p]; ok {
+			t.Errorf("purposes still include %q", p)
+		}
 	}
 }
 
@@ -164,19 +180,12 @@ func TestAModelThatIsADefaultCannotBeSwitchedOffAndNothingChanges(t *testing.T) 
 	if n := h.count(`SELECT COUNT(*) FROM audit_log WHERE action = 'model_policy.set'`); n != 0 {
 		t.Errorf("a refusal wrote an audit row")
 	}
-	// The plugin's own media default counts too, and so does a media default the admin chose.
-	if w := admin.send("PUT", "/api/admin/model-policy", `{"blocked":["veo-3.1-lite"]}`, sameOriginHdr); w.Code != 409 || !strings.Contains(w.Body.String(), "video") {
-		t.Errorf("the plugin's video default: %d %s", w.Code, w.Body)
-	}
 	// A model that is not a default can be switched off, and then it cannot become one.
 	if w := admin.send("PUT", "/api/admin/model-policy", `{"blocked":["glm"]}`, sameOriginHdr); w.Code != 200 {
 		t.Fatalf("switching off glm: %d %s", w.Code, w.Body)
 	}
 	if c := admin.send("PUT", "/api/admin/model-defaults", `{"summary":"glm"}`, sameOriginHdr).Code; c != 400 {
 		t.Errorf("an off model became a default: %d", c)
-	}
-	if c := admin.send("PUT", "/api/admin/media-models", `{"image":"","video":""}`, sameOriginHdr).Code; c != 200 {
-		t.Errorf("media: %d", c)
 	}
 	h.exec(`UPDATE users SET tenant_status = 'READY'`) // the re-verification that save started has finished
 	h.exec(`UPDATE tenant_bindings SET status = 'READY'`)
@@ -199,9 +208,9 @@ func TestADefaultThatStoppedWorkingIsWarnedAboutAndTheServiceDefaultIsInEffect(t
 	if p := v.Purposes["blog_assistant"]; p.Warning != "off" || p.Effective != "" {
 		t.Errorf("blog assistant: %+v", p)
 	}
-	// A model a purpose no longer runs is not its default in the table either: the saved choice and the warning agree.
-	if _, df, ok := v.model("deepseek"); !ok || len(df) != 0 {
-		t.Errorf("deepseek DefaultFor = %v (found %v), want none while chat warns not_listed", df, ok)
+	// A saved default the list no longer offers warns on its purpose row and is not a model row.
+	if _, _, ok := v.model("deepseek"); ok {
+		t.Errorf("deepseek became a model row while chat warns not_listed")
 	}
 	if _, df, ok := v.model("gpt-oss-20b"); !ok || len(df) != 0 {
 		t.Errorf("gpt-oss-20b DefaultFor = %v (found %v), want none while blog_assistant is off", df, ok)
@@ -214,89 +223,97 @@ func TestADefaultThatStoppedWorkingIsWarnedAboutAndTheServiceDefaultIsInEffect(t
 	}
 }
 
-type fakeMediaSync struct {
-	img, vid string
-	err      error
-}
-
-func (f *fakeMediaSync) SetModels(_ context.Context, img, vid string) (nouride.MediaModelsView, error) {
-	if f.err != nil {
-		return nouride.MediaModelsView{}, f.err
-	}
-	f.img, f.vid = img, vid
-	return nouride.MediaModelsView{ImageModel: img, VideoModel: vid}, nil
-}
-
-func TestAdminSetMediaModelsSyncsWithMediaMCPAndFailsClosed(t *testing.T) {
+func TestHiddenBlockedModelSurvivesEditsAndReturnsWhenOfferedAgain(t *testing.T) {
 	h, admin, _ := modelsHarness(t)
-	sync := &fakeMediaSync{err: errors.New("media-mcp unreachable")}
-	h.a.mediaSync = sync
-
-	w := admin.send("PUT", "/api/admin/media-models", `{"image":"agnes-image-2-5-flash:free","video":"veo-3.1-lite"}`, sameOriginHdr)
-	if w.Code != 503 || !strings.Contains(w.Body.String(), "BACKEND_UNAVAILABLE") {
-		t.Fatalf("failed sync = %d %s", w.Code, w.Body.String())
-	}
-	if img, vid, err := store.TenantMediaModels(context.Background(), h.db); err != nil || img != "" || vid != "" {
-		t.Fatalf("failed sync mutated DB: (%q, %q, %v)", img, vid, err)
-	}
-
-	sync.err = nil
-	w = admin.send("PUT", "/api/admin/media-models", `{"image":"agnes-image-2-5-flash:free","video":"veo-3.1-lite"}`, sameOriginHdr)
-	if w.Code != 200 || sync.img != "agnes-image-2-5-flash:free" || sync.vid != "veo-3.1-lite" {
-		t.Fatalf("sync = %d %s (got img=%q vid=%q)", w.Code, w.Body.String(), sync.img, sync.vid)
-	}
-}
-
-func TestSplitChatAndMediaCatalogues(t *testing.T) {
-	h, admin, _ := modelsHarness(t)
-	h.a.catalogue = fakeCatalogue{models: []kenari.Model{
-		{ID: "hy4-flash", Name: "HY4 Flash", Endpoints: []string{"chat"}},
-		{ID: "kn/hy4-flash", Name: "Kenari HY4 Flash", Endpoints: []string{"chat"}},
-	}}
-	h.a.mediaCatalogue = fakeCatalogue{models: []kenari.Model{
-		row("gpt-image-2", "images", "text"),
-		row("veo-3.1-lite", "videos", "text"),
-	}}
-
+	h.exec(`INSERT INTO model_blocked (model_id, blocked_by, created_at) VALUES ('gone-model', ?, 'x')`, h.userID("adm"))
 	v := readModels(t, admin)
-	if v.Catalogue != "ok" {
-		t.Fatalf("catalogue = %q", v.Catalogue)
+	if _, _, ok := v.model("gone-model"); ok {
+		t.Fatal("a blocked id the readable list does not offer must not be listed")
 	}
-	byID := map[string][]string{}
-	for _, m := range v.Models {
-		byID[m.ID] = m.Purposes
+	if c := admin.send("PUT", "/api/admin/model-defaults", `{"chat":"deepseek"}`, sameOriginHdr).Code; c != 200 {
+		t.Fatalf("save defaults: %d", c)
 	}
-	if got := strings.Join(byID["hy4-flash"], ","); got != "chat,summary,blog_assistant" {
-		t.Errorf("hy4-flash purposes = %q", got)
+	if n := h.count(`SELECT COUNT(*) FROM model_blocked WHERE model_id = 'gone-model'`); n != 1 {
+		t.Fatal("saving defaults dropped the hidden block")
 	}
-	if got := strings.Join(byID["kn/hy4-flash"], ","); got != "chat,summary,blog_assistant" {
-		t.Errorf("kn/hy4-flash purposes = %q", got)
+	if w := admin.send("PUT", "/api/admin/model-policy", `{"blocked":["glm"]}`, sameOriginHdr); w.Code != 200 {
+		t.Fatalf("toggle another model: %d %s", w.Code, w.Body)
 	}
-	if got := strings.Join(byID["gpt-image-2"], ","); got != "image" {
-		t.Errorf("gpt-image-2 purposes = %q", got)
+	for _, id := range []string{"glm", "gone-model"} {
+		if n := h.count(`SELECT COUNT(*) FROM model_blocked WHERE model_id = ?`, id); n != 1 {
+			t.Errorf("toggling another model dropped %s", id)
+		}
 	}
-	if got := strings.Join(byID["veo-3.1-lite"], ","); got != "video" {
-		t.Errorf("veo-3.1-lite purposes = %q", got)
+	// While the list cannot be read, no saved block becomes a row, and saving the screen's list keeps every hidden one.
+	h.a.catalogue = fakeCatalogue{err: kenari.ErrUnavailable}
+	v = readModels(t, admin)
+	if len(v.Models) != 0 {
+		t.Errorf("models while unreadable: %+v", v.Models)
 	}
+	if w := admin.send("PUT", "/api/admin/model-policy", `{"blocked":[]}`, sameOriginHdr); w.Code != 200 {
+		t.Fatalf("save policy while unreadable: %d %s", w.Code, w.Body)
+	}
+	for _, id := range []string{"glm", "gone-model"} {
+		if n := h.count(`SELECT COUNT(*) FROM model_blocked WHERE model_id = ?`, id); n != 1 {
+			t.Errorf("saving policy while unreadable dropped %s", id)
+		}
+	}
+	// When the list offers it again it is a row, off, and can be switched back on.
+	h.a.catalogue = fakeCatalogue{models: []kenari.Model{
+		{ID: "gone-model", Name: "Gone", Endpoints: []string{"chat"}}, {ID: "glm", Name: "GLM", Endpoints: []string{"chat"}},
+		{ID: "deepseek", Name: "DeepSeek", Endpoints: []string{"chat"}},
+	}}
+	v = readModels(t, admin)
+	if on, _, ok := v.model("gone-model"); !ok || on {
+		t.Errorf("offered again: found=%v on=%v", ok, on)
+	}
+	if w := admin.send("PUT", "/api/admin/model-policy", `{"blocked":[]}`, sameOriginHdr); w.Code != 200 {
+		t.Fatalf("switch back on: %d %s", w.Code, w.Body)
+	}
+	if n := h.count(`SELECT COUNT(*) FROM model_blocked`); n != 0 {
+		t.Errorf("switching back on left %d blocked rows", n)
+	}
+}
 
-	w := admin.get("/api/admin/media-models")
-	if w.Code != 200 {
-		t.Fatalf("GET /api/admin/media-models = %d %s", w.Code, w.Body.String())
+func TestRefusingToSwitchOffADefaultUsesTheSavedDefaultsNotTheList(t *testing.T) {
+	for name, cat := range map[string]fakeCatalogue{
+		"readable":       {models: []kenari.Model{{ID: "deepseek", Name: "DeepSeek", Endpoints: []string{"chat"}}, {ID: "glm", Name: "GLM", Endpoints: []string{"chat"}}}},
+		"unreadable":     {err: kenari.ErrUnavailable},
+		"no longer list": {models: []kenari.Model{{ID: "glm", Name: "GLM", Endpoints: []string{"chat"}}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, admin, _ := modelsHarness(t)
+			if c := admin.send("PUT", "/api/admin/model-defaults", `{"chat":"deepseek"}`, sameOriginHdr).Code; c != 200 {
+				t.Fatalf("save default: %d", c)
+			}
+			h.a.catalogue = cat
+			h.exec(`INSERT INTO model_blocked (model_id, blocked_by, created_at) VALUES ('hidden', ?, 'x')`, h.userID("adm"))
+			w := admin.send("PUT", "/api/admin/model-policy", `{"blocked":["deepseek","glm"]}`, sameOriginHdr)
+			if w.Code != 409 || !strings.Contains(w.Body.String(), "MODEL_IS_DEFAULT") || !strings.Contains(w.Body.String(), `"purposes":["chat"]`) {
+				t.Fatalf("switching off the saved default: %d %s", w.Code, w.Body)
+			}
+			if n := h.count(`SELECT COUNT(*) FROM model_blocked WHERE model_id IN ('deepseek','glm')`); n != 0 {
+				t.Errorf("a refused switch-off stored %d rows", n)
+			}
+			if w := admin.send("PUT", "/api/admin/model-policy", `{"blocked":["glm"]}`, sameOriginHdr); w.Code != 200 {
+				t.Fatalf("switching off another model: %d %s", w.Code, w.Body)
+			}
+			for _, id := range []string{"glm", "hidden"} {
+				if n := h.count(`SELECT COUNT(*) FROM model_blocked WHERE model_id = ?`, id); n != 1 {
+					t.Errorf("blocked %s missing", id)
+				}
+			}
+		})
 	}
-	var mv struct {
-		Catalogue string `json:"catalogue"`
-		Image     struct {
-			Options []struct{ ID string } `json:"options"`
-		} `json:"image"`
-		Video struct {
-			Options []struct{ ID string } `json:"options"`
-		} `json:"video"`
+}
+
+func TestADefaultAlreadyOffDoesNotRefuseAnotherSave(t *testing.T) {
+	h, admin, _ := modelsHarness(t)
+	if c := admin.send("PUT", "/api/admin/model-defaults", `{"chat":"deepseek"}`, sameOriginHdr).Code; c != 200 {
+		t.Fatalf("save default: %d", c)
 	}
-	if err := json.Unmarshal(w.Body.Bytes(), &mv); err != nil {
-		t.Fatal(err)
-	}
-	if mv.Catalogue != "ok" || len(mv.Image.Options) != 1 || mv.Image.Options[0].ID != "gpt-image-2" ||
-		len(mv.Video.Options) != 1 || mv.Video.Options[0].ID != "veo-3.1-lite" {
-		t.Fatalf("media-models = %+v", mv)
+	h.exec(`INSERT INTO model_blocked (model_id, blocked_by, created_at) VALUES ('deepseek', ?, 'x')`, h.userID("adm"))
+	if w := admin.send("PUT", "/api/admin/model-policy", `{"blocked":["glm"]}`, sameOriginHdr); w.Code != 200 {
+		t.Fatalf("save with an already-off default: %d %s", w.Code, w.Body)
 	}
 }

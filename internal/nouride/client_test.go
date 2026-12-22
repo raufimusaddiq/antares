@@ -292,10 +292,6 @@ func TestHelperAndMediaClientAndIDOR(t *testing.T) {
 			_, _ = w.Write([]byte("PNGDATA"))
 			return
 		}
-		if r.URL.Path == "/internal/config/models" {
-			_, _ = w.Write([]byte(`{"imageModel":"img1","videoModel":"vid1","effectiveImageModel":"img1","effectiveVideoModel":"vid1","defaultImageModel":"d1","defaultVideoModel":"d2"}`))
-			return
-		}
 		w.WriteHeader(http.StatusNotFound)
 	}))
 	defer mediaSrv.Close()
@@ -314,10 +310,6 @@ func TestHelperAndMediaClientAndIDOR(t *testing.T) {
 	data, mt, err := mc.Media(context.Background(), "u_alice001", "/u_alice001/0123456789abcdef0123456789abcdef.png")
 	if err != nil || string(data) != "PNGDATA" || mt != "image/png" {
 		t.Fatalf("Media happy path failed: %q %q %v", data, mt, err)
-	}
-	mv, err := mc.SetModels(context.Background(), "img1", "vid1")
-	if err != nil || mv.ImageModel != "img1" {
-		t.Fatalf("SetModels: %+v err=%v", mv, err)
 	}
 }
 
@@ -370,11 +362,11 @@ func TestToolsetListsMatchProvisioner(t *testing.T) {
 		gotExp := ExpectedToolsForToolsets([]string{ts})
 		extra := 0
 		if ts == "memory" {
-			// The provisioner keeps writing 0.8.61 names; the verifier also accepts 0.8.70's merged names.
-			extra = 2
-			for _, alias := range []string{"memory", "person"} {
-				if !gotExp[alias] {
-					t.Fatalf("toolset memory missing 0.8.70 alias %q in ExpectedToolsForToolsets", alias)
+			// The provisioner writes the current names; the verifier also accepts the pre-0.8.70 names.
+			extra = 4
+			for _, legacy := range []string{"memory_read", "memory_search", "person_record", "person_notes"} {
+				if !gotExp[legacy] {
+					t.Fatalf("toolset memory missing legacy name %q in ExpectedToolsForToolsets", legacy)
 				}
 			}
 		}

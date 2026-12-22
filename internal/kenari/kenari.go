@@ -17,9 +17,6 @@ import (
 	"time"
 )
 
-// DefaultURL is the catalogue endpoint. Public and unauthenticated.
-const DefaultURL = "https://kenari.id/v1/models"
-
 const (
 	freshFor = 10 * time.Minute
 	// refreshEvery is the soonest a forced read (the picker's refresh) goes back to Kenari. A refresh
@@ -74,6 +71,7 @@ type Model struct {
 	Pricing         *Pricing
 	SunsetAt        string // RFC3339, "" when Kenari published no sunset
 	SunsetInvalid   bool   // sunset_at was present but unusable: the model counts as sunset
+	Deprecated      bool   // LiteRouter marks a model legacy but still usable; never treated as sunset
 }
 
 // PastSunset is true when the model is sunset at now. An unusable sunset fails closed: it is sunset, never "no sunset".
@@ -230,6 +228,7 @@ type wireRow struct {
 	Reasoning     *bool           `json:"reasoning"`
 	Levels        []string        `json:"supported_reasoning_levels"`
 	SunsetAt      json.RawMessage `json:"sunset_at"`
+	Deprecated    json.RawMessage `json:"deprecated"`
 
 	// LiteRouter's shape, read only where Kenari's own fields are absent.
 	Kind           string   `json:"kind"`
@@ -319,10 +318,25 @@ func decodeRow(raw json.RawMessage) (Model, bool) {
 		slog.Warn("kenari: unusable sunset_at, treating the model as sunset", "model", m.ID, "field", "sunset_at")
 		row.SunsetInvalid = true
 	}
+	if row.Deprecated, ok = parseDeprecated(m.Deprecated); !ok {
+		// deprecated is only a warning on a usable row: an unknown type is ignored, never dropped.
+		slog.Warn("kenari: unusable deprecated flag, ignoring it", "model", m.ID, "field", "deprecated")
+	}
 	if p := m.Pricing; p != nil {
 		row.Pricing = &Pricing{Currency: p.Currency, Unit: p.Unit, Free: p.Free, Input: p.Input, Output: p.Output, CacheRead: p.CacheRead}
 	}
 	return row, true
+}
+
+func parseDeprecated(raw json.RawMessage) (bool, bool) {
+	if len(raw) == 0 || string(raw) == "null" {
+		return false, true
+	}
+	var b bool
+	if json.Unmarshal(raw, &b) == nil {
+		return b, true
+	}
+	return false, false
 }
 
 // parseSunset reads sunset_at: null or absent is no sunset, an RFC3339 string stays as is, a number is Unix seconds in UTC.

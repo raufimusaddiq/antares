@@ -7,7 +7,7 @@ import (
 )
 
 // The admin's default model for the purposes that have none of their own storage (specs/004-admin-full-control). No row means
-// "the service default". Images and videos keep their place on the tenant tool policy (TenantMediaModels).
+// "the service default". Images and videos have no setting: media-mcp picks the cheapest listed model per job.
 
 // DefaultPurposes are the purposes a model default can be set for here.
 var DefaultPurposes = []string{"chat", "summary", "blog_assistant"}

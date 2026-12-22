@@ -317,9 +317,9 @@ func TestRouteRegistrationCompleteAndGuarded(t *testing.T) {
 	}
 
 	wantPublicBlog := map[string]bool{
-		"GET /api/public/blog/posts":                          true,
-		"GET /api/public/blog/posts/{slug}":                   true,
-		"GET /api/public/blog/posts/{slug}/assets/{assetId}":  true,
+		"GET /api/public/blog/posts":                         true,
+		"GET /api/public/blog/posts/{slug}":                  true,
+		"GET /api/public/blog/posts/{slug}/assets/{assetId}": true,
 	}
 	for _, rt := range auth.PublicBlogRoutes {
 		k := rt.Method + " " + rt.Path
@@ -394,24 +394,17 @@ func TestStoreQueriesEnforceOwnership(t *testing.T) {
 	// or startup/background recovery across all rows).
 	ownershipExemptFuncs := map[string]string{
 		// internal/store
-		"internal/store/chats.go:RecoverRuns":             "startup recovery marks all in-flight runs DISCONNECTED on boot",
-		"internal/store/metrics.go:ReadMetrics":           "admin aggregate counts (no user content)",
-		"internal/store/modeldefaults.go:ModelUsageTotals": "admin aggregate usage per model (no user column)",
+		"internal/store/chats.go:RecoverRuns":               "startup recovery marks all in-flight runs DISCONNECTED on boot",
+		"internal/store/metrics.go:ReadMetrics":             "admin aggregate counts (no user content)",
+		"internal/store/modeldefaults.go:ModelUsageTotals":  "admin aggregate usage per model (no user column)",
 		"internal/store/writingrules.go:WritingRulesCounts": "admin aggregate writing-rules counts (no user column)",
-		"internal/store/shares.go:LookupShare":            "public /api/shared/{token} lookup by hashed share token",
-		"internal/store/store.go:pruneExpired":            "periodic cleanup of expired sessions/assets",
 		// internal/blog
-		"internal/blog/public.go:ListPublic":     "public /api/public/blog/posts index (publishedWhere)",
-		"internal/blog/public.go:GetPublic":      "public /api/public/blog/posts/{slug} (publishedWhere)",
-		"internal/blog/public.go:GetPublicAsset": "public /api/public/blog/posts/{slug}/assets/{assetId}",
-		"internal/blog/public.go:PublicMeta":     "public /b/{slug} OG meta lookup",
 		"internal/blog/public.go:publicBlocks":   "published blocks of a post (published_version)",
 		"internal/blog/takedown.go:AdminGet":     "admin published-only post view (adminSelect)",
 		"internal/blog/takedown.go:TakeDown":     "admin takedown on published post",
 		"internal/blog/takedown.go:Restore":      "admin restore on taken-down post",
 		"internal/blog/takedown.go:loadTakedown": "helper called after post ownership already verified",
 		"internal/blog/check.go:initChecks":      "startup recovery for interrupted blog checks",
-		"internal/blog/check.go:stopStale":       "cancels out-of-date background check workers by post id",
 		"internal/blog/check.go:readCheck":       "helper called with owner-scoped query from latestCheck/GetCheck",
 		"internal/blog/check.go:unpinUnused":     "post-check asset cleanup helper by check/post id",
 		"internal/blog/edits.go:readEdits":       "helper called after post/check ownership already verified",

@@ -158,7 +158,6 @@ function api(req, res, url) {
   if (/^\/api\/blog\/notices\/[^/]+\/seen$/.test(url.pathname) && req.method === "POST") { state.notices = []; res.writeHead(204); return res.end(); }
   // Spec 005: Admin → Capabilities. The mock keeps the writing-rules switch and answers like the server (counts only, the warning when asked for).
   if (state.admin && state.writing && url.pathname === "/api/admin/tool-policy" && req.method === "GET") return send(200, { tools: [{ name: "web", label: "Web search", description: "Search the web.", state: "on", reason: "" }], custom: false, reverifying: 0 });
-  if (state.admin && state.writing && url.pathname === "/api/admin/media-models" && req.method === "GET") return send(200, { image: { current: "", default: "img", options: [{ id: "img", name: "img", free: true }] }, video: { current: "", default: "vid", options: [{ id: "vid", name: "vid", free: false }] }, catalogue: "ok", reverifying: 0 });
   if (state.admin && state.writing && url.pathname === "/api/admin/runtime-update" && req.method === "GET") return send(200, { state: "OK", pullTarget: "ghcr.io/example/runtime:latest", activeImage: "ghcr.io/example/runtime@sha256:0123456789abcdef", imageId: "sha256:0123456789abcdef", digest: "ghcr.io/example/runtime@sha256:0123456789abcdef", createdAt: "2026-12-07T00:00:00Z", updateAvailable: false, latestDigest: "sha256:0123456789abcdef", latestCheckedAt: "2026-12-07T00:00:00Z", containers: { total: 2, running: 2, upToDate: 2, outdated: 0 }, tenants: { ready: 2, configuring: 0, failed: 0, unprovisioned: 0 } });
   if (state.admin && state.writing && url.pathname === "/api/admin/runtime-update" && req.method === "POST") return send(200, { pullTarget: "ghcr.io/example/runtime:latest", activeImage: "ghcr.io/example/runtime@sha256:0123456789abcdef", imageId: "sha256:0123456789abcdef", digest: "ghcr.io/example/runtime@sha256:0123456789abcdef", createdAt: "2026-12-07T00:00:00Z", updated: false, reverifying: 2 });
   if (state.admin && state.writing && url.pathname === "/api/admin/writing-rules") {
@@ -189,7 +188,6 @@ function api(req, res, url) {
     let raw = ""; req.on("data", (d) => (raw += d)); req.on("end", () => { Object.assign(state.models.current, JSON.parse(raw)); send(200, modelsView()); });
     return;
   }
-  if (state.admin && state.models && url.pathname === "/api/admin/media-models" && req.method === "PUT") { send(200, {}); return; }
   if (state.admin && url.pathname === "/api/admin/blog-posts" && req.method === "GET") {
     const f = url.searchParams.get("state");
     const items = state.posts.filter((p) => !f || p.state === f);
@@ -321,14 +319,15 @@ function api(req, res, url) {
   // ONLY=shots shows the model picker with a long catalogue, as in production.
   if (state.models && url.pathname === "/api/models") {
     const model = (i) => ({ id: `model-${String(i).padStart(2, "0")}-${["flash", "pro", "mini", "vision"][i % 4]}`, available: true, hidden: false, reasoning: i % 3 === 0, reasoningEfforts: i % 3 === 0 ? ["low", "high"] : [], modalities: { input: i % 4 === 3 ? ["text", "image"] : ["text"], output: ["text"] }, contextWindow: 128000, price: null });
-    return send(200, { source: "kenari", fetchedAt: "2026-10-28T08:00:00Z", stale: false, default: { provider: "custom", model: "model-00-flash" }, unsupported: {}, providers: [{ slug: "custom", name: "Kenari", available: true, models: Array.from({ length: 40 }, (_, i) => model(i)) }] });
+    return send(200, { source: "literouter", fetchedAt: "2026-10-28T08:00:00Z", stale: false, default: { provider: "custom", model: "model-00-flash" }, unsupported: {}, providers: [{ slug: "custom", name: "Kenari", available: true, models: Array.from({ length: 40 }, (_, i) => model(i)) }] });
   }
   // Settings → Memory & skills (#248): what the assistant remembers, with a long entry that must wrap.
   if (url.pathname === "/api/me/memory") return send(200, { partial: [], user: ["Prefers short answers in English, with code samples in Go.", "Lives in Jakarta (UTC+7); works on a self-hosted chat app called Antares and wants changes deployed and smoke-tested end to end without being asked each time.", "Dislikes yellow in UIs."], memory: ["Production is antares.investdx.biz.id; deploys are checked with the smoke test."] });
   // Settings → Usage with production-like figures: long chat titles and seven-digit token counts.
   if (url.pathname === "/api/me/usage") {
-    const t = (runs, input, output) => ({ runs, unreported: 0, unpriced: runs, input, output, cacheRead: 0, estimate: null });
-    return send(200, { days: 7, since: "2026-10-23", currency: "IDR", priceDate: "2026-10-23", total: t(37, 1267791, 34914), byModel: [{ model: "minimax-m3-1-flash", ...t(37, 1267791, 34914) }], byChat: [{ chatId: PLAIN, title: "Kemampuan yang Bisa Dibantu", deleted: false, ...t(5, 340000, 6743) }, { chatId: RICH, title: "Saran Game untuk Weekend", deleted: false, ...t(1, 38000, 1047) }, { chatId: "", title: "", deleted: true, ...t(29, 830000, 21168), unreported: 9 }], byDay: Array.from({ length: 7 }, (_, i) => ({ day: `2026-10-${23 + i}`, ...t(i * 2, 40000 * i * i, 1000 * i) })) });
+    const t = (runs, input, output, cacheRead = 0, estimate = 0) => ({ runs, calls: runs, unreported: 0, unpriced: 0, input, output, cacheRead, estimate, minimum: false });
+    const c = (runs, input, output, cacheRead = 0, unreported = 0) => ({ runs, unreported, input, output, cacheRead });
+    return send(200, { days: 7, since: "2026-10-23", currency: "IDR", costsAvailable: true, costSince: "2026-10-23", total: t(37, 1267791, 34914, 12000, 5500), byModel: [{ model: "minimax-m3-1-flash", ...t(37, 1267791, 34914, 12000, 5500) }], byChat: [{ chatId: PLAIN, title: "Kemampuan yang Bisa Dibantu", deleted: false, ...c(5, 340000, 6743, 100) }, { chatId: RICH, title: "Saran Game untuk Weekend", deleted: false, ...c(1, 38000, 1047, 10) }, { chatId: "", title: "", deleted: true, ...c(29, 830000, 21168, 50, 9) }], byDay: Array.from({ length: 7 }, (_, i) => ({ day: `2026-10-${23 + i}`, ...t(i * 2, 40000 * i * i, 1000 * i, 100 * i, 100 * i) })) });
   }
   if (url.pathname === "/api/me/templates") return send(200, { templates: [] });
   if (url.pathname === "/api/blog/capabilities") return send(200, { writing: true, check: state.blogCheck === true, webSearch: state.blogCheck === true });
@@ -341,7 +340,7 @@ function api(req, res, url) {
   const cm = /^\/api\/chats\/([0-9a-f]{32})$/.exec(url.pathname);
   if (cm && req.method === "GET") return send(200, { id: cm[1], title: "", createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z", activeRunId: "" });
   if (/^\/api\/chats\/[0-9a-f]{32}\/queue$/.test(url.pathname)) return send(200, { items: [], paused: "" });
-  if (/^\/api\/chats\/[0-9a-f]{32}\/usage$/.test(url.pathname)) return send(200, { runs: { finished: 0, reported: 0 }, cost: { amount: null }, context: { windowTokens: null }, budget: state.budgetReached ? { limitTokens: 10000, usedTokens: 20000, enforced: true, reached: true, basis: "" } : { limitTokens: null, usedTokens: null, enforced: false, reached: false, basis: "" }, tokens: state.budgetReached ? { input: 1, output: 1, total: 2 } : null, turns: [], turnsTruncated: false });
+  if (/^\/api\/chats\/[0-9a-f]{32}\/usage$/.test(url.pathname)) return send(200, { runs: { finished: 0, reported: 0 }, context: { windowTokens: null }, budget: state.budgetReached ? { limitTokens: 10000, usedTokens: 20000, enforced: true, reached: true, basis: "" } : { limitTokens: null, usedTokens: null, enforced: false, reached: false, basis: "" }, tokens: state.budgetReached ? { input: 1, output: 1, total: 2 } : null, turns: [], turnsTruncated: false });
   // Images on, as on the owner's account, so the composer is laid out with Attach image and Take photo.
   if (/^\/api\/chats\/[0-9a-f]{32}\/input$/.test(url.pathname)) return send(200, { image: { available: true, reason: null, model: "mock-vision", maxImages: 4, maxTotalBytes: 6291456 } });
   return send(404, { error: { code: "NOT_FOUND", message: "x", requestId: "r" } });
@@ -1387,19 +1386,17 @@ async function shareSettings(browser) {
 await new Promise((r) => server.listen(0, "127.0.0.1", r));
 base = `http://127.0.0.1:${server.address().port}`;
 const freshModels = () => ({
-  current: { chat: "", summary: "gpt-oss-20b", blog_assistant: "kimi-k2", image: "", video: "" },
+  current: { chat: "", summary: "gpt-oss-20b", blog_assistant: "kimi-k2" },
   rows: [
     { id: "deepseek-v3.2", name: "deepseek-v3.2", on: true, purposes: ["chat", "summary", "blog_assistant"], defaultFor: [], usage: { calls: 812, tokens: 9400000 } },
     { id: "gpt-oss-20b", name: "gpt-oss-20b", on: true, purposes: ["chat", "summary", "blog_assistant"], defaultFor: ["summary"], usage: null },
     { id: "glm-4.6", name: "glm-4.6", on: false, purposes: ["chat", "summary", "blog_assistant"], defaultFor: [], usage: { calls: 96, tokens: 1100000 } },
-    { id: "agnes-image-2-5-flash:free", name: "agnes-image-2-5-flash:free", on: true, purposes: ["image"], defaultFor: ["image"], usage: null },
-    { id: "veo-3.1-lite", name: "veo-3.1-lite", on: true, purposes: ["video"], defaultFor: ["video"], usage: null },
   ],
 });
 function modelsView() {
   const m = state.models;
   const st = (p) => ({ current: m.current[p], effective: m.current[p] === "kimi-k2" ? "" : m.current[p], warning: m.current[p] === "kimi-k2" ? "not_listed" : "" });
-  return { catalogue: "ok", models: m.rows, purposes: { chat: st("chat"), summary: st("summary"), blog_assistant: st("blog_assistant"), image: st("image"), video: st("video") } };
+  return { catalogue: "ok", models: m.rows, purposes: { chat: st("chat"), summary: st("summary"), blog_assistant: st("blog_assistant") } };
 }
 // ONLY=admin-a11y: the new admin and author screens for keyboard and screen-reader users (spec 004, T044), on a phone and a desktop: every control has
 // a name, every touch target on a phone is at least 44 px, a switch works from the keyboard and keeps focus when the screen reloads, focus lands somewhere
@@ -1476,7 +1473,7 @@ async function adminModels(browser) {
       await page.waitForSelector(".purpose-row", { timeout: 8000 }).catch(() => {});
       const m = await page.evaluate(() => ({ purposes: document.querySelectorAll(".purpose-row").length, switches: document.querySelectorAll("input.switch").length, warn: document.querySelectorAll(".purpose-note.warn").length, nav: [...document.querySelectorAll(".admin-nav a")].filter((a) => { const r = document.createRange(); r.selectNodeContents(a); return new Set([...r.getClientRects()].map((b) => Math.round(b.top))).size > 1; }).length }));
       let f = await fits(page, w);
-      check(`admin models, ${label} ${scheme}: five purposes, a switch per model, the warning for the dropped default, nav intact, the page fits`, m.purposes === 5 && m.switches === 5 && m.warn === 1 && m.nav === 0 && f.widened <= 0 && f.overflowX <= 0, JSON.stringify({ ...m, ...f }));
+      check(`admin models, ${label} ${scheme}: three purposes, a switch per model, the warning for the dropped default, nav intact, the page fits`, m.purposes === 3 && m.switches === 3 && m.warn === 1 && m.nav === 0 && f.widened <= 0 && f.overflowX <= 0, JSON.stringify({ ...m, ...f }));
       check(`admin models, ${label} ${scheme}: no control draws over another`, (await overlaps(page)).length === 0, JSON.stringify(await overlaps(page)));
       await page.screenshot({ path: path.join(outDir, `admin-models-${label}-${scheme}.png`), fullPage: true });
       await page.getByLabel("gpt-oss-20b for everyone").click();

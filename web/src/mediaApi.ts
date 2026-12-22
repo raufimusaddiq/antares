@@ -1,7 +1,7 @@
 // The browser's side of image input and media preview (PRD §27.3 MEDIA-EXT, issue #101).
 // It sends cookies, the user's own file bytes and asset ids the server issued to that user:
 // never a profile, model, route, key or session id. Whether an image may be sent at all is the
-// server's answer (GET /api/chats/{id}/input, from the Kenari catalogue), never a guess here.
+// server's answer (GET /api/chats/{id}/input, from the model list), never a guess here.
 
 import { describeCode, type ApiResult } from "./chatApi";
 

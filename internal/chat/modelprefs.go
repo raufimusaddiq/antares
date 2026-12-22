@@ -16,7 +16,7 @@ import (
 // Per-chat settings and own model visibility (PRD §29.1, LLM-ACC-002/003, issue #115).
 
 // GET /api/chats/{chatId}/settings — what this chat saved, and what is not offered. No Hermes
-// request is made: it reads the owner's row and Kenari's catalogue.
+// request is made: it reads the owner's row and the model list.
 func (s *Service) getChatSettings(w http.ResponseWriter, r *http.Request) {
 	uid, _ := user(r)
 	chatID, ok := pathID(r, "chatId")
@@ -49,7 +49,7 @@ func (s *Service) getChatSettings(w http.ResponseWriter, r *http.Request) {
 }
 
 // savedChoiceState says whether the model a chat saved can still be run: AVAILABLE, BLOCKED (admin
-// policy), NOT_LISTED (Kenari no longer offers it), or UNKNOWN (the catalogue cannot be read).
+// policy), NOT_LISTED (the model list no longer offers it), or UNKNOWN (the catalogue cannot be read).
 // A saved model is never swapped for another: BLOCKED and NOT_LISTED refuse the send.
 func (s *Service) savedChoiceState(r *http.Request, model string) (string, kenari.Model) {
 	blocked, err := store.BlockedModels(r.Context(), s.db)
@@ -85,7 +85,7 @@ func (s *Service) effectiveDefault(ctx context.Context, b nouride.Binding) (prov
 
 var errNoDefault = errors.New("chat: the assistant did not report a default model")
 
-// adminChatDefault is the model the administrator chose for chats that have no model of their own, when it can run now: Kenari
+// adminChatDefault is the model the administrator chose for chats that have no model of their own, when it can run now: LiteRouter
 // lists it for chat, it has not been sunset, it is switched on, and the assistant has a working provider for it. Otherwise ok
 // is false and the chat runs on the profile default, as it did before an administrator chose one (the Models screen shows the
 // warning). A chat with its own saved model never comes here.

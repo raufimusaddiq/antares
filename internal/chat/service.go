@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/raufimusaddiq/antares/internal/kenari"
+	"github.com/raufimusaddiq/antares/internal/literouter"
 	"github.com/raufimusaddiq/antares/internal/nouride"
 	"github.com/raufimusaddiq/antares/internal/secrets"
 	"github.com/raufimusaddiq/antares/internal/store"
@@ -44,8 +45,8 @@ type Options struct {
 	Heartbeat time.Duration
 	// RunStall bounds the silence of a running chat run (defaultRunStall when zero).
 	RunStall time.Duration
-	// Kenari is the model catalogue image input is checked against. Nil means image input is
-	// reported unavailable (CATALOGUE_NOT_CONFIGURED), never assumed.
+	// The model list (internal/kenari) is what image input is checked against. Nil means image
+	// input is reported unavailable (CATALOGUE_NOT_CONFIGURED), never assumed.
 	Kenari *kenari.Catalogue
 	// Notifier, if set, is told when a run reaches a terminal status (UXP-002).
 	Notifier Notifier
@@ -59,6 +60,10 @@ type Options struct {
 	Titler Titler
 	// Summarizer, if set, writes the summary on a shared picture (summary.go). Nil: no summary, the picture is the answer.
 	Summarizer Summarizer
+	// Gateway reads LiteRouter usage for spending limits and the usage dashboard. Nil means costs cannot be read.
+	Gateway *literouter.Client
+	// IDRPerUSD converts gateway USD costs to rupiah estimates. Positive; zero uses 18000.
+	IDRPerUSD float64
 }
 
 // MediaSource reads a generated media file from the caller's tenant bucket on media-mcp.
@@ -84,6 +89,8 @@ type Service struct {
 	stall     time.Duration
 	notifier  Notifier
 	kenari    *kenari.Catalogue
+	gateway   *literouter.Client
+	idrPerUSD float64
 
 	// queueConflictHook, when set by a test, runs after a queued message was refused for a busy chat and
 	// before its claim is released (queue.go), to place the run's end inside that window.
@@ -132,8 +139,11 @@ func New(o Options) (*Service, error) {
 	if o.Heartbeat <= 0 {
 		o.Heartbeat = 15 * time.Second
 	}
+	if !(o.IDRPerUSD > 0) {
+		o.IDRPerUSD = defaultIDRPerUSD
+	}
 	ctx, cancel := context.WithCancel(context.Background())
-	s := &Service{db: o.DB, box: o.Box, hx: o.Nouride, now: o.Now, backoff: o.Backoff, heartbeat: o.Heartbeat, stall: o.RunStall, notifier: o.Notifier, kenari: o.Kenari, jobs: o.Jobs, media: o.Media, titler: o.Titler, summarizer: o.Summarizer,
+	s := &Service{db: o.DB, box: o.Box, hx: o.Nouride, now: o.Now, backoff: o.Backoff, heartbeat: o.Heartbeat, stall: o.RunStall, notifier: o.Notifier, kenari: o.Kenari, gateway: o.Gateway, idrPerUSD: o.IDRPerUSD, jobs: o.Jobs, media: o.Media, titler: o.Titler, summarizer: o.Summarizer,
 		base: ctx, stop: cancel, live: map[string]*liveRun{}}
 	s.wg.Add(1)
 	go s.jobShutdownLoop()
@@ -566,11 +576,11 @@ func (s *Service) stopUpstream(userID, hid string) bool {
 	return true
 }
 
-// Cancel ends the user's run. It is recorded CANCELLED first (so no later
-// upstream event can turn it into anything else), the worker's upstream
-// connection is closed, and Hermes is asked to stop. upstreamStopped says
-// whether that last request was accepted; a false means the run may keep
-// running on Hermes' side and the user is told so.
+// Cancel ends the user's run. The worker's upstream connection is closed and Nouride is asked to stop; only a stop
+// Nouride accepted (or an answer without a stopped count, as older Nouride sends) is recorded CANCELLED. When Nouride
+// answers stopped: 0, the run's real state is read once: a finished run is shown as it finished (its reply included),
+// while one still running stays CANCELLED and upstreamStopped is false so the user is told it may still be working.
+// upstreamStopped is true when Nouride stopped it or it is no longer running there.
 func (s *Service) Cancel(ctx context.Context, userID, runID string) (run store.Run, upstreamStopped bool, err error) {
 	run, err = store.GetRun(ctx, s.db, userID, runID)
 	if err != nil {
@@ -578,6 +588,65 @@ func (s *Service) Cancel(ctx context.Context, userID, runID string) (run store.R
 	}
 	if store.RunTerminal(run.Status) {
 		return run, false, nil
+	}
+	ctx = context.WithoutCancel(ctx) // the stream is closed below, so the outcome must be recorded even if the browser leaves
+	// A stop is not "go on", even when the run turns out to have finished: hold the queue before anything can move it.
+	if err := store.PauseQueueIfWaiting(ctx, s.db, userID, run.ChatID, store.RunCancelled); err != nil {
+		log.Printf("chat: run %s: could not pause its chat's queue: %v", runID, err)
+	}
+	l := s.liveFor(runID)
+	if l != nil {
+		if stop := l.markCancelled(); stop != nil {
+			stop() // closes the upstream stream
+		}
+	}
+	var probed *nouride.RunStatus
+	asked := false
+	if run.HermesRunID != "" {
+		sctx, scancel := context.WithTimeout(context.WithoutCancel(s.base), 15*time.Second)
+		b, _, gerr := s.gate(sctx, userID)
+		if gerr != nil {
+			scancel()
+			log.Printf("chat: upstream stop failed: %s", nouride.CodeOf(gerr))
+			upstreamStopped = false
+		} else {
+			outcome, serr := s.hx.StopRunOutcome(sctx, b, run.HermesRunID)
+			scancel()
+			switch {
+			case serr != nil:
+				log.Printf("chat: upstream stop failed: %s", nouride.CodeOf(serr))
+				upstreamStopped = false
+			case outcome.Reported && outcome.Stopped <= 0:
+				// Nothing was stopped: read the run's real state once rather than guess.
+				asked = true
+				if st, rerr := s.reconcile(ctx, userID, run.HermesRunID); rerr == nil {
+					probed = &st
+					s.recordUsage(userID, runID, st.Usage)
+					upstreamStopped = st.Terminal()
+				} else {
+					upstreamStopped = false
+				}
+			default:
+				upstreamStopped = true
+			}
+		}
+		if !asked {
+			// What the run spent before it stopped still counts against the budget:
+			// read Nouride's usage once. Nothing reported records nothing.
+			if st, rerr := s.reconcile(ctx, userID, run.HermesRunID); rerr == nil {
+				s.recordUsage(userID, runID, st.Usage)
+			}
+		}
+	} else {
+		upstreamStopped = true // never reached Nouride as far as we recorded; runNew stops it if it did
+	}
+	if probed != nil && probed.Terminal() {
+		if l == nil {
+			l = newLive(runID, userID, run.ChatID)
+		}
+		s.finishFromUpstream(l, *probed)
+		run, err = store.GetRun(ctx, s.db, userID, runID)
+		return run, upstreamStopped, err
 	}
 	moved, err := store.MoveRun(ctx, s.db, userID, runID, store.RunSources(store.RunCancelled), store.RunCancelled, "", "", s.now())
 	if err != nil {
@@ -592,22 +661,6 @@ func (s *Service) Cancel(ctx context.Context, userID, runID string) (run store.R
 	}
 	if err := store.PauseQueueIfWaiting(ctx, s.db, userID, run.ChatID, store.RunCancelled); err != nil { // a stop is not "go on"
 		log.Printf("chat: run %s: could not pause its chat's queue: %v", runID, err)
-	}
-	l := s.liveFor(runID)
-	if l != nil {
-		if stop := l.markCancelled(); stop != nil {
-			stop() // closes the upstream stream
-		}
-	}
-	if run.HermesRunID != "" {
-		upstreamStopped = s.stopUpstream(userID, run.HermesRunID)
-		// What the run spent before it stopped still counts against the budget:
-		// read Hermes' usage once. Nothing reported records nothing.
-		if st, rerr := s.reconcile(ctx, userID, run.HermesRunID); rerr == nil {
-			s.recordUsage(userID, runID, st.Usage)
-		}
-	} else {
-		upstreamStopped = true // never reached Hermes as far as we recorded; runNew stops it if it did
 	}
 	if run, err = store.GetRun(ctx, s.db, userID, runID); err != nil {
 		return store.Run{}, false, err
@@ -637,6 +690,9 @@ func (s *Service) Steer(ctx context.Context, userID, runID, text string) error {
 	}
 	b, _, err := s.gate(ctx, userID)
 	if err != nil {
+		return err
+	}
+	if err := s.hardLimitRefusal(ctx, userID); err != nil {
 		return err
 	}
 	if err := s.hx.SteerRun(ctx, b, run.HermesRunID, text); err != nil {

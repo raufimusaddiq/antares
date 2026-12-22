@@ -274,11 +274,20 @@ func TestProvisionRotateStopAndDeprovisionLifecycle(t *testing.T) {
 		if (rel == "config.toml" || rel == "agents/assistant/config.toml" || rel == "agents/blog-check/config.toml") && !strings.Contains(txt, "max_tokens = 0\n") {
 			t.Fatalf("%s missing max_tokens = 0", rel)
 		}
-		if rel == "agents/assistant/config.toml" && !strings.Contains(txt, `"memory_search"`) {
-			t.Fatalf("assistant config missing memory_search: %s", txt)
+		if rel == "agents/assistant/config.toml" {
+			for _, want := range []string{`"memory"`, `"memory_write"`, `"person"`} {
+				if !strings.Contains(txt, want) {
+					t.Fatalf("assistant config missing %s: %s", want, txt)
+				}
+			}
+			for _, old := range []string{"memory_read", "memory_search", "person_record", "person_notes"} {
+				if strings.Contains(txt, old) {
+					t.Fatalf("assistant config still writes %s: %s", old, txt)
+				}
+			}
 		}
 		if rel == "agents/blog-check/config.toml" {
-			if !strings.Contains(txt, `enabled = ["web_search", "web_fetch"]`) || strings.Contains(txt, `"memory_read"`) {
+			if !strings.Contains(txt, `enabled = ["web_search", "web_fetch"]`) || strings.Contains(txt, `"memory"`) || strings.Contains(txt, `"person"`) {
 				t.Fatalf("blog-check tools unexpected: %s", txt)
 			}
 		}
@@ -396,7 +405,7 @@ func TestRefusesUnmanagedContainer(t *testing.T) {
 }
 
 func TestSkillsOnlyPolicyAndProvisionerHardening(t *testing.T) {
-	// 1. Granting only "skills" enables no built-in tools (never leaks memory_read).
+	// 1. Granting only "skills" enables no built-in tools (never leaks memory or person).
 	pol, err := ResolvePolicy([]string{"skills"})
 	if err != nil {
 		t.Fatalf("ResolvePolicy(skills): %v", err)
@@ -407,7 +416,7 @@ func TestSkillsOnlyPolicyAndProvisionerHardening(t *testing.T) {
 	fr := newFakeRunner()
 	srv, tenantsDir := newTestServer(t, fr, "")
 	agentTOML := string((&Manager{cfg: Config{DefaultModel: "gpt-oss-20b"}}).renderAgentConfig(pol))
-	if !strings.Contains(agentTOML, `enabled = ["ask_agent", "attachment_read", "mission", "work", "persona", "skill_root"]`) || strings.Contains(agentTOML, "memory_read") {
+	if !strings.Contains(agentTOML, `enabled = ["ask_agent", "attachment_read", "mission", "work", "persona", "skill_root"]`) || strings.Contains(agentTOML, `"memory"`) || strings.Contains(agentTOML, `"person"`) {
 		t.Fatalf("skills-only agent config unexpected:\n%s", agentTOML)
 	}
 
@@ -511,6 +520,8 @@ func TestDaemonConfigTiersAndFallbacks(t *testing.T) {
 	toml := string(mgr.renderDaemonConfig("u_alice001", pol))
 	for _, want := range []string{
 		`small_model = "hy4-flash"`,
+		`[llm.context]`,
+		`summary_model = "small"`,
 		`high_model = "kn/muse-ember-1-0:max"`,
 		`fallbacks = [{ provider = "kenari", model = "hy4-flash" }, { provider = "kenari", model = "glm-5-3-flash" }]`,
 		`identify = true`,
@@ -520,6 +531,16 @@ func TestDaemonConfigTiersAndFallbacks(t *testing.T) {
 		if !strings.Contains(toml, want) {
 			t.Fatalf("renderDaemonConfig missing %s:\n%s", want, toml)
 		}
+	}
+
+	noSmall := cfg
+	noSmall.SmallModel = ""
+	mgrNoSmall, err := NewManager(noSmall, fr, nil)
+	if err != nil {
+		t.Fatalf("NewManager without small model: %v", err)
+	}
+	if toml := string(mgrNoSmall.renderDaemonConfig("u_alice001", pol)); strings.Contains(toml, "[llm.context]") || strings.Contains(toml, "summary_model") {
+		t.Fatalf("summary_model set without a small model:\n%s", toml)
 	}
 
 	bad := cfg
@@ -989,7 +1010,7 @@ func TestRotateUpgradeFallbackRestoresDBAndStartsOld(t *testing.T) {
 		t.Fatalf("start image sequence=%v want [%s %s]", starts, DefaultNourideImage, "sha256:old111")
 	}
 	cfgRaw, err := os.ReadFile(cfgPath)
-	if err != nil || !strings.Contains(string(cfgRaw), "memory_search") {
+	if err != nil || !strings.Contains(string(cfgRaw), "memory_write") {
 		t.Fatalf("fallback did not re-seed old tool config: err=%v config=%s", err, string(cfgRaw))
 	}
 	tokRaw, _ := os.ReadFile(filepath.Join(tenantsDir, slug, "data", ".control-token"))
@@ -1588,6 +1609,11 @@ func TestPreflightNeedsEveryGrantedTool(t *testing.T) {
 	good := validPreflightJSON()
 	if err := validatePreflightOutput([]byte(good)); err != nil {
 		t.Fatalf("valid output rejected: %v", err)
+	}
+	legacy := strings.Replace(good, `"memory",`, `"memory_read",`, 1)
+	legacy = strings.Replace(legacy, `"person",`, `"person_record",`, 1)
+	if err := validatePreflightOutput([]byte(legacy)); err != nil {
+		t.Fatalf("legacy output rejected: %v", err)
 	}
 	for _, drop := range []string{`"memory",`, `"grep",`} {
 		if err := validatePreflightOutput([]byte(strings.Replace(good, drop, "", 1))); err == nil {

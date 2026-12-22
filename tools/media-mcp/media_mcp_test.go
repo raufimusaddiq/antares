@@ -40,14 +40,31 @@ type harness struct {
 	ts      *httptest.Server
 }
 
+// withModelList answers GET /models for a test that says nothing about it, so each kind has one priced model.
+func withModelList(upstream http.Handler) http.Handler {
+	mux, ok := upstream.(*http.ServeMux)
+	if !ok {
+		return upstream
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, pattern := mux.Handler(r); pattern == "" && r.URL.Path == "/models" {
+			_, _ = w.Write([]byte(testModelList))
+			return
+		}
+		mux.ServeHTTP(w, r)
+	})
+}
+
+const testModelList = `{"data":[{"id":"test-image","endpoints":["images"],"modalities":{"input":["text"]},"pricing":{"free":true}},{"id":"test-video","endpoints":["videos"],"modalities":{"input":["text"]},"pricing":{"free":true}}]}`
+
 func newHarness(t *testing.T, upstream http.Handler) *harness {
 	t.Helper()
 	dir := t.TempDir()
-	store, err := NewStore(dir, "", "")
+	store, err := NewStore(dir)
 	if err != nil {
 		t.Fatalf("NewStore: %v", err)
 	}
-	up := httptest.NewServer(upstream)
+	up := httptest.NewServer(withModelList(upstream))
 	t.Cleanup(up.Close)
 
 	kenari, err := NewKenariClient(up.URL, testUpstreamKey, KenariOptions{
@@ -98,8 +115,6 @@ func TestTokensAndCrossSurfaceAuth(t *testing.T) {
 		{"health public", http.MethodGet, "/healthz", "", http.StatusOK},
 		{"mcp missing auth", http.MethodPost, "/mcp", "", http.StatusUnauthorized},
 		{"mcp internal token refused", http.MethodPost, "/mcp", string(testInternalToken), http.StatusUnauthorized},
-		{"internal models missing auth", http.MethodGet, "/internal/config/models", "", http.StatusUnauthorized},
-		{"internal models tenant token refused", http.MethodGet, "/internal/config/models", tokAlice, http.StatusUnauthorized},
 		{"internal media tenant token refused", http.MethodGet, "/internal/media/u_alice001/00000000000000000000000000000000.png", tokAlice, http.StatusUnauthorized},
 	}
 	for _, tc := range cases {
@@ -240,7 +255,8 @@ func TestImageAndVideoGenerationAndTenantIsolation(t *testing.T) {
 	up.HandleFunc("GET /models", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{
 			"data": []map[string]any{
-				{"id": "veo-3.1-lite", "video_durations": []int{4, 8}, "video_resolutions": []string{"360p", "720p"}},
+				{"id": "test-image", "endpoints": []string{"images"}, "modalities": map[string]any{"input": []string{"text"}}, "pricing": map[string]any{"free": true}},
+				{"id": "test-video", "endpoints": []string{"videos"}, "modalities": map[string]any{"input": []string{"text"}}, "pricing": map[string]any{"free": true}, "video_durations": []int{4, 8}, "video_resolutions": []string{"360p", "720p"}},
 			},
 		})
 	})
@@ -435,41 +451,5 @@ func TestImageAndVideoGenerationAndTenantIsolation(t *testing.T) {
 	}
 	if _, err := os.Stat(bobDir); err != nil {
 		t.Fatalf("bob dir affected: %v", err)
-	}
-}
-
-func TestModelsConfigPersistence(t *testing.T) {
-	h := newHarness(t, http.NotFoundHandler())
-
-	body := `{"imageModel":"custom/img-v2","videoModel":"custom/vid-v3"}`
-	req, _ := http.NewRequest(http.MethodPut, h.ts.URL+"/internal/config/models", strings.NewReader(body))
-	req.Header.Set("Authorization", "Bearer "+string(testInternalToken))
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("PUT models status=%d", resp.StatusCode)
-	}
-
-	// Reload Store from same directory to verify persistence.
-	reloaded, err := NewStore(h.dataDir, "", "")
-	if err != nil {
-		t.Fatalf("reload NewStore: %v", err)
-	}
-	cfg, eff := reloaded.Models()
-	if cfg.ImageModel != "custom/img-v2" || eff.VideoModel != "custom/vid-v3" {
-		t.Fatalf("unexpected persisted models: cfg=%+v eff=%+v", cfg, eff)
-	}
-
-	// Invalid model ID rejected
-	badReq, _ := http.NewRequest(http.MethodPut, h.ts.URL+"/internal/config/models", strings.NewReader(`{"imageModel":"../bad","videoModel":""}`))
-	badReq.Header.Set("Authorization", "Bearer "+string(testInternalToken))
-	badResp, _ := http.DefaultClient.Do(badReq)
-	badResp.Body.Close()
-	if badResp.StatusCode != http.StatusBadRequest {
-		t.Fatalf("invalid model status=%d want 400", badResp.StatusCode)
 	}
 }

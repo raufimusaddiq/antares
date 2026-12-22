@@ -307,19 +307,18 @@ describe("api client", () => {
 });
 
 describe("usage text", () => {
-  const base = { tokens: { input: 1000, output: 200, cacheRead: 400, cacheWrite: 0, total: 1200 }, finishedRuns: 2, reportedRuns: 1, costIDR: 3.4, unpricedRuns: 0, unknownModelRuns: 0, turns: [] as { runId: string; status: string; tokens: { input: number; output: number; total: number } | null }[], turnsTruncated: false, priceListDate: "2026-10-23", windowTokens: 1000000, carriedTokens: null as number | null, spending: null, budget: { limit: 2000000 as number | null, used: 1200 as number | null, enforced: true, reached: false, basis: "" } };
+  const base = { tokens: { input: 1000, output: 200, cacheRead: 400, cacheWrite: 0, total: 1200 }, finishedRuns: 2, reportedRuns: 1, turns: [] as { runId: string; status: string; tokens: { input: number; output: number; total: number } | null }[], turnsTruncated: false, windowTokens: 1000000, carriedTokens: null as number | null, spending: null, budget: { limit: 2000000 as number | null, used: 1200 as number | null, enforced: true, reached: false, basis: "" } };
 
-  it("labels cost as an estimate with its price date, and shows unknowns as a dash", () => {
+  it("shows tokens, context and budget without a cost line or price list date", () => {
     const t = describeUsage(base).join("\n");
-    expect(t).toContain("Estimated cost: about Rp 3");
-    expect(t).toContain("23 Oct 2026");
+    expect(t).not.toContain("Estimated cost");
+    expect(t).not.toContain("price list");
     expect(t).toContain("Context in use now: —");
     expect(t).toContain("Model context window: 1.000.000 tokens");
     expect(t).toContain("Used in this chat, all replies (all time): 1.200 tokens");
     expect(t).not.toMatch(/\d+%/);
     expect(t).toContain("1 finished reply reported no usage and is not counted");
-    expect(describeUsage({ ...base, unpricedRuns: 2 }).join("\n")).toContain("2 replies were from a model with no known price");
-    expect(describeUsage({ ...base, tokens: null, costIDR: null }).join("\n")).toContain("Used in this chat, all replies (all time): — (none reported)");
+    expect(describeUsage({ ...base, tokens: null }).join("\n")).toContain("Used in this chat, all replies (all time): — (none reported)");
   });
 
   it("keeps an unknown occupancy unknown: a stray number without REPORTED is not read, and nothing becomes 0% (#165)", () => {
@@ -344,14 +343,15 @@ describe("usage text", () => {
     expect(describeGlance(base)).not.toMatch(/0%/);
   });
 
-  it("spending: estimates in rupiah, unknown never zero, warnings never block, the hard limit says it does (#152)", () => {
-    const sp = parseSpending({ currency: "IDR", day: { spent: 5500, unpricedRuns: 1 }, month: { spent: null, unpricedRuns: 2 }, dailySoft: 1000, monthlySoft: null, dailyHard: 5500, warnings: ["daily"], hardReached: true })!;
+  it("spending: rupiah estimates, minimum when unpriced, unavailable never zero, warnings never block (#152)", () => {
+    const sp = parseSpending({ currency: "IDR", costsAvailable: true, day: { spent: 5500, unpricedRuns: 1, minimum: true }, month: { spent: null, unpricedRuns: 2 }, dailySoft: 1000, monthlySoft: null, dailyHard: 5500, warnings: ["daily"], hardReached: true })!;
     const t = describeSpending(sp).join("\n");
-    expect(t).toContain("Estimated spend today (UTC): about Rp 5.500, plus 1 reply with no known price (not counted)");
-    expect(t).toContain("Estimated spend this month: — (no priced reply)");
+    expect(t).toContain("Estimated spend today (UTC): about Rp 5.500; minimum (1 call has no known price and is not counted)");
+    expect(t).toContain("Estimated spend this month: — (unknown)");
     expect(t).toContain("Daily warning at Rp 1.000: reached (a warning only; messages still go through)");
     expect(t).toContain("Daily spending limit of Rp 5.500 reached: new messages are refused");
     expect(t).not.toMatch(/Rp 0\b/);
+    expect(describeSpending({ ...sp, costsAvailable: false }).join("\n")).toContain("unavailable (costs can't be read right now)");
     expect(describeGlance({ ...base, spending: sp })).toBe("Daily spending limit reached");
     expect(describeGlance({ ...base, spending: { ...sp, hardReached: false, warnings: ["daily", "monthly"] } })).toBe("Spending warning: daily and monthly limit reached");
     expect(describeSpending({ ...sp, dailySoft: null, monthlySoft: null, dailyHard: null, warnings: [], hardReached: false }).join("\n")).toContain("No spending limits set");
@@ -402,8 +402,7 @@ describe("usage text", () => {
     for (const bad of ["abc", "5.5", "-20000", "9999", "1000000001", "1e5", "NaN", "0x10000"]) expect(parseLimitInput(bad)).toBeUndefined();
   });
 
-  it("says no cost is estimated for polled replies, and lists each reply", () => {
-    expect(describeUsage({ ...base, unpricedRuns: 1, unknownModelRuns: 1, costIDR: null }).join("\n")).toContain("did not report which model answered");
+  it("lists each reply without a cost line", () => {
     const turns = [{ runId: "a", status: "COMPLETED", tokens: { input: 5, output: 1, total: 6 } }, { runId: "b", status: "COMPLETED", tokens: null }];
     expect(describeTurns({ ...base, turns })).toEqual(["Reply 1: 6 tokens (5 in, 1 out)", "Reply 2: — (no usage reported)"]);
   });

@@ -3,15 +3,13 @@
 
 import { call, type AdminResult } from "./adminApi";
 
-export type Purpose = "chat" | "summary" | "blog_assistant" | "image" | "video";
-export const PURPOSES: readonly Purpose[] = ["chat", "summary", "blog_assistant", "image", "video"];
+export type Purpose = "chat" | "summary" | "blog_assistant";
+export const PURPOSES: readonly Purpose[] = ["chat", "summary", "blog_assistant"];
 
 export const PURPOSE_COPY: Record<Purpose, { label: string; hint: string }> = {
   chat: { label: "Chat", hint: "Every new chat, and chats where the person has not chosen a model." },
   summary: { label: "Summaries and titles", hint: "Sidebar titles and shared-picture summaries." },
   blog_assistant: { label: "Blog assistant", hint: "The post check an author runs before publishing." },
-  image: { label: "Images", hint: "Pictures the assistant makes." },
-  video: { label: "Videos", hint: "Videos the assistant makes. Billed by the second." },
 };
 
 export interface ModelRow {
@@ -80,5 +78,3 @@ export const setBlocked = (blocked: string[]): Promise<AdminResult<string[]>> =>
 
 /** Save defaults for chat, summaries and titles, and the blog assistant ("" = the service default); a purpose left out is unchanged. */
 export const setDefaults = (d: Partial<Record<"chat" | "summary" | "blog_assistant", string>>) => call("PUT", "/api/admin/model-defaults", parseModels, d);
-/** Save the image and video defaults (both are always sent, as the server requires; "" = the plugin's own). */
-export const setMedia = (image: string, video: string) => call("PUT", "/api/admin/media-models", () => true as const, { image, video });

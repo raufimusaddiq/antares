@@ -216,6 +216,13 @@ func classifyUpstream(status int, raw []byte) *mediaError {
 	}
 }
 
+func classifyJobUpstream(status int, raw []byte) *mediaError {
+	if status == http.StatusNotFound {
+		return &mediaError{code: reasonUnknown, msg: "The video is no longer available from the provider, which may still have charged for it."}
+	}
+	return classifyUpstream(status, raw)
+}
+
 // classifyJobFailure reads the documented failure_code first; failure_reason is free text, usually Indonesian.
 func classifyJobFailure(status, failureCode, reason string) *mediaError {
 	switch failureCode {
@@ -340,7 +347,7 @@ func endedEarly(ctx context.Context, lateMsg string) *mediaError {
 
 func (k *KenariClient) release() { <-k.sem }
 
-func (k *KenariClient) sleep(ctx context.Context, attempt int) error {
+func (k *KenariClient) sleep(ctx context.Context, attempt int, lateMsg string) error {
 	d := k.retryBackoff * time.Duration(attempt)
 	if d > maxRetryBackoff {
 		d = maxRetryBackoff
@@ -349,7 +356,7 @@ func (k *KenariClient) sleep(ctx context.Context, attempt int) error {
 	defer t.Stop()
 	select {
 	case <-ctx.Done():
-		return endedEarly(ctx, "")
+		return endedEarly(ctx, lateMsg)
 	case <-t.C:
 		return nil
 	}
@@ -435,6 +442,7 @@ func createOutcomeCounts(status int, err error) bool {
 
 // jobHooks tie a job to the tenant's limits. Any of them may be nil.
 type jobHooks struct {
+	Picked    func(model string)
 	MustPrice bool                               // a rupiah limit is set, so a video whose cost is unknown must not start
 	Reserve   func(cost int64, known bool) error // before the provider is called; an error stops the job
 	Accepted  func()                             // the provider took the job
@@ -446,6 +454,12 @@ func (h jobHooks) reserve(cost int64, known bool) error {
 		return nil
 	}
 	return h.Reserve(cost, known)
+}
+
+func (h jobHooks) picked(model string) {
+	if h.Picked != nil {
+		h.Picked(model)
+	}
 }
 
 func (h jobHooks) accepted() {
@@ -460,15 +474,9 @@ func (h jobHooks) refunded() {
 	}
 }
 
-// GenerateImage calls Kenari POST /images/generations and returns raw image bytes.
-func (k *KenariClient) GenerateImage(ctx context.Context, model, prompt, aspectRatio string) ([]byte, error) {
-	data, _, err := k.GenerateImageJob(ctx, model, prompt, aspectRatio, jobHooks{})
-	return data, err
-}
-
-// GenerateImageJob generates an image and reports its price and acceptance through hooks.
+// GenerateImageJob generates an image with the cheapest listed model and reports its price and acceptance through hooks.
 // Creation is never retried after it reaches the provider.
-func (k *KenariClient) GenerateImageJob(ctx context.Context, model, prompt, aspectRatio string, hooks jobHooks) ([]byte, string, error) {
+func (k *KenariClient) GenerateImageJob(ctx context.Context, prompt, aspectRatio string, hooks jobHooks) ([]byte, string, error) {
 	prompt = strings.TrimSpace(prompt)
 	if prompt == "" {
 		return nil, "", &mediaError{code: reasonBadRequest, msg: "Prompt is required."}
@@ -480,7 +488,12 @@ func (k *KenariClient) GenerateImageJob(ctx context.Context, model, prompt, aspe
 	}
 	defer k.release()
 
-	if err := hooks.reserve(k.ImageCost(callCtx, model)); err != nil {
+	model, cost, err := k.cheapestImage(callCtx)
+	if err != nil {
+		return nil, "", err
+	}
+	hooks.picked(model)
+	if err := hooks.reserve(cost, true); err != nil {
 		return nil, "", err
 	}
 	reqBody := map[string]any{
@@ -531,15 +544,9 @@ func (k *KenariClient) GenerateImageJob(ctx context.Context, model, prompt, aspe
 	return imgBytes, "", nil
 }
 
-// GenerateVideo runs Kenari's async video generation workflow and returns clip bytes + content type.
-func (k *KenariClient) GenerateVideo(ctx context.Context, model, prompt, aspectRatio, resolution string, duration *int) ([]byte, string, error) {
-	data, ct, _, err := k.GenerateVideoJob(ctx, model, prompt, aspectRatio, resolution, duration, jobHooks{})
-	return data, ct, err
-}
-
-// GenerateVideoJob runs Kenari's async video workflow, returning the provider job id.
+// GenerateVideoJob runs Kenari's async video workflow with the listed model whose clip costs least, returning the provider job id.
 // Creation is never retried; polling and download retry transient failures up to five times.
-func (k *KenariClient) GenerateVideoJob(ctx context.Context, model, prompt, aspectRatio, resolution string, duration *int, hooks jobHooks) ([]byte, string, string, error) {
+func (k *KenariClient) GenerateVideoJob(ctx context.Context, prompt, aspectRatio, resolution string, duration *int, hooks jobHooks) ([]byte, string, string, error) {
 	prompt = strings.TrimSpace(prompt)
 	if prompt == "" {
 		return nil, "", "", &mediaError{code: reasonBadRequest, msg: "Prompt is required."}
@@ -554,36 +561,23 @@ func (k *KenariClient) GenerateVideoJob(ctx context.Context, model, prompt, aspe
 	aspect := normalizeVideoAspect(aspectRatio)
 	res := normalizeResolution(resolution)
 
-	info, read := k.mediaModel(callCtx, model)
-	if !read && hooks.MustPrice { // without the list neither the length nor the price is known, so the rupiah limit could not be applied
-		return nil, "", "", &mediaError{code: reasonProviderError, msg: "Video prices can't be read right now, so the video was not started. Nothing was charged. Try again in a minute."}
+	pick, err := k.cheapestVideo(callCtx, res, duration)
+	if err != nil {
+		return nil, "", "", err
 	}
-	resolutions := info.resolutions
+	hooks.picked(pick.id)
 	body := map[string]any{
-		"model":        model,
+		"model":        pick.id,
 		"prompt":       prompt,
 		"aspect_ratio": aspect,
+		"resolution":   pick.resolution,
 	}
-	if d, ok := nearestInt(info.durations, duration); ok {
-		body["duration"] = d
-	} else if duration != nil && *duration > 0 {
-		body["duration"] = *duration // the list names no lengths for this model: let the provider judge
+	if pick.durationKnown {
+		body["duration"] = pick.duration
 	}
-	if len(resolutions) > 0 {
-		if containsString(resolutions, res) {
-			body["resolution"] = res
-		} else {
-			body["resolution"] = resolutions[0]
-		}
-	} else if res != "" {
-		body["resolution"] = res
-	}
-
-	seconds, _ := body["duration"].(int)
-	tier, _ := body["resolution"].(string)
-	cost, known := info.videoCost(tier, seconds)
-	if !known && hooks.MustPrice { // no price for this clip (or none listed for the model): never run it past the rupiah limit
-		return nil, "", "", &mediaError{code: reasonBadRequest, msg: "The cost of this video can't be worked out, so it was not started. Give a duration in seconds and a resolution the model supports."}
+	cost, known := clipCost(pick.perSecond, pick.duration)
+	if !known && hooks.MustPrice { // the length is not known, so the rupiah limit could not be applied
+		return nil, "", "", &mediaError{code: reasonBadRequest, msg: "The cost of this video can't be worked out, so it was not started. Give a duration in seconds."}
 	}
 	if err := hooks.reserve(cost, known); err != nil {
 		return nil, "", "", err
@@ -648,7 +642,7 @@ pollLoop:
 			if pollFailures >= maxConsecutiveRetry {
 				return nil, "", jobID, lastPollErr
 			}
-			if err := k.sleep(callCtx, pollFailures); err != nil {
+			if err := k.sleep(callCtx, pollFailures, videoLateMsg); err != nil {
 				return nil, "", jobID, err
 			}
 			continue
@@ -659,13 +653,13 @@ pollLoop:
 			if pollFailures >= maxConsecutiveRetry {
 				return nil, "", jobID, lastPollErr
 			}
-			if err := k.sleep(callCtx, pollFailures); err != nil {
+			if err := k.sleep(callCtx, pollFailures, videoLateMsg); err != nil {
 				return nil, "", jobID, err
 			}
 			continue
 		}
 		if pStatus < 200 || pStatus >= 300 {
-			return nil, "", jobID, classifyUpstream(pStatus, pRaw)
+			return nil, "", jobID, classifyJobUpstream(pStatus, pRaw)
 		}
 		pollFailures = 0
 		var job struct {
@@ -704,7 +698,7 @@ pollLoop:
 			if dlFailures >= maxConsecutiveRetry {
 				return nil, "", jobID, lastDLErr
 			}
-			if err := k.sleep(callCtx, dlFailures); err != nil {
+			if err := k.sleep(callCtx, dlFailures, videoLateMsg); err != nil {
 				return nil, "", jobID, err
 			}
 			continue
@@ -715,13 +709,13 @@ pollLoop:
 			if dlFailures >= maxConsecutiveRetry {
 				return nil, "", jobID, lastDLErr
 			}
-			if err := k.sleep(callCtx, dlFailures); err != nil {
+			if err := k.sleep(callCtx, dlFailures, videoLateMsg); err != nil {
 				return nil, "", jobID, err
 			}
 			continue
 		}
 		if cStatus < 200 || cStatus >= 300 {
-			return nil, "", jobID, classifyUpstream(cStatus, clip)
+			return nil, "", jobID, classifyJobUpstream(cStatus, clip)
 		}
 		if len(clip) == 0 {
 			return nil, "", jobID, &mediaError{code: reasonProviderError, msg: "The video provider returned empty video data."}
@@ -767,7 +761,7 @@ func normalizeResolution(res string) string {
 
 func nearestInt(allowed []int, want *int) (int, bool) {
 	if len(allowed) == 0 {
-		if want == nil {
+		if want == nil || *want <= 0 {
 			return 0, false
 		}
 		return *want, true

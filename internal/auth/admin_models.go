@@ -19,12 +19,12 @@ import (
 	"github.com/raufimusaddiq/antares/internal/store"
 )
 
-// Admin → Models (specs/004-admin-full-control): every model Kenari offers with an on/off switch (the block list), the default
-// per purpose, and per-model usage totals. One read for the screen; the writes are PUT /api/admin/model-policy (switches),
-// PUT /api/admin/model-defaults and PUT /api/admin/media-models.
+// Admin → Models (specs/004-admin-full-control): every model the model list offers with an on/off switch (the block list), the default
+// per purpose, and per-model usage totals. One read for the screen; the writes are PUT /api/admin/model-policy (switches)
+// and PUT /api/admin/model-defaults.
 
 // The purposes a model is chosen for.
-var purposeOrder = []string{"chat", "summary", "blog_assistant", "image", "video"}
+var purposeOrder = []string{"chat", "summary", "blog_assistant"}
 
 type modelRow struct {
 	ID         string            `json:"id"`
@@ -58,10 +58,6 @@ func (a *Auth) modelsView(ctx context.Context) (modelsView, error) {
 	if err != nil {
 		return v, err
 	}
-	image, video, err := store.TenantMediaModels(ctx, a.db)
-	if err != nil {
-		return v, err
-	}
 	usage, err := store.ModelUsageTotals(ctx, a.db, a.now().Add(-30*24*time.Hour))
 	if err != nil {
 		return v, err
@@ -72,20 +68,8 @@ func (a *Auth) modelsView(ctx context.Context) (modelsView, error) {
 			cat, v.Catalogue = m, "ok"
 		}
 	}
-	var mediaCat []kenari.Model
-	var mediaOK bool
-	if a.mediaCatalogue == nil {
-		mediaCat, mediaOK = cat, v.Catalogue == "ok"
-	} else {
-		if m, err := a.mediaCatalogue.List(ctx); err == nil {
-			mediaCat, mediaOK = m, true
-		}
-	}
 	now := a.now()
-	current := map[string]string{"chat": defaults["chat"], "summary": defaults["summary"], "blog_assistant": defaults["blog_assistant"], "image": image, "video": video}
-	// What each purpose really runs: the saved choice, else the plugin's own pick for media (so switching that one off is refused too).
-	running := map[string]string{"chat": defaults["chat"], "summary": defaults["summary"], "blog_assistant": defaults["blog_assistant"],
-		"image": firstNonEmpty(image, defaultImageModel), "video": firstNonEmpty(video, defaultVideoModel)}
+	current := map[string]string{"chat": defaults["chat"], "summary": defaults["summary"], "blog_assistant": defaults["blog_assistant"]}
 
 	rows := map[string]*modelRow{}
 	add := func(id, name string, free bool) *modelRow {
@@ -110,32 +94,12 @@ func (a *Auth) modelsView(ctx context.Context) (modelsView, error) {
 			r.Purposes = append(r.Purposes, "chat", "summary", "blog_assistant")
 		}
 	}
-	for _, m := range mediaCat {
-		free := m.Pricing != nil && m.Pricing.Free
-		if slices.Contains(m.Endpoints, "images") && m.HasModalities && m.Modalities.AcceptsInput("text") {
-			add(m.ID, m.Name, free).Purposes = append(rows[m.ID].Purposes, "image")
-		}
-		if slices.Contains(m.Endpoints, "videos") && m.HasModalities && m.Modalities.AcceptsInput("text") {
-			add(m.ID, m.Name, free).Purposes = append(rows[m.ID].Purposes, "video")
-		}
-	}
-	for _, id := range blocked { // a switched-off model Kenari no longer lists must still be switchable back on
-		add(id, "", false)
-	}
+	// A blocked id is never a row unless the model list offers it; a switched-off model missing from the list stays saved but hidden.
 	for _, p := range purposeOrder {
 		pv := purposeView{Current: current[p]}
 		if cur := current[p]; cur != "" {
 			pv.Effective = cur
 			switch {
-			case p == "image" || p == "video":
-				switch {
-				case slices.Contains(blocked, cur):
-					pv.Warning = modelpolicy.Off
-				case mediaOK && !slices.ContainsFunc(mediaCat, func(m kenari.Model) bool {
-					return m.ID == cur && slices.Contains(m.Endpoints, map[string]string{"image": "images", "video": "videos"}[p])
-				}):
-					pv.Warning = modelpolicy.NotListed
-				}
 			case v.Catalogue == "ok":
 				pv.Warning = modelpolicy.Reason(cat, blocked, cur, now)
 			case slices.Contains(blocked, cur):
@@ -146,9 +110,8 @@ func (a *Auth) modelsView(ctx context.Context) (modelsView, error) {
 			}
 		}
 		v.Purposes[p] = pv
-		if id := running[p]; id != "" {
-			r := add(id, "", false)
-			if pv.Warning == "" {
+		if id := current[p]; id != "" {
+			if r, ok := rows[id]; ok && pv.Warning == "" {
 				r.DefaultFor = append(r.DefaultFor, p)
 			}
 		}
@@ -158,13 +121,6 @@ func (a *Auth) modelsView(ctx context.Context) (modelsView, error) {
 	}
 	sort.Slice(v.Models, func(i, j int) bool { return v.Models[i].ID < v.Models[j].ID })
 	return v, nil
-}
-
-func firstNonEmpty(a, b string) string {
-	if a != "" {
-		return a
-	}
-	return b
 }
 
 func (a *Auth) adminModels(w http.ResponseWriter, r *http.Request) {
@@ -179,19 +135,15 @@ func (a *Auth) adminModels(w http.ResponseWriter, r *http.Request) {
 
 // refuseDefaults answers 409 MODEL_IS_DEFAULT, naming the purposes, when any of ids is the model a purpose runs. It reports whether it answered.
 func (a *Auth) refuseDefaults(w http.ResponseWriter, r *http.Request, ids []string) bool {
-	v, err := a.modelsView(r.Context())
+	defaults, err := store.ModelDefaults(r.Context(), a.db)
 	if err != nil {
 		a.apiError(w, r, http.StatusInternalServerError, "INTERNAL", "Something went wrong")
 		return true
 	}
 	hit := []string{}
-	for _, m := range v.Models {
-		if slices.Contains(ids, m.ID) {
-			for _, p := range m.DefaultFor {
-				if !slices.Contains(hit, p) {
-					hit = append(hit, p)
-				}
-			}
+	for _, p := range purposeOrder {
+		if id := defaults[p]; id != "" && slices.Contains(ids, id) {
+			hit = append(hit, p)
 		}
 	}
 	if len(hit) == 0 {
@@ -206,8 +158,8 @@ func validModelID(id string) bool {
 }
 
 // adminSetModelDefaults saves the default for chat, summaries and titles, and the blog assistant. A purpose left out is unchanged,
-// "" returns it to the service default; a model must be one Kenari lists for chat, not past its sunset and switched on (a
-// default that is already saved may stay: Kenari may be unreadable right now, or have dropped it).
+// "" returns it to the service default; a model must be one LiteRouter lists for chat, not past its sunset and switched on (a
+// default that is already saved may stay: LiteRouter may be unreadable right now, or have dropped it).
 func (a *Auth) adminSetModelDefaults(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<10)
 	dec := json.NewDecoder(r.Body)

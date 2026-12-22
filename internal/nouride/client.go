@@ -1056,11 +1056,18 @@ func (c *Client) GetRun(ctx context.Context, b Binding, runID string) (RunStatus
 	return res, nil
 }
 
-// StopRun cancels any running turn for the chat via POST /api/control/stop.
-func (c *Client) StopRun(ctx context.Context, b Binding, runID string) error {
+// StopOutcome is Nouride's answer to POST /api/control/stop: how many turns it stopped. Reported is false when the
+// answer had no stopped field (older Nouride), which callers keep treating as an accepted stop.
+type StopOutcome struct {
+	Stopped  int
+	Reported bool
+}
+
+// StopRunOutcome sends POST /api/control/stop and returns its stopped count.
+func (c *Client) StopRunOutcome(ctx context.Context, b Binding, runID string) (StopOutcome, error) {
 	agentID, chatID, _, ok := parseRunIDFull(runID)
 	if !ok {
-		return fail(CodeBackendUnavailable)
+		return StopOutcome{}, fail(CodeBackendUnavailable)
 	}
 	cctx, cancel := c.withTimeout(ctx)
 	defer cancel()
@@ -1069,12 +1076,41 @@ func (c *Client) StopRun(ctx context.Context, b Binding, runID string) error {
 		"agent":  agentID,
 	})
 	if err != nil {
+		return StopOutcome{}, err
+	}
+	raw, rerr := io.ReadAll(io.LimitReader(resp.Body, 4096))
+	resp.Body.Close()
+	if rerr != nil {
+		return StopOutcome{}, fail(CodeBackendUnavailable)
+	}
+	var out struct {
+		Stopped *int `json:"stopped"`
+	}
+	var outcome StopOutcome
+	if json.Unmarshal(raw, &out) == nil && out.Stopped != nil {
+		outcome.Reported = true
+		outcome.Stopped = *out.Stopped
+	}
+	if !outcome.Reported || outcome.Stopped > 0 {
+		c.markRunDone(b.Profile+":"+agentID, runID)
+	}
+	return outcome, nil
+}
+
+// StopRun cancels any running turn for the chat via POST /api/control/stop. A refused stop (stopped: 0) checks the
+// run once: a finished run is not an error, one still running is. An answer without the field behaves as before.
+func (c *Client) StopRun(ctx context.Context, b Binding, runID string) error {
+	outcome, err := c.StopRunOutcome(ctx, b, runID)
+	if err != nil {
 		return err
 	}
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
-	err = resp.Body.Close()
-	c.markRunDone(b.Profile+":"+agentID, runID)
-	return err
+	if outcome.Reported && outcome.Stopped <= 0 {
+		if st, gerr := c.GetRun(ctx, b, runID); gerr == nil && st.Terminal() {
+			return nil
+		}
+		return fail(CodeRunConflict)
+	}
+	return nil
 }
 
 // SteerRun sends guidance into a currently running turn.

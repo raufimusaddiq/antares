@@ -75,7 +75,7 @@ func ResolvePolicy(allowed []string) (ResolvedPolicy, error) {
 		case "web":
 			add("web_search", "web_fetch")
 		case "memory":
-			add("memory_read", "memory_write", "memory_search", "person_record", "person_notes")
+			add("memory", "memory_write", "person")
 		case "notes":
 			add("notes")
 		case "files":

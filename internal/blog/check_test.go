@@ -3,11 +3,13 @@ package blog
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"github.com/raufimusaddiq/antares/internal/store"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/raufimusaddiq/antares/internal/chat"
 	"github.com/raufimusaddiq/antares/internal/nouride"
 	"github.com/raufimusaddiq/antares/internal/writing"
 )
@@ -1280,5 +1282,34 @@ func TestTheCheckPromptTellsTheAssistantToWriteInTheLanguageOfTheDraft(t *testin
 	}
 	if strings.Contains(checkPrompt, "NEVER rewrite") {
 		t.Error("the prompt still forbids proposing edits")
+	}
+}
+
+// #152 fail closed: a hard limit whose cost cannot be read refuses a check with SPENDING_UNKNOWN.
+func TestACheckFailsClosedWhenSpendingUnreadable(t *testing.T) {
+	fh := newFake()
+	spend := &spendFake{err: chat.ErrSpendingUnknown}
+	a := newAppWith(t, fh, spend)
+	u := a.active("alice")
+	post := u.draftToCheck("Spend unknown")
+	w := u.do("POST", "/api/blog/posts/"+post.ID+"/check", nil)
+	if w.Code != 403 || !strings.Contains(w.Body.String(), "SPENDING_UNKNOWN") ||
+		!strings.Contains(w.Body.String(), "Your spending can't be checked right now, so your daily limit can't be applied. Try again in a moment, or remove the limit.") {
+		t.Fatalf("unreadable spending: %d %s", w.Code, w.Body.String())
+	}
+	if _, runs, _, _ := fh.snapshot(); len(runs) != 0 {
+		t.Fatal("a check was sent while spending could not be checked")
+	}
+}
+
+func TestACheckReturns500WhenSpendingDatabaseFails(t *testing.T) {
+	fh := newFake()
+	spend := &spendFake{err: errors.New("database is locked")}
+	a := newAppWith(t, fh, spend)
+	u := a.active("alice")
+	post := u.draftToCheck("Spend database failure")
+	w := u.do("POST", "/api/blog/posts/"+post.ID+"/check", nil)
+	if w.Code != 500 || !strings.Contains(w.Body.String(), "INTERNAL") {
+		t.Fatalf("spending database failure: %d %s", w.Code, w.Body.String())
 	}
 }

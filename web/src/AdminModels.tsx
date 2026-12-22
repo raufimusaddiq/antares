@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { describeAdminCode } from "./adminApi";
 import { Forbidden, Loading, Problem, useLoad } from "./adminLoad";
-import { PURPOSES, PURPOSE_COPY, getModels, setBlocked, setDefaults, setMedia, type ModelRow, type ModelsView, type Purpose } from "./adminModelsApi";
+import { PURPOSES, PURPOSE_COPY, getModels, setBlocked, setDefaults, type ModelRow, type ModelsView, type Purpose } from "./adminModelsApi";
 
 // Admin → Models (specs/004-admin-full-control): a switch per model (off = nobody can choose or use it), a default per purpose, and
 // what each model has been used for. The server decides what runs and whether a saved default still works; this screen only says so.
@@ -33,20 +33,10 @@ function Defaults({ view, onSaved }: { view: ModelsView; onSaved: () => void }) 
     setBusy(true);
     setError("");
     setSaved("");
-    const text = changed.filter((p): p is "chat" | "summary" | "blog_assistant" => p === "chat" || p === "summary" || p === "blog_assistant");
-    if (text.length > 0) {
-      const r = await setDefaults(Object.fromEntries(text.map((p) => [p, draft[p]])));
-      if (!r.ok) {
-        setBusy(false);
-        return setError(describeAdminCode(r.code, r.status));
-      }
-    }
-    if (changed.includes("image") || changed.includes("video")) {
-      const r = await setMedia(draft.image, draft.video);
-      if (!r.ok) {
-        setBusy(false);
-        return setError(describeAdminCode(r.code, r.status));
-      }
+    const r = await setDefaults(Object.fromEntries(changed.map((p) => [p, draft[p]])));
+    if (!r.ok) {
+      setBusy(false);
+      return setError(describeAdminCode(r.code, r.status));
     }
     setBusy(false);
     setSaved("Saved.");
@@ -59,7 +49,6 @@ function Defaults({ view, onSaved }: { view: ModelsView; onSaved: () => void }) 
         {PURPOSES.map((p) => {
           const st = view.purposes[p];
           const warn = WARNING[st.warning] ?? "";
-          const media = p === "image" || p === "video";
           return (
             <div key={p} className="purpose-row">
               <div className="purpose-label">
@@ -75,13 +64,17 @@ function Defaults({ view, onSaved }: { view: ModelsView; onSaved: () => void }) 
                 ))}
               </select>
               <span className={warn ? "purpose-note warn" : "purpose-note"} role={warn ? "status" : undefined}>
-                {warn ? `⚠ ${warn}` : media ? "Saving re-checks every account." : st.effective ? "In use" : "Service default in use"}
+                {warn ? `⚠ ${warn}` : st.effective ? "In use" : "Service default in use"}
               </span>
             </div>
           );
         })}
       </div>
-      <div className="actions">
+      <p className="label">
+        Images and videos have no setting here: each one uses the cheapest model Kenari offers at that moment, and the result shows the model and its
+        estimated cost.
+      </p>
+      <div className="actions models-actions">
         <button type="button" disabled={busy || changed.length === 0 || view.catalogue === "unavailable"} onClick={() => void save()}>
           {busy ? "Saving…" : "Save defaults"}
         </button>
@@ -144,10 +137,10 @@ function ModelTable({ view, onChanged }: { view: ModelsView; onChanged: () => vo
           {error}
         </p>
       )}
-      {view.catalogue === "unavailable" && view.models.length === 0 ? (
+      {view.catalogue === "unavailable" ? (
         <div className="notice-card">
           <h2>The model list could not be read just now.</h2>
-          <p>The current switches and defaults are kept. No new model can be chosen until the list is back; you can still go back to the service default.</p>
+          <p>The saved switches and defaults are kept. Nothing can be changed here until the list is back.</p>
           <button type="button" className="quiet" onClick={onChanged}>
             Try again
           </button>
@@ -193,6 +186,7 @@ function ModelTable({ view, onChanged }: { view: ModelsView; onChanged: () => vo
 }
 
 export function ModelsPanel({ view, onChanged }: { view: ModelsView; onChanged: () => void }) {
+  if (view.catalogue === "unavailable") return <ModelTable view={view} onChanged={onChanged} />;
   // A new read of the saved defaults starts the pickers from what the server now says.
   const key = PURPOSES.map((p) => view.purposes[p].current).join("|");
   return (
@@ -208,7 +202,7 @@ export function AdminModelsScreen() {
   return (
     <section aria-labelledby="models-h">
       <h1 id="models-h">Models</h1>
-      <p className="label">Switch a model off and nobody can choose or use it, for chat, summaries and titles, the blog assistant, images and videos. Defaults apply to everyone who has not chosen otherwise.</p>
+      <p className="label">Switch a model off and nobody can choose or use it, for chat, summaries and titles, and the blog assistant. Defaults apply to everyone who has not chosen otherwise.</p>
       {state.kind === "loading" && <Loading what="models" />}
       {state.kind === "forbidden" && <Forbidden />}
       {state.kind === "error" && <Problem message={state.message} onRetry={reload} />}

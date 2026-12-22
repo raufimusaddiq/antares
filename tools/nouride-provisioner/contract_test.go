@@ -320,8 +320,10 @@ wait
 		if tools := contractTools(t, body, "blog-check"); !slices.Equal(tools, []string{"web_search", "web_fetch"}) {
 			t.Errorf("blog-check tools = %v, want web only", tools)
 		}
-		if slices.Contains(tools, "memory_read") {
-			t.Errorf("assistant still lists a retired name: %v", tools)
+		for _, old := range []string{"memory_read", "memory_search", "person_record", "person_notes"} {
+			if slices.Contains(tools, old) {
+				t.Errorf("assistant still lists a retired name %q: %v", old, tools)
+			}
 		}
 	}
 	if err := contractHealthy(ctx, newOrigin); err != nil {
