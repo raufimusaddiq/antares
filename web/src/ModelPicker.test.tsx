@@ -269,6 +269,20 @@ describe("ModelPicker settings", () => {
     expect(screen.getByRole("alert")).toBeTruthy();
   });
 
+  it("never renders a hidden id the catalogue does not list as a model", async () => {
+    const d = deferred();
+    render(<ModelPicker chatId="A" disabled={false} />);
+    await answerGet(d, "/api/chats/A", 0, chatOf("A", null));
+    await open(d);
+    fireEvent.click(screen.getByLabelText("Hide m-reason"));
+    await waitFor(() => expect(d.find("PUT", "/api/me/model-visibility")).toHaveLength(1));
+    await act(async () => d.find("PUT", "/api/me/model-visibility")[0].resolve(200, { hidden: ["m-reason", "ghost-model"] }));
+    expect(screen.queryByText("ghost-model")).toBeNull();
+    fireEvent.click(screen.getByLabelText("Show hidden models"));
+    expect(screen.queryByText("ghost-model")).toBeNull();
+    expect(screen.queryByLabelText("ghost-model")).toBeNull();
+  });
+
   it("names a catalogue outage instead of showing another list", async () => {
     const d = deferred();
     render(<ModelPicker chatId="A" disabled={false} />);

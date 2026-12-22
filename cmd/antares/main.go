@@ -158,11 +158,8 @@ func run() error {
 	var titler chat.Titler         // without a key, a chat's title is its first words
 	var summarizer chat.Summarizer // and a shared picture is the whole answer
 	chatCat := kenari.NewWithAuth(cfg.ModelsURL, string(cfg.ModelsAPIKey), nil)
-	var usageGateway *literouter.Client
-	if cfg.ModelsURL != kenari.DefaultURL {
-		base := strings.TrimSuffix(strings.TrimRight(cfg.ModelsURL, "/"), "/models")
-		usageGateway = literouter.New(base, cfg.ModelsAPIKey, nil)
-	}
+	base := strings.TrimSuffix(strings.TrimRight(cfg.ModelsURL, "/"), "/models")
+	usageGateway := literouter.New(base, cfg.ModelsAPIKey, nil)
 	if len(cfg.TitleAPIKey) > 0 {
 		m := &chat.TitleModel{URL: cfg.TitleBaseURL, Key: string(cfg.TitleAPIKey), Model: cfg.TitleModel,
 			// The administrator's default for summaries and titles, when usable; a switched-off model makes no call.

@@ -17,9 +17,6 @@ import (
 	"time"
 )
 
-// DefaultURL is the catalogue endpoint. Public and unauthenticated.
-const DefaultURL = "https://kenari.id/v1/models"
-
 const (
 	freshFor = 10 * time.Minute
 	// refreshEvery is the soonest a forced read (the picker's refresh) goes back to Kenari. A refresh

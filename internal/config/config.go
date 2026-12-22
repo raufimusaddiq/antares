@@ -74,7 +74,7 @@ type Config struct {
 	// It never reaches a browser, a log or a response.
 	KenariAPIKey Secret
 
-	// ModelsURL is the catalogue chat, summary and blog models are read from (default Kenari's). Images and videos are
+	// ModelsURL is the required catalogue chat, summary and blog models are read from. Images and videos are
 	// always read from Kenari. ModelsAPIKey is the optional Bearer key that catalogue wants; it never reaches a browser or a log.
 	ModelsURL    string
 	ModelsAPIKey Secret
@@ -86,7 +86,7 @@ type Config struct {
 	// write a chat's title from its first message. Without TitleAPIKey a title is the message's first words.
 	// The key is an inference key (the same kind every tenant profile is given); it never reaches a browser or a log.
 	TitleAPIKey  Secret
-	TitleBaseURL string // default https://kenari.id/v1
+	TitleBaseURL string // derived from ModelsURL when unset with a title key
 	TitleModel   string // default gpt-oss-20b
 
 	// Admin bootstrap. All three are set, or none (no bootstrap).
@@ -220,12 +220,15 @@ func Load(getenv func(string) string) (Config, error) {
 			c.IDRPerUSD = n
 		}
 	}
-	c.ModelsURL = "https://kenari.id/v1/models" // kenari.DefaultURL; config cannot import kenari
-	if raw := strings.TrimSpace(getenv("ANTARES_MODELS_URL")); raw != "" {
-		if u, err := url.Parse(raw); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+	rawModels := strings.TrimSpace(getenv("ANTARES_MODELS_URL"))
+	switch {
+	case rawModels == "":
+		problems = append(problems, "ANTARES_MODELS_URL is required")
+	default:
+		if u, err := url.Parse(rawModels); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
 			problems = append(problems, "ANTARES_MODELS_URL must be an http(s) URL without credentials, query or fragment")
 		} else {
-			c.ModelsURL = raw
+			c.ModelsURL = rawModels
 		}
 	}
 	if raw := strings.TrimSpace(getenv("ANTARES_MODELS_API_KEY")); raw != "" {
@@ -234,13 +237,14 @@ func Load(getenv func(string) string) (Config, error) {
 	if raw := strings.TrimSpace(getenv("ANTARES_TITLE_API_KEY")); raw != "" {
 		c.TitleAPIKey = Secret(raw)
 	}
-	c.TitleBaseURL = "https://kenari.id/v1"
 	if raw := strings.TrimSpace(getenv("ANTARES_TITLE_BASE_URL")); raw != "" {
 		if u, err := url.Parse(raw); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
 			problems = append(problems, "ANTARES_TITLE_BASE_URL must be an http(s) URL without credentials, query or fragment")
 		} else {
 			c.TitleBaseURL = strings.TrimRight(raw, "/")
 		}
+	} else if len(c.TitleAPIKey) > 0 && c.ModelsURL != "" {
+		c.TitleBaseURL = strings.TrimSuffix(strings.TrimRight(c.ModelsURL, "/"), "/models")
 	}
 	c.TitleModel = "gpt-oss-20b"
 	if raw := strings.TrimSpace(getenv("ANTARES_TITLE_MODEL")); raw != "" {

@@ -113,8 +113,11 @@ func TestTheModelsReadListsEveryModelWithItsPurposesAndNoAccountField(t *testing
 			t.Errorf("usage totals: %+v", m.Usage)
 		}
 	}
-	if on, _, ok := v.model("agnes-image-2-5-flash:free"); !ok || on {
-		t.Errorf("a switched-off model must still be listed so it can be switched back on")
+	if _, _, ok := v.model("agnes-image-2-5-flash:free"); ok {
+		t.Errorf("a switched-off model the list does not offer must not be listed")
+	}
+	if n := h.count(`SELECT COUNT(*) FROM model_blocked WHERE model_id = 'agnes-image-2-5-flash:free'`); n != 1 {
+		t.Errorf("a hidden blocked id was dropped from the database")
 	}
 	for _, m := range v.Models {
 		if strings.Contains(strings.Join(m.Purposes, ","), "image") || strings.Contains(strings.Join(m.Purposes, ","), "video") {
@@ -205,9 +208,9 @@ func TestADefaultThatStoppedWorkingIsWarnedAboutAndTheServiceDefaultIsInEffect(t
 	if p := v.Purposes["blog_assistant"]; p.Warning != "off" || p.Effective != "" {
 		t.Errorf("blog assistant: %+v", p)
 	}
-	// A model a purpose no longer runs is not its default in the table either: the saved choice and the warning agree.
-	if _, df, ok := v.model("deepseek"); !ok || len(df) != 0 {
-		t.Errorf("deepseek DefaultFor = %v (found %v), want none while chat warns not_listed", df, ok)
+	// A saved default the list no longer offers warns on its purpose row and is not a model row.
+	if _, _, ok := v.model("deepseek"); ok {
+		t.Errorf("deepseek became a model row while chat warns not_listed")
 	}
 	if _, df, ok := v.model("gpt-oss-20b"); !ok || len(df) != 0 {
 		t.Errorf("gpt-oss-20b DefaultFor = %v (found %v), want none while blog_assistant is off", df, ok)
@@ -217,5 +220,51 @@ func TestADefaultThatStoppedWorkingIsWarnedAboutAndTheServiceDefaultIsInEffect(t
 	v = readModels(t, admin)
 	if v.Catalogue != "unavailable" || v.Purposes["chat"].Warning != "" || v.Purposes["chat"].Current != "deepseek" {
 		t.Errorf("catalogue down: %+v", v)
+	}
+}
+
+func TestHiddenBlockedModelSurvivesEditsAndReturnsWhenOfferedAgain(t *testing.T) {
+	h, admin, _ := modelsHarness(t)
+	h.exec(`INSERT INTO model_blocked (model_id, blocked_by, created_at) VALUES ('gone-model', ?, 'x')`, h.userID("adm"))
+	v := readModels(t, admin)
+	if _, _, ok := v.model("gone-model"); ok {
+		t.Fatal("a blocked id the readable list does not offer must not be listed")
+	}
+	if c := admin.send("PUT", "/api/admin/model-defaults", `{"chat":"deepseek"}`, sameOriginHdr).Code; c != 200 {
+		t.Fatalf("save defaults: %d", c)
+	}
+	if n := h.count(`SELECT COUNT(*) FROM model_blocked WHERE model_id = 'gone-model'`); n != 1 {
+		t.Fatal("saving defaults dropped the hidden block")
+	}
+	if w := admin.send("PUT", "/api/admin/model-policy", `{"blocked":["glm"]}`, sameOriginHdr); w.Code != 200 {
+		t.Fatalf("toggle another model: %d %s", w.Code, w.Body)
+	}
+	for _, id := range []string{"glm", "gone-model"} {
+		if n := h.count(`SELECT COUNT(*) FROM model_blocked WHERE model_id = ?`, id); n != 1 {
+			t.Errorf("toggling another model dropped %s", id)
+		}
+	}
+	// While the list cannot be read, every saved block is shown so it can be switched back on.
+	h.a.catalogue = fakeCatalogue{err: kenari.ErrUnavailable}
+	v = readModels(t, admin)
+	for _, id := range []string{"glm", "gone-model"} {
+		if on, _, ok := v.model(id); !ok || on {
+			t.Errorf("%s while unreadable: found=%v on=%v", id, ok, on)
+		}
+	}
+	// When the list offers it again it is a row, off, and can be switched back on.
+	h.a.catalogue = fakeCatalogue{models: []kenari.Model{
+		{ID: "gone-model", Name: "Gone", Endpoints: []string{"chat"}}, {ID: "glm", Name: "GLM", Endpoints: []string{"chat"}},
+		{ID: "deepseek", Name: "DeepSeek", Endpoints: []string{"chat"}},
+	}}
+	v = readModels(t, admin)
+	if on, _, ok := v.model("gone-model"); !ok || on {
+		t.Errorf("offered again: found=%v on=%v", ok, on)
+	}
+	if w := admin.send("PUT", "/api/admin/model-policy", `{"blocked":[]}`, sameOriginHdr); w.Code != 200 {
+		t.Fatalf("switch back on: %d %s", w.Code, w.Body)
+	}
+	if n := h.count(`SELECT COUNT(*) FROM model_blocked`); n != 0 {
+		t.Errorf("switching back on left %d blocked rows", n)
 	}
 }

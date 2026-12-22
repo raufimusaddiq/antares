@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/raufimusaddiq/antares/internal/config"
-	"github.com/raufimusaddiq/antares/internal/kenari"
 )
 
 func TestHealthcheck(t *testing.T) {
@@ -37,7 +36,7 @@ func TestHealthcheck(t *testing.T) {
 	}
 }
 
-func TestDefaultModelsURLMatchesKenari(t *testing.T) {
+func TestModelsURLIsRequiredAtStartup(t *testing.T) {
 	vals := map[string]string{
 		"ANTARES_DB_PATH":              "/tmp/antares-test.sqlite",
 		"ANTARES_SECRET_KEY":           base64.StdEncoding.EncodeToString(make([]byte, 32)),
@@ -47,11 +46,12 @@ func TestDefaultModelsURLMatchesKenari(t *testing.T) {
 		"ANTARES_PROVISIONER_URL":      "http://provisioner.example.test:8750",
 		"ANTARES_PROVISIONER_TOKEN":    "fabricated-provisioner-token-0123456789",
 	}
-	cfg, err := config.Load(func(k string) string { return vals[k] })
-	if err != nil {
-		t.Fatalf("config.Load: %v", err)
+	if _, err := config.Load(func(k string) string { return vals[k] }); err == nil || !strings.Contains(err.Error(), "ANTARES_MODELS_URL") {
+		t.Fatalf("missing ANTARES_MODELS_URL: %v", err)
 	}
-	if cfg.ModelsURL != kenari.DefaultURL {
-		t.Fatalf("cfg.ModelsURL = %q, want %q", cfg.ModelsURL, kenari.DefaultURL)
+	vals["ANTARES_MODELS_URL"] = "http://literouter.example.test:20128/v1/models"
+	cfg, err := config.Load(func(k string) string { return vals[k] })
+	if err != nil || cfg.ModelsURL != vals["ANTARES_MODELS_URL"] {
+		t.Fatalf("cfg.ModelsURL = %q, err=%v", cfg.ModelsURL, err)
 	}
 }

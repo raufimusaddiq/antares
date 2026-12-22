@@ -94,8 +94,10 @@ func (a *Auth) modelsView(ctx context.Context) (modelsView, error) {
 			r.Purposes = append(r.Purposes, "chat", "summary", "blog_assistant")
 		}
 	}
-	for _, id := range blocked { // a switched-off model Kenari no longer lists must still be switchable back on
-		add(id, "", false)
+	if v.Catalogue != "ok" { // a switched-off model stays switchable while the list cannot be read
+		for _, id := range blocked {
+			add(id, "", false)
+		}
 	}
 	for _, p := range purposeOrder {
 		pv := purposeView{Current: current[p]}
@@ -113,8 +115,7 @@ func (a *Auth) modelsView(ctx context.Context) (modelsView, error) {
 		}
 		v.Purposes[p] = pv
 		if id := current[p]; id != "" {
-			r := add(id, "", false)
-			if pv.Warning == "" {
+			if r, ok := rows[id]; ok && pv.Warning == "" {
 				r.DefaultFor = append(r.DefaultFor, p)
 			}
 		}

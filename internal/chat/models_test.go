@@ -381,6 +381,17 @@ func TestModelVisibilityIsPerUserAndPolicyWins(t *testing.T) {
 	}
 }
 
+func TestAHiddenModelNotInTheListIsNotOffered(t *testing.T) {
+	a := mediaApp(t, visionModel)
+	u := a.user("a")
+	if w := u.do("PUT", "/api/me/model-visibility", nil, map[string]any{"hidden": []string{"not-a-model"}}); w.Code != 200 {
+		t.Fatalf("%d %s", w.Code, w.Body.String())
+	}
+	if _, ok := u.models().find("not-a-model"); ok {
+		t.Fatal("a hidden id not in the model list was shown as a model")
+	}
+}
+
 // Default deny: an account without a healthy binding makes no Hermes request.
 func TestModelsNeedAHealthyTenant(t *testing.T) {
 	a := newModelsApp(t)
