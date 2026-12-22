@@ -9,7 +9,18 @@ const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "
 export const grouped = (n: number): string => new Intl.NumberFormat("id-ID").format(n);
 
 // Columns whose heading names a year, id, code or number label are identifiers, never quantities.
-const IDENTIFIER_HEADER = /\b(?:year|tahun|id|code|kode|no|nomor|sku|zip|pin|phone|port)\b/i;
+const IDENTIFIER_WORDS = new Set(["year", "tahun", "id", "code", "kode", "no", "nomor", "sku", "zip", "pin", "phone", "port", "account"]);
+// A heading that names a quantity groups a year-sized value; it is not a calendar year.
+const QUANTITY_WORDS = new Set(["amount", "quantity", "quantities", "qty", "price", "total", "jumlah", "harga", "stok"]);
+
+function headingWords(header: string): string[] {
+  return header
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2")
+    .split(/[^A-Za-z0-9]+/)
+    .map((word) => word.toLowerCase())
+    .filter(Boolean);
+}
 
 function groupDigits(s: string): string {
   return s.replace(/\B(?=(\d{3})+(?!\d))/g, ".");
@@ -24,7 +35,11 @@ export function formatNumber(value: number | string, header = ""): string {
   const abs = Math.abs(value);
   if (abs >= 1e21 || abs < 1e-6) return value.toExponential().replace(".", ",");
   const [int, frac] = abs.toString().split(".");
-  const identifier = IDENTIFIER_HEADER.test(header) || (frac === undefined && abs >= 1900 && abs <= 2100);
+  const words = headingWords(header);
+  const identifierHeading = words.some((word) => IDENTIFIER_WORDS.has(word));
+  const quantityHeading = words.some((word) => QUANTITY_WORDS.has(word));
+  const year = !quantityHeading && frac === undefined && abs >= 1900 && abs <= 2100;
+  const identifier = identifierHeading || year;
   const whole = identifier ? int : groupDigits(int);
   const sign = value < 0 ? "-" : "";
   return sign + whole + (frac ? "," + frac : "");

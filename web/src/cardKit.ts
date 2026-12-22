@@ -59,7 +59,7 @@ export function spaced(ctx: Ctx, px: number) {
 }
 
 export const runFont = (r: Run, size: number, weight: number) => (r.code ? `500 ${Math.round(size * 0.84)}px ${MONO}` : `${r.bold ? 700 : weight} ${size}px ${SANS}`);
-const same = (a: Run, b: Run) => !!a.bold === !!b.bold && !!a.code === !!b.code && !!a.link === !!b.link;
+const same = (a: Run, b: Run) => !!a.bold === !!b.bold && !!a.code === !!b.code && !!a.link === !!b.link && !!a.strike === !!b.strike;
 
 /** Styled text broken into lines of at most `width`, at spaces and, for a word wider than a line, inside it. */
 export function layout(ctx: Ctx, runs: Run[], width: number, size: number, weight: number): Piece[][] {
@@ -149,6 +149,7 @@ export function makeKit(pal: Palette) {
       }
       ctx.fillStyle = p.link ? pal.link : color;
       ctx.fillText(p.text, x, base);
+      if (p.strike) ctx.fillRect(x, base - size * 0.3, ctx.measureText(p.text).width, Math.max(2, size * 0.08));
       if (p.link) ctx.fillRect(x, base + 5, p.w, 2.5);
       x += p.w;
     }

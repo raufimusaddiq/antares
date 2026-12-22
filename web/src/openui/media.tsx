@@ -5,6 +5,7 @@ import { MarkDownRenderer as OpenUIMarkDownRenderer } from "@openuidev/react-ui/
 import remarkGfm from "remark-gfm";
 import { formatNumber } from "../format";
 import { canonicalHttps, isTrustedAddress, replyLive, ReplyContext, type ReplyContextValue } from "./reply";
+import { choices, editableDisplay, propsOf as inertPropsOf, tableShape, text as inertText } from "./inert";
 import { cleanReply } from "./actions";
 import { proxyImageUrl } from "./validate";
 
@@ -497,11 +498,17 @@ function ReplyImageGallery({ props }: any) {
   if (!env.live) {
     return (
       <div className="ou-gallery-quiet">
-        {decisions.map((d, i) => (
-          <div key={i} className="ou-media-quiet">
-            <MediaQuiet raw={d.raw} alt={d.alt} />
-          </div>
-        ))}
+        {decisions.map((d, i) => {
+          const details = typeof images[i]?.details === "string" ? images[i].details.trim() : "";
+          const label = [d.alt, details].filter(Boolean).join(" — ");
+          return (
+            <div key={i} className="ou-media-quiet">
+              {label}
+              {label && d.host ? " — " : ""}
+              {d.host}
+            </div>
+          );
+        })}
       </div>
     );
   }
@@ -794,25 +801,20 @@ function TableFit({ columns, children }: { columns: number; children: ReactNode 
 
 function ReplyTable(ctx: any) {
   const cols = Array.isArray(ctx.props?.columns) ? ctx.props.columns : [];
-  const defs: Array<{ label: string; values: unknown[]; array: boolean }> = cols.map((c: any) => {
-    const p = c?.props ?? c ?? {};
-    const raw = p.data;
-    return {
-      label: String(p.label ?? ""),
-      values: Array.isArray(raw) ? raw : raw === undefined || raw === null ? [] : [raw],
-      array: Array.isArray(raw),
-    };
-  });
-  const lengths = new Set(defs.map((d) => d.values.length));
-  if (defs.every((d) => d.array) && lengths.size <= 1) {
-    const columns = cols.map((c: any) => {
+  const shape = tableShape(cols.map((c: any) => ({
+    label: String((c?.props ?? c)?.label ?? ""),
+    data: (c?.props ?? c)?.data,
+  })));
+  if (shape.kind === "rows") {
+    const columns = cols.map((c: any, index: number) => {
       const p = c?.props ?? c ?? {};
-      if (!Array.isArray(p.data) || !p.data.some((v: unknown) => typeof v === "number")) return c;
-      const label = String(p.label ?? "");
-      const data = p.data.map((v: unknown) => (typeof v === "number" ? formatNumber(v, label) : v));
+      const values = shape.columns[index].values;
+      if (!values.some((v) => typeof v === "number")) return c;
+      const label = shape.columns[index].label;
+      const data = values.map((v) => (typeof v === "number" ? formatNumber(v, label) : v));
       return c?.props ? { ...c, props: { ...p, data } } : { ...p, data };
     });
-    return <TableFit columns={defs.length}>{createElement(chatDefs.Table.component, { ...ctx, props: { ...ctx.props, columns } })}</TableFit>;
+    return <TableFit columns={shape.columns.length}>{createElement(chatDefs.Table.component, { ...ctx, props: { ...ctx.props, columns } })}</TableFit>;
   }
   const cellText = (v: unknown, label: string) =>
     typeof v === "number"
@@ -820,21 +822,21 @@ function ReplyTable(ctx: any) {
       : typeof v === "object" && v !== null
         ? String((v as any).props?.label ?? (v as any).props?.title ?? "")
         : String(v ?? "");
-  const sections = defs.map((d) => ({
+  const sections = shape.columns.map((column) => ({
     type: "element",
     typeName: "SectionItem",
     props: {
-      value: d.label,
-      trigger: d.label,
-      content: d.values.length
+      value: column.label,
+      trigger: column.label,
+      content: column.values.length
         ? [{
             type: "element",
             typeName: "ListBlock",
             props: {
-              items: d.values.map((v: unknown) => ({
+              items: column.values.map((v: unknown) => ({
                 type: "element",
                 typeName: "ListItem",
-                props: { title: cellText(v, d.label) },
+                props: { title: cellText(v, column.label) },
               })),
             },
           }]
@@ -894,21 +896,65 @@ function hasCitation(text: string): boolean {
   return /\[\d+\]/.test(text);
 }
 
-const READ_ONLY_NULL = new Set([
-  "IconButton",
-  "Input", "TextArea", "Select", "SelectItem", "DatePicker", "Slider",
-  "CheckBoxGroup", "CheckBoxItem", "RadioGroup", "RadioItem", "SwitchGroup", "SwitchItem",
-  "ChipItem", "OptionCard",
-]);
+const READ_ONLY_NULL = new Set(["Input", "TextArea", "DatePicker"]);
+
+function ReadOnlyChoices({ items }: { items: unknown }) {
+  const list = choices(items);
+  if (list.length === 0) return null;
+  return (
+    <div className="ou-readonly-choices">
+      {list.map((choice, i) => (
+        <div key={i} className="ou-readonly-choice">
+          {choice.label && <span className="ou-readonly-label">{choice.label}</span>}
+          {choice.description && <span className="ou-readonly-hint">{choice.description}</span>}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function ReadOnlyChoiceItem({ props }: any) {
+  const list = choices([props]);
+  if (list.length === 0) return null;
+  return (
+    <div className="ou-readonly-choices">
+      {list.map((choice, i) => (
+        <div key={i} className="ou-readonly-choice">
+          {choice.label && <span className="ou-readonly-label">{choice.label}</span>}
+          {choice.description && <span className="ou-readonly-hint">{choice.description}</span>}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function ReadOnlyInput({ input }: { input: unknown }) {
+  if (!input || typeof input !== "object") return null;
+  const node = input as { typeName?: string; props?: unknown };
+  const type = String(node.typeName ?? "");
+  const p = inertPropsOf(input);
+  if (type === "RadioGroup" || type === "CheckBoxGroup" || type === "SwitchGroup" || type === "OptionCards" || type === "Chips" || type === "Select") {
+    return <ReadOnlyChoices items={p.items} />;
+  }
+  if (type === "Slider") {
+    const label = inertText(p.label);
+    return label ? <span className="ou-readonly-hint">{label}</span> : null;
+  }
+  if (type === "RadioItem" || type === "CheckBoxItem" || type === "SwitchItem" || type === "OptionCard" || type === "ChipItem" || type === "SelectItem") {
+    return <ReadOnlyChoiceItem props={p} />;
+  }
+  return null;
+}
 
 function ReadOnlyField({ props }: any) {
-  const label = typeof props?.label === "string" ? props.label : "";
-  const hint = typeof props?.hint === "string" ? props.hint : "";
-  if (!label && !hint) return null;
+  const label = inertText(props?.label);
+  const hint = inertText(props?.hint);
+  if (!label && !hint && !props?.input) return null;
   return (
     <div className="ou-readonly-field">
       {label && <span className="openui-label ou-readonly-label">{label}</span>}
       {hint && <span className="openui-hint ou-readonly-hint">{hint}</span>}
+      <ReadOnlyInput input={props?.input} />
     </div>
   );
 }
@@ -925,18 +971,17 @@ function ReadOnlyForm({ props }: any) {
 }
 
 function ReadOnlyOptions({ props }: any) {
-  const items = Array.isArray(props?.items) ? props.items : [];
-  const labels = items
-    .map((item: any) => (typeof item?.props?.label === "string" ? item.props.label : typeof item?.props?.title === "string" ? item.props.title : ""))
-    .filter(Boolean);
-  if (labels.length === 0) return null;
-  return (
-    <div className="ou-readonly-options">
-      {labels.map((label: string, i: number) => (
-        <span key={i} className="openui-tag ou-readonly-option">{label}</span>
-      ))}
-    </div>
-  );
+  return <ReadOnlyChoices items={props?.items} />;
+}
+
+function ReadOnlySlider({ props }: any) {
+  const label = inertText(props?.label);
+  return label ? <span className="ou-readonly-text">{label}</span> : null;
+}
+
+function ReadOnlyIconButton({ props }: any) {
+  const label = inertText(props?.name);
+  return label ? <span className="ou-readonly-text">{label}</span> : null;
 }
 
 function ReadOnlyEditableTable({ props }: any) {
@@ -956,7 +1001,7 @@ function ReadOnlyEditableTable({ props }: any) {
         {data.map((row: any, ri: number) => (
           <tr key={String(row?.id ?? ri)} className="openui-table-row">
             {columns.map((c: any, ci: number) => {
-              const raw = row?.values?.[ci];
+              const raw = editableDisplay(c, row?.values?.[ci]);
               return (
                 <td key={ci} className="openui-table-cell">
                   {typeof raw === "number" ? formatNumber(raw, String(c?.header ?? "")) : String(raw ?? "")}
@@ -1037,10 +1082,22 @@ const READ_ONLY_COMPONENTS: Record<string, (ctx: any) => ReactNode> = {
   FollowUpItem: ReadOnlyFollowUpItem,
   Buttons: ReadOnlyButtons,
   Button: ReadOnlyButton,
+  IconButton: ReadOnlyIconButton,
   Form: ReadOnlyForm,
   FormControl: ({ props }: any) => <ReadOnlyField props={props} />,
   Chips: ReadOnlyOptions,
   OptionCards: ReadOnlyOptions,
+  RadioGroup: ({ props }: any) => <ReadOnlyChoices items={props?.items} />,
+  CheckBoxGroup: ({ props }: any) => <ReadOnlyChoices items={props?.items} />,
+  SwitchGroup: ({ props }: any) => <ReadOnlyChoices items={props?.items} />,
+  Select: ({ props }: any) => <ReadOnlyChoices items={props?.items} />,
+  RadioItem: ({ props }: any) => <ReadOnlyChoiceItem props={props} />,
+  CheckBoxItem: ({ props }: any) => <ReadOnlyChoiceItem props={props} />,
+  SwitchItem: ({ props }: any) => <ReadOnlyChoiceItem props={props} />,
+  OptionCard: ({ props }: any) => <ReadOnlyChoiceItem props={props} />,
+  ChipItem: ({ props }: any) => <ReadOnlyChoiceItem props={props} />,
+  SelectItem: ({ props }: any) => <ReadOnlyChoiceItem props={props} />,
+  Slider: ReadOnlySlider,
   EditableTable: ReadOnlyEditableTable,
   ListBlock: ReadOnlyListBlock,
   SnippetCardBlock: WithoutCardAction("SnippetCardBlock"),
@@ -1051,9 +1108,19 @@ const READ_ONLY_COMPONENTS: Record<string, (ctx: any) => ReactNode> = {
 };
 for (const name of READ_ONLY_NULL) READ_ONLY_COMPONENTS[name] = () => null;
 
+function ReplyEntityList(ctx: any) {
+  const props = ctx.props ?? {};
+  const hasMetadata = props.header != null || props.footer != null;
+  return createElement(chatDefs.EntityList.component, {
+    ...ctx,
+    props: hasMetadata && props.size === "small" ? { ...props, size: "default" } : props,
+  });
+}
+
 const OVERRIDES: Record<string, (ctx: any) => ReactNode> = {
   Slice: (ctx: any) => <ReplySlice props={ctx.props} />,
   Table: ReplyTable,
+  EntityList: ReplyEntityList,
   EditableTable: ReplyEditableTable,
   BarChart: ChartOverride("BarChart", "bar"),
   LineChart: ChartOverride("LineChart", "line"),

@@ -8,7 +8,7 @@ import { formatNumber } from "./format";
 // export and print. Readable text keeps headings, paragraphs with bold/code/links/images, lists, tables, quotes and
 // code; OpenUI programs are turned into the same blocks by openui/shareBlocks.ts.
 
-export type Run = { text: string; bold?: boolean; code?: boolean; link?: boolean; href?: string; image?: string };
+export type Run = { text: string; bold?: boolean; code?: boolean; link?: boolean; strike?: boolean; href?: string; image?: string };
 export type Item = { runs: Run[]; depth: number };
 export interface SourceItem {
   title: string;
@@ -38,12 +38,30 @@ interface MdNode {
   ordered?: boolean;
   lang?: string;
   url?: string;
+  identifier?: string;
+  alt?: string;
   children?: MdNode[];
 }
 
 const markdown = unified().use(remarkParse).use(remarkGfm);
 
-function runs(nodes: MdNode[] = [], style: Omit<Run, "text"> = {}): Run[] {
+function definitions(nodes: MdNode[] = [], out: Record<string, string> = {}): Record<string, string> {
+  for (const n of nodes) {
+    if (n.type === "definition" && typeof n.identifier === "string" && typeof n.url === "string") {
+      const key = n.identifier.toLowerCase();
+      if (!(key in out)) out[key] = n.url;
+    }
+    if (n.children) definitions(n.children, out);
+  }
+  return out;
+}
+
+function imageAlt(n: MdNode): string {
+  const alt = (n.alt ?? n.children?.flatMap((c) => (c.type === "text" ? [c.value ?? ""] : [])).join("") ?? "").trim();
+  return alt || "image";
+}
+
+function runs(nodes: MdNode[] = [], style: Omit<Run, "text"> = {}, defs: Record<string, string> = {}): Run[] {
   return nodes.flatMap((n): Run[] => {
     switch (n.type) {
       case "text":
@@ -51,20 +69,27 @@ function runs(nodes: MdNode[] = [], style: Omit<Run, "text"> = {}): Run[] {
       case "inlineCode":
         return [{ text: n.value ?? "", ...style, code: true }];
       case "strong":
-        return runs(n.children, { ...style, bold: true });
+        return runs(n.children, { ...style, bold: true }, defs);
       case "emphasis":
-        return runs(n.children, style);
+        return runs(n.children, style, defs);
+      case "delete":
+        return runs(n.children, { ...style, strike: true }, defs);
       case "link":
-      case "linkReference":
-        return runs(n.children, { ...style, link: true, href: n.type === "link" ? n.url : undefined });
+        return runs(n.children, { ...style, link: true, href: n.url }, defs);
+      case "linkReference": {
+        const href = defs[(n.identifier ?? "").toLowerCase()];
+        return runs(n.children, { ...style, link: true, ...(href ? { href } : {}) }, defs);
+      }
       case "break":
         return [{ text: "\n", ...style }];
       case "image":
-        return [{ text: n.children?.flatMap((c) => (c.type === "text" ? [c.value ?? ""] : [])).join("") || "image", ...style, image: n.url }];
-      case "imageReference":
-        return [{ text: "image", ...style }];
+        return [{ text: imageAlt(n), ...style, image: n.url }];
+      case "imageReference": {
+        const url = defs[(n.identifier ?? "").toLowerCase()];
+        return [{ text: imageAlt(n), ...style, ...(url ? { image: url } : {}) }];
+      }
       default:
-        return n.children ? runs(n.children, style) : n.value ? [{ text: n.value, ...style }] : [];
+        return n.children ? runs(n.children, style, defs) : n.value ? [{ text: n.value, ...style }] : [];
     }
   });
 }
@@ -76,34 +101,34 @@ const flat = (n: MdNode) =>
     .trim();
 const blank = (rs: Run[]) => rs.every((r) => r.text.trim() === "");
 
-function items(list: MdNode, depth: number): Item[] {
+function items(list: MdNode, depth: number, defs: Record<string, string>): Item[] {
   return (list.children ?? []).flatMap((li) => {
     const own: Run[] = [];
     const nested: Item[] = [];
     for (const c of li.children ?? []) {
-      if (c.type === "list") nested.push(...items(c, depth + 1));
-      else own.push(...(own.length > 0 ? [{ text: " " }] : []), ...(c.type === "code" ? [{ text: c.value ?? "", code: true }] : runs(c.children)));
+      if (c.type === "list") nested.push(...items(c, depth + 1, defs));
+      else own.push(...(own.length > 0 ? [{ text: " " }] : []), ...(c.type === "code" ? [{ text: c.value ?? "", code: true }] : runs(c.children, {}, defs)));
     }
     return blank(own) ? nested : [{ runs: own, depth }, ...nested];
   });
 }
 
-function blocks(nodes: MdNode[] = []): Block[] {
+function blocks(nodes: MdNode[] = [], defs: Record<string, string> = {}): Block[] {
   return nodes.flatMap((n): Block[] => {
     switch (n.type) {
       case "heading":
         return [{ kind: "heading", level: Math.min(6, Math.max(1, n.depth ?? 1)) as 1 | 2 | 3 | 4 | 5 | 6, text: flat(n) }];
       case "paragraph":
       case "html": {
-        const r = n.type === "html" ? [{ text: n.value ?? "" }] : runs(n.children);
+        const r = n.type === "html" ? [{ text: n.value ?? "" }] : runs(n.children, {}, defs);
         return blank(r) ? [] : [{ kind: "para", runs: r }];
       }
       case "list":
-        return [{ kind: "list", ordered: !!n.ordered, items: items(n, 0) }];
+        return [{ kind: "list", ordered: !!n.ordered, items: items(n, 0, defs) }];
       case "code":
         return [{ kind: "code", text: n.value ?? "", language: n.lang || undefined }];
       case "blockquote":
-        return [{ kind: "quote", title: "", runs: (n.children ?? []).flatMap((c, i) => [...(i > 0 ? [{ text: "\n" }] : []), ...runs(c.children)]) }];
+        return [{ kind: "quote", title: "", runs: (n.children ?? []).flatMap((c, i) => [...(i > 0 ? [{ text: "\n" }] : []), ...runs(c.children, {}, defs)]) }];
       case "table": {
         const [head, ...rest] = (n.children ?? []).map((row) => (row.children ?? []).map(flat));
         return head ? [{ kind: "table", head, rows: rest }] : [];
@@ -118,7 +143,8 @@ function blocks(nodes: MdNode[] = []): Block[] {
 
 /** An answer's Markdown as blocks to draw. */
 export function mdBlocks(text: string): Block[] {
-  return blocks((markdown.runSync(markdown.parse(splitMedia(text).text)) as MdNode).children);
+  const children = (markdown.runSync(markdown.parse(splitMedia(text).text)) as MdNode).children ?? [];
+  return blocks(children, definitions(children));
 }
 
 function codeFence(text: string, language?: string): string {
@@ -136,6 +162,7 @@ function runMarkdown(r: Run): string {
     out = `${tick}${out}${tick}`;
   }
   if (r.bold && out.trim() !== "") out = `**${out}**`;
+  if (r.strike && out.trim() !== "") out = `~~${out}~~`;
   if (r.link && r.href) out = `[${out}](${r.href})`;
   return out;
 }

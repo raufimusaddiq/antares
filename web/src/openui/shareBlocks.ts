@@ -1,6 +1,7 @@
 import "./zodConfig"; // must stay first: see the file
 import { mdBlocks, type Block, type Item, type Run, type SourceItem } from "../shareBlocks";
 import { formatNumber } from "../format";
+import { choices, editableDisplay, tableShape } from "./inert";
 import { createQueryManager, createStore, evaluateRoot } from "@openuidev/lang-core";
 import { openuiChatLibrary } from "@openuidev/react-ui/genui-lib";
 import { recover, hasQueryStatements } from "./validate";
@@ -57,7 +58,13 @@ function mediaLinks(v: unknown): Block[] {
   const t = String(v.typeName);
   const p = v.props ?? {};
   if (t === "Image" || t === "ImageBlock") return imageBlock(str(p.alt) || str(p.title), str(p.src));
-  if (t === "ImageGallery") return list(p.images).flatMap((img) => imageBlock(str(propsOf(img).alt), str(propsOf(img).src)));
+  if (t === "ImageGallery") {
+    return list(p.images).flatMap((img) => {
+      const ip = propsOf(img);
+      const alt = [str(ip.alt), str(ip.details)].filter(Boolean).join(" — ");
+      return imageBlock(alt, str(ip.src));
+    });
+  }
   if (t === "ImageText" || t === "ImageTextLarge") {
     return [
       ...imageBlock(str(p.alt) || str(p.title), str(p.src)),
@@ -105,16 +112,24 @@ function inline(text: string): Run[] {
 }
 
 function linesOf(v: unknown): string[] {
-  return node(v).flatMap((b) => {
+  const lines: string[] = [];
+  const images: string[] = [];
+  for (const b of node(v)) {
     if (b.kind === "para") {
       const text = b.runs.map((r) => r.text).join("").trim();
-      return text ? [text] : [];
+      if (text) lines.push(text);
+    } else if (b.kind === "label" || b.kind === "heading") {
+      if (b.text.trim()) lines.push(b.text.trim());
+    } else if (b.kind === "chips") {
+      if (b.items.length) lines.push(b.items.join(", "));
+    } else if (b.kind === "list") {
+      lines.push(...b.items.map((it) => it.runs.map((r) => r.text).join("").trim()).filter(Boolean));
+    } else if (b.kind === "image") {
+      const label = [b.alt, b.host].filter(Boolean).join(" — ");
+      if (label) images.push(label);
     }
-    if (b.kind === "label" || b.kind === "heading") return b.text.trim() ? [b.text.trim()] : [];
-    if (b.kind === "chips") return b.items.length ? [b.items.join(", ")] : [];
-    if (b.kind === "list") return b.items.map((it) => it.runs.map((r) => r.text).join("").trim()).filter(Boolean);
-    return [];
-  });
+  }
+  return [...lines, ...images];
 }
 
 interface SeriesData {
@@ -247,7 +262,54 @@ function generic(v: unknown): Block[] {
 }
 
 const SKIP_GENERIC = /^(variant|size|type|direction|align|justify|gap|wrap|layout|orientation|position|icon|color|role|className|id|src|url|href|action|actionLabel|rules|defaultValue|visible|disabled|name|key|items|children|fields|buttons|content|sections|tabs|rows|columns|data|labels|series|sources|refreshSeconds)$/;
-const NON_CONTENT_VALUE = /^(src|url|href|action|actionLabel|rules|defaultValue|id|name|key|icon|color|variant|size|type|direction|align|justify|gap|wrap|layout|orientation|position|role|className|visible|disabled|refreshSeconds)$/;
+const NON_CONTENT_VALUE = /^(src|url|href|action|actionLabel|rules|defaultValue|id|name|key|icon|color|variant|size|type|direction|align|justify|gap|wrap|layout|orientation|position|role|className|visible|disabled|refreshSeconds|bgColor|bgImageSrc|bgImageAlt|responsive)$/;
+
+function choiceBlocks(items: unknown): Block[] {
+  return choices(items).flatMap((choice): Block[] => [
+    ...(choice.label ? [{ kind: "para", runs: [{ text: choice.label, bold: true }] } as Block] : []),
+    ...(choice.description ? [{ kind: "para", runs: [{ text: choice.description }] } as Block] : []),
+  ]);
+}
+
+function valueBlocks(v: unknown): Block[] {
+  if (typeof v === "string" || typeof v === "number") return para(prim(v));
+  if (Array.isArray(v) || isNode(v)) return node(v);
+  if (v && typeof v === "object" && !isExprObject(v)) return generic(v);
+  return [];
+}
+
+function actionLabels(v: unknown): string[] {
+  if (Array.isArray(v)) return v.flatMap(actionLabels);
+  if (!isNode(v)) return [];
+  const t = String(v.typeName);
+  const p = v.props ?? {};
+  switch (t) {
+    case "Button":
+      return str(p.label) ? [str(p.label)] : [];
+    case "IconButton":
+      return str(p.name) ? [str(p.name)] : [];
+    case "FollowUpItem":
+      return str(p.text) ? [str(p.text)] : [];
+    case "Buttons":
+      return list(p.buttons).flatMap(actionLabels);
+    case "FollowUpBlock":
+      return list(p.items).flatMap(actionLabels);
+    case "Card":
+      return list(p.children).flatMap(actionLabels);
+    case "Form":
+      return [...actionLabels(p.buttons), ...list(p.fields).flatMap(actionLabels)];
+    case "SectionBlock":
+    case "Tabs":
+    case "Accordion":
+      return list(t === "Accordion" ? p.items : t === "Tabs" ? p.items : p.sections).flatMap(actionLabels);
+    case "SectionItem":
+    case "TabItem":
+    case "AccordionItem":
+      return actionLabels(p.content);
+    default:
+      return [];
+  }
+}
 
 function genericContent(k: string, x: unknown): Block[] {
   if (NON_CONTENT_VALUE.test(k)) return [];
@@ -298,7 +360,8 @@ function node(v: unknown): Block[] {
     case "MetricIndicatorInline":
     case "MetricIndicatorWithStrikethrough": {
       const main = [str(p.value), str(p.subtext), trendText(p.trend)].filter(Boolean).join(" ");
-      return [...para(main), ...muted(str(p.previousValue))];
+      const previous = str(p.previousValue);
+      return [...para(main), ...muted(previous ? `Previous: ${previous}` : "")];
     }
     case "Callout":
     case "TextCallout":
@@ -334,15 +397,25 @@ function node(v: unknown): Block[] {
       return rows.length > 0 ? [{ kind: "rows", rows }] : [];
     }
     case "Table": {
-      const all = list(p.columns).map((c) => propsOf(c));
-      const cols = all.filter((c) => {
-        const label = str(c.label);
-        return label !== "" || list(c.data).some((x) => cellText(x, label) !== "");
-      });
-      const n = Math.max(0, ...cols.map((c) => list(c.data).length));
-      const head = cols.map((c) => str(c.label));
-      const rows = Array.from({ length: n }, (_, i) => cols.map((c, j) => cellText(list(c.data)[i], head[j])));
-      return cols.length > 0 && (head.some(Boolean) || rows.length > 0) ? [{ kind: "table", head, rows }] : [];
+      const shape = tableShape(list(p.columns).map((c) => {
+        const cp = propsOf(c);
+        return { label: str(cp.label), data: cp.data };
+      }));
+      if (shape.kind === "rows") {
+        const head = shape.columns.map((c) => c.label);
+        const rows = Array.from({ length: shape.columns[0]?.values.length ?? 0 }, (_, i) =>
+          shape.columns.map((c) => cellText(c.values[i], c.label)),
+        );
+        return head.some(Boolean) || rows.length > 0 ? [{ kind: "table", head, rows }] : [];
+      }
+      const out: Block[] = [];
+      for (const column of shape.columns) {
+        const values = column.values.map((value) => cellText(value, column.label)).filter((value) => value !== "");
+        if (!column.label && values.length === 0) continue;
+        if (column.label) out.push({ kind: "label", text: column.label });
+        if (values.length > 0) out.push({ kind: "list", ordered: false, items: values.map((text) => ({ runs: [{ text }], depth: 0 })) });
+      }
+      return out;
     }
     case "EditableTable": {
       const cols = list(p.columns).map((c) => propsOf(c));
@@ -350,17 +423,19 @@ function node(v: unknown): Block[] {
       const head = cols.map((c) => str(c.header));
       const rows = list(p.data).map((row) => {
         const values = list(propsOf(row).values);
-        return cols.map((c, i) => {
-          let raw = values[i];
-          if (c.type === "select" && typeof raw === "string") {
-            const opt = list(c.options).map((o) => propsOf(o)).find((o) => str(o.value) === raw || str(o.label) === raw);
-            if (opt) raw = str(opt.label) || raw;
-          }
-          return cellText(raw, head[i]);
-        });
+        return cols.map((c, i) => cellText(editableDisplay(c, values[i]), head[i]));
       });
       return head.some(Boolean) || rows.length > 0 ? [{ kind: "table", head, rows }] : [];
     }
+    case "ContextCardBlock":
+    case "VisualCardBlock":
+      return list(p.items).flatMap(node);
+    case "ContextCardItem": {
+      const body = typeof p.body === "string" ? para(p.body) : valueBlocks(p.body);
+      return [...valueBlocks(p.title), ...body];
+    }
+    case "VisualCardItem":
+      return [...valueBlocks(p.body), ...valueBlocks(p.tag)];
     case "TagBlock":
     case "Tag": {
       const items = (t === "TagBlock" ? list(p.tags ?? p.items) : [p])
@@ -384,28 +459,38 @@ function node(v: unknown): Block[] {
     case "Carousel":
       return node(p.children);
     case "Separator":
-      return [{ kind: "rule" }];
+      return [];
     case "Form": {
       const fields = list(p.fields);
       return fields.flatMap((f) => node(f));
     }
     case "FormControl":
-      return [...(str(p.label) ? para(str(p.label), true) : []), ...muted(str(p.hint))];
+      return [...(str(p.label) ? para(str(p.label), true) : []), ...muted(str(p.hint)), ...node(p.input)];
+    case "RadioGroup":
+    case "CheckBoxGroup":
+    case "SwitchGroup":
+    case "OptionCards":
+    case "Chips":
+    case "Select":
+      return choiceBlocks(p.items);
+    case "RadioItem":
+    case "CheckBoxItem":
+    case "SwitchItem":
+    case "OptionCard":
+    case "ChipItem":
+    case "SelectItem":
+      return choiceBlocks([p]);
+    case "Slider":
+      return str(p.label) ? para(str(p.label)) : [];
     case "Button":
     case "Buttons":
     case "IconButton":
+    case "Icon":
     case "FollowUpBlock":
     case "FollowUpItem":
     case "Input":
     case "TextArea":
-    case "Select":
     case "DatePicker":
-    case "Slider":
-    case "CheckBoxGroup":
-    case "RadioGroup":
-    case "SwitchGroup":
-    case "Chips":
-    case "OptionCards":
       return [];
     case "BarChart":
     case "HorizontalBarChart":
@@ -452,13 +537,16 @@ export function openuiBlocks(source: string): Block[] {
       getState: () => undefined,
       resolveRef: () => pending,
       functions: {},
-      actions: openuiChatLibrary.actions,
+      actions: {},
     },
     library: openuiChatLibrary,
     store: createStore(),
     errors: [],
   });
   const blocks = root ? node(root) : [];
+  if (blocks.length === 0 && root) {
+    for (const label of actionLabels(root)) blocks.push(...para(label));
+  }
   if (live) {
     blocks.push({ kind: "para", runs: [{ text: "Live data is available in the chat." }], muted: true });
   }

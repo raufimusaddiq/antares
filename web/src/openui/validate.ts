@@ -602,8 +602,9 @@ function objectField(expr: string, field: string): string | null {
   const close = matchBracket(t, 0);
   if (close !== t.length - 1) return null;
   for (const seg of splitTop(t, 1, close)) {
-    const m = /^([A-Za-z_]\w*)\s*:\s*([\s\S]+)$/.exec(seg.text);
-    if (m && m[1] === field) return m[2].trim();
+    const m = /^(?:"([^"]+)"|'([^']+)'|([A-Za-z_]\w*))\s*:\s*([\s\S]+)$/.exec(seg.text);
+    const key = m?.[1] ?? m?.[2] ?? m?.[3];
+    if (m && key === field) return m[4].trim();
   }
   return null;
 }

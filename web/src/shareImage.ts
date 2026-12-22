@@ -283,14 +283,31 @@ export const SHARE_SERIES = ["#45628f", "#a85470", "#367c6c", "#9f6a2e", "#6f5f9
 function barUnits(ctx: Ctx, unit: string, category: string, series: string[], bars: [string, number[]][], x: number, width: number): Unit[] {
   const many = series.length > 1;
   const labelW = many ? 0 : Math.round(width * 0.3);
-  const track = width - labelW - 150;
+  const valueFont = `700 24px ${SANS}`;
+  ctx.font = valueFont;
+  const formatted = bars.map(([, values]) => values.map((v) => formatNumber(v)));
+  const valueWidths = new Map<string, number>();
+  let maxValueW = 0;
+  for (const row of formatted) {
+    for (const text of row) {
+      if (valueWidths.has(text)) continue;
+      const w = ctx.measureText(text).width;
+      valueWidths.set(text, w);
+      maxValueW = Math.max(maxValueW, w);
+    }
+  }
+  const minTrack = Math.max(120, width * 0.35);
+  const maxReserve = Math.max(0, width - labelW - minTrack);
+  const reserve = Math.min(Math.max(150, maxValueW + 14), maxReserve);
+  const track = Math.max(1, width - labelW - reserve);
+  const valuesUnder = (text: string) => (valueWidths.get(text) ?? 0) + 14 > reserve;
   const max = Math.max(...bars.flatMap(([, v]) => v.map(Math.abs)), 1e-9);
   const fit = (t: string, w: number) => {
     while (t.length > 1 && ctx.measureText(t).width > w) t = t.slice(0, -2) + "…";
     return t;
   };
-  const bar = (label: string, v: number, color: string): Unit => ({
-    h: many ? 44 : 54,
+  const bar = (label: string, v: number, color: string, valueText: string, under: boolean): Unit => ({
+    h: (many ? 44 : 54) + (under ? 34 : 0),
     draw: (y) => {
       ctx.font = `500 24px ${SANS}`;
       ctx.fillStyle = C.ink;
@@ -305,9 +322,10 @@ function barUnits(ctx: Ctx, unit: string, category: string, series: string[], ba
         ctx.strokeStyle = C.ink;
         ctx.stroke();
       }
-      ctx.font = `700 24px ${SANS}`;
+      ctx.font = valueFont;
       ctx.fillStyle = C.ink;
-      ctx.fillText(formatNumber(v), x + labelW + (v !== 0 ? w : 0) + 14, y + 32);
+      if (under) ctx.fillText(valueText, x + labelW, y + 68);
+      else ctx.fillText(valueText, x + labelW + (v !== 0 ? w : 0) + 14, y + 32);
     },
   });
   // The key: a swatch and a name per series, on as many lines as it needs.
@@ -339,8 +357,14 @@ function barUnits(ctx: Ctx, unit: string, category: string, series: string[], ba
     },
   };
   const shown = bars.slice(0, many ? 8 : 16);
-  const rows = shown.flatMap(([label, vs]): Unit[] =>
-    many ? [...textUnits(ctx, [{ text: label, bold: true }], x, width, 24, 38), ...vs.map((v, i) => bar(label, v, SHARE_SERIES[i])), gap(8)] : [bar(label, vs[0], SHARE_SERIES[0])],
+  const rows = shown.flatMap(([label, vs], rowIndex): Unit[] =>
+    many
+      ? [
+          ...textUnits(ctx, [{ text: label, bold: true }], x, width, 24, 38),
+          ...vs.map((v, i) => bar(label, v, SHARE_SERIES[i], formatted[rowIndex]?.[i] ?? formatNumber(v), valuesUnder(formatted[rowIndex]?.[i] ?? formatNumber(v)))),
+          gap(8),
+        ]
+      : [bar(label, vs[0], SHARE_SERIES[0], formatted[rowIndex]?.[0] ?? formatNumber(vs[0]), valuesUnder(formatted[rowIndex]?.[0] ?? formatNumber(vs[0])))],
   );
   const more = bars.length - shown.length;
   const note = [category, unit, more > 0 ? `${more} more in the chat` : ""].filter(Boolean).join(" · ");

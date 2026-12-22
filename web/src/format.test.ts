@@ -41,6 +41,22 @@ describe("reply-data numbers", () => {
     expect(formatNumber("6.000.000")).toBe("6.000.000");
     expect(formatNumber("1234.5")).toBe("1234.5");
   });
+
+  it("splits underscore and camel-case headings before matching identifiers", () => {
+    for (const header of ["order_id", "ItemCode", "Customer_ID", "PostalCode", "AccountNumber"]) {
+      expect(formatNumber(6000000, header), header).toBe("6000000");
+      expect(formatNumber(10000023, header), header).toBe("10000023");
+    }
+  });
+
+  it("groups a year-sized amount or quantity when the heading names a quantity", () => {
+    for (const header of ["Amount", "Amount 2024", "Quantity", "Price", "Total", "Jumlah", "Harga", "Stok"]) {
+      expect(formatNumber(2024, header), header).toBe("2.024");
+      expect(formatNumber(-2024, header), header).toBe("-2.024");
+    }
+    expect(formatNumber(2024, "Year")).toBe("2024");
+    expect(formatNumber(2024, "Tahun")).toBe("2024");
+  });
 });
 
 describe("formatDay", () => {
