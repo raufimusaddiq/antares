@@ -98,6 +98,10 @@ func (s *server) readRequest(w http.ResponseWriter, r *http.Request) (string, Re
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return "", ResolvedPolicy{}, false
 	}
+	if req.Slug == preflightSlug {
+		writeErr(w, http.StatusBadRequest, "slug is reserved")
+		return "", ResolvedPolicy{}, false
+	}
 	if !ValidModelID(req.ImageModel) || !ValidModelID(req.VideoModel) {
 		writeErr(w, http.StatusBadRequest, "invalid media model")
 		return "", ResolvedPolicy{}, false

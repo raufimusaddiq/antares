@@ -631,7 +631,7 @@ func validatePreflightOutput(raw []byte) error {
 }
 
 // preflightSlug is fixed so a run cut short is cleaned up by the next one. Image updates are
-// serialised, and real slugs are derived from random hex.
+// serialised, and the API refuses this slug.
 const preflightSlug = "u_preflight"
 
 // preflight boots a candidate image on a throwaway tenant without network access and checks the
@@ -1413,11 +1413,7 @@ func renderSoulMD() []byte {
 // [llm.limits] max_tokens_per_turn is daemon-level only in vanilla Nouride (config.toml);
 // agent [llm] max_tokens = 0 inherits it via _O(agent.config.llm.maxTokens, model, llm.limits.maxTokensPerTurn, outputOf(model)).
 func (m *Manager) renderAgentConfig(pol ResolvedPolicy) []byte {
-	tools := []string{"ask_agent", "attachment_read"} // all Nouride hands an agent without a tool of its own
-	if len(pol.NourideTools) > 0 {
-		tools = slices.Concat(pol.NourideTools, assistantHandedTools)
-	}
-	return renderPackConfig("Assistant", "🤖", m.cfg.DefaultModel, tools)
+	return renderPackConfig("Assistant", "🤖", m.cfg.DefaultModel, slices.Concat(pol.NourideTools, assistantHandedTools))
 }
 
 func (m *Manager) renderBlogCheckConfig(pol ResolvedPolicy) []byte {

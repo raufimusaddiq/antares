@@ -148,6 +148,7 @@ func TestAuthAndRequestValidation(t *testing.T) {
 		{"reserved default slug", http.MethodPost, "/provision", testProvToken, `{"slug":"default"}`, http.StatusBadRequest},
 		{"traversal slug", http.MethodPost, "/provision", testProvToken, `{"slug":"../escape"}`, http.StatusBadRequest},
 		{"denied exec toolset", http.MethodPost, "/provision", testProvToken, `{"slug":"u_alice001","toolsets":["exec"]}`, http.StatusBadRequest},
+		{"reserved preflight slug", http.MethodPost, "/deprovision", testProvToken, `{"slug":"u_preflight"}`, http.StatusBadRequest},
 		{"duplicate toolset", http.MethodPost, "/provision", testProvToken, `{"slug":"u_alice001","toolsets":["web","web"]}`, http.StatusBadRequest},
 		{"empty toolsets", http.MethodPost, "/provision", testProvToken, `{"slug":"u_alice001","toolsets":[]}`, http.StatusBadRequest},
 		{"bad media model", http.MethodPost, "/provision", testProvToken, `{"slug":"u_alice001","imageModel":"../bad"}`, http.StatusBadRequest},
@@ -375,7 +376,7 @@ func TestSkillsOnlyPolicyAndProvisionerHardening(t *testing.T) {
 	fr := newFakeRunner()
 	srv, tenantsDir := newTestServer(t, fr, "")
 	agentTOML := string((&Manager{cfg: Config{DefaultModel: "gpt-oss-20b"}}).renderAgentConfig(pol))
-	if !strings.Contains(agentTOML, `enabled = ["ask_agent", "attachment_read"]`) || strings.Contains(agentTOML, "memory_read") {
+	if !strings.Contains(agentTOML, `enabled = ["ask_agent", "attachment_read", "mission", "work", "persona", "skill_root"]`) || strings.Contains(agentTOML, "memory_read") {
 		t.Fatalf("skills-only agent config unexpected:\n%s", agentTOML)
 	}
 
