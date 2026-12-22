@@ -81,7 +81,7 @@ func newTestServer(t *testing.T, r Runner, mediaIntURL string) (*server, string)
 }
 
 func validPreflightJSON() string {
-	return `{"health":{"code":200,"body":{"status":"ok","eventProtocol":"1.10"}},"status":{"code":200,"body":{"agents":[{"id":"assistant","enabled":true,"everyTool":false,"tools":["web_search","web_fetch","memory","person","memory_write","notes"]},{"id":"blog-check","enabled":true,"everyTool":false,"tools":["web_search","web_fetch","ask_agent","attachment_read","notes","mission","work","schedule","persona","skill_root"]}]}},"memory":{"code":200}}`
+	return `{"health":{"code":200,"body":{"status":"ok","eventProtocol":"1.10"}},"status":{"code":200,"body":{"agents":[{"id":"assistant","enabled":true,"everyTool":false,"tools":["web_search","web_fetch","memory","person","memory_write","notes","read","write","edit","grep","schedule"]},{"id":"blog-check","enabled":true,"everyTool":false,"tools":["web_search","web_fetch","ask_agent","attachment_read","notes","mission","work","schedule","persona","skill_root"]}]}},"memory":{"code":200}}`
 }
 
 func installExecHealthAndPreflight(fr *fakeRunner, preflight string) {
@@ -1418,5 +1418,17 @@ func TestRotateWithoutContainerCopiesDatabaseAndReappliesPolicy(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(cfgPath); strings.Contains(string(b), "schedule") {
 		t.Fatalf("policy not reapplied:\n%s", b)
+	}
+}
+
+func TestPreflightNeedsEveryGrantedTool(t *testing.T) {
+	good := validPreflightJSON()
+	if err := validatePreflightOutput([]byte(good)); err != nil {
+		t.Fatalf("valid output rejected: %v", err)
+	}
+	for _, drop := range []string{`"memory",`, `"grep",`} {
+		if err := validatePreflightOutput([]byte(strings.Replace(good, drop, "", 1))); err == nil {
+			t.Errorf("output without %s passed", drop)
+		}
 	}
 }

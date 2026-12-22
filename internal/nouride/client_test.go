@@ -349,6 +349,9 @@ func TestToolsetListsMatchProvisioner(t *testing.T) {
 	if got := extract("floorDeniedTools"); !slices.Equal(got, DeniedToolsets) {
 		t.Fatalf("floorDeniedTools drift: provisioner=%v nouride=%v", got, DeniedToolsets)
 	}
+	if got := extract("assistantHandedTools"); !slices.Equal(got, daemonHandedTools) {
+		t.Fatalf("handed tools drift: provisioner=%v nouride=%v", got, daemonHandedTools)
+	}
 
 	// Verify per-toolset built-in tool expansions stay aligned between policy.go and ExpectedToolsForToolsets.
 	for _, ts := range []string{"web", "memory", "notes", "files", "cron", "skills"} {

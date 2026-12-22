@@ -535,15 +535,28 @@ const status=await get("/api/control/status",true);
 const memory=await get("/api/control/memory/agents/assistant",true);
 console.log(JSON.stringify({health:{code:health.code,body:health.body&&{status:health.body.status,eventProtocol:health.body.eventProtocol}},status:{code:status.code,body:{agents:(status.body&&status.body.agents||[]).map(a=>({id:a.id,enabled:a.enabled===true,everyTool:a.everyTool===true,tools:a.tools||[]}))}},memory:{code:memory.code}}));`
 
-// preflightAcceptedTools mirrors what Antares' verifier accepts: the granted tools, the names
-// Nouride 0.8.70 merged them into, and the tools the daemon hands every agent.
-var preflightAcceptedTools = func() map[string]bool {
+// mergedTools maps the names the provisioner writes to the ones Nouride 0.8.70 merged them into.
+var mergedTools = map[string]string{
+	"memory_read":   "memory",
+	"memory_search": "memory",
+	"person_record": "person",
+	"person_notes":  "person",
+}
+
+// preflightGrantedTools is what the preflight tenant's assistant is given: every offered toolset.
+var preflightGrantedTools = func() []string {
 	pol, err := ResolvePolicy(offeredToolsets)
 	if err != nil {
 		panic(err)
 	}
-	out := map[string]bool{"memory": true, "person": true}
-	for _, tool := range slices.Concat(pol.NourideTools, assistantHandedTools) {
+	return pol.NourideTools
+}()
+
+// preflightAcceptedTools mirrors what Antares' verifier accepts: the granted tools under either
+// name, and the tools the daemon hands every agent.
+var preflightAcceptedTools = func() map[string]bool {
+	out := map[string]bool{}
+	for _, tool := range slices.Concat(preflightGrantedTools, assistantHandedTools, slices.Collect(maps.Values(mergedTools))) {
 		out[tool] = true
 	}
 	return out
@@ -595,12 +608,18 @@ func validatePreflightOutput(raw []byte) error {
 				return fmt.Errorf("agent %q lists unknown tool %q", agent.ID, tool)
 			}
 		}
-		if agent.ID == "assistant" && len(agent.Tools) > 0 {
-			assistant = true
+		if agent.ID != "assistant" {
+			continue
+		}
+		assistant = true
+		for _, tool := range preflightGrantedTools {
+			if !slices.Contains(agent.Tools, tool) && !slices.Contains(agent.Tools, mergedTools[tool]) {
+				return fmt.Errorf("assistant lost granted tool %q", tool)
+			}
 		}
 	}
 	if !assistant {
-		return errors.New("assistant is missing, disabled or has no tools")
+		return errors.New("assistant is missing or disabled")
 	}
 	if out.Memory.Code != http.StatusOK {
 		return fmt.Errorf("memory answered %d", out.Memory.Code)
@@ -957,10 +976,14 @@ func (m *Manager) removeDBCopy(ctx context.Context, slug, image string) {
 	}
 }
 
+// dbCopyBudget is generous for tenant databases, which are tens of megabytes. A copy or restore that
+// also runs out of opBudget is repeated from the start by the next rotate.
+const dbCopyBudget = 90 * time.Second
+
 func (m *Manager) runTenantHelper(ctx context.Context, slug, image, script string) error {
 	name := m.ContainerName(slug) + ".db"
 	target := filepath.Join(m.cfg.TenantsDir, slug)
-	cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	cctx, cancel := context.WithTimeout(ctx, dbCopyBudget)
 	defer cancel()
 	_, _, err := m.runner.Run(cctx, "run", "--rm", "--name", name, "--network", "none", "--entrypoint", "sh", "-v", target+":/target", image, "-c", script)
 	if err != nil {
