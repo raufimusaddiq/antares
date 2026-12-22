@@ -1,9 +1,7 @@
 package nouride
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -20,8 +18,7 @@ var (
 	mediaFileRE      = regexp.MustCompile(`^[a-f0-9]{32}\.(png|jpg|jpeg|webp|gif|mp4|webm|mov)$`)
 )
 
-// MediaClient reads per-tenant generated media and manages default media models
-// on tools/media-mcp over its internal bearer-authenticated API.
+// MediaClient reads per-tenant generated media from tools/media-mcp over its internal bearer-authenticated API.
 type MediaClient struct {
 	base   *url.URL
 	token  string
@@ -79,43 +76,4 @@ func (m *MediaClient) Media(ctx context.Context, slug, rawPath string) ([]byte, 
 		return nil, "", ErrMediaNotFound
 	}
 	return raw, resp.Header.Get("Content-Type"), nil
-}
-
-// MediaModelsView reflects media-mcp's /internal/config/models payload.
-type MediaModelsView struct {
-	ImageModel          string `json:"imageModel"`
-	VideoModel          string `json:"videoModel"`
-	EffectiveImageModel string `json:"effectiveImageModel"`
-	EffectiveVideoModel string `json:"effectiveVideoModel"`
-	DefaultImageModel   string `json:"defaultImageModel"`
-	DefaultVideoModel   string `json:"defaultVideoModel"`
-}
-
-func (m *MediaClient) SetModels(ctx context.Context, imageModel, videoModel string) (MediaModelsView, error) {
-	if !ValidMediaModel(imageModel) || !ValidMediaModel(videoModel) {
-		return MediaModelsView{}, permanent("invalid media model")
-	}
-	body, _ := json.Marshal(map[string]string{"imageModel": imageModel, "videoModel": videoModel})
-	req, err := http.NewRequestWithContext(ctx, http.MethodPut, m.base.String()+"/internal/config/models", bytes.NewReader(body))
-	if err != nil {
-		return MediaModelsView{}, permanent("could not build media-mcp request")
-	}
-	req.Header.Set("Authorization", "Bearer "+m.token)
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := m.client.Do(req)
-	if err != nil {
-		return MediaModelsView{}, transient("media-mcp unreachable")
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusBadRequest {
-		return MediaModelsView{}, permanent("media-mcp rejected model ids")
-	}
-	if resp.StatusCode != http.StatusOK {
-		return MediaModelsView{}, transient("media-mcp failed to update models")
-	}
-	var out MediaModelsView
-	if json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&out) != nil {
-		return MediaModelsView{}, transient("media-mcp sent unreadable models")
-	}
-	return out, nil
 }

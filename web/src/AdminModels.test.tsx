@@ -16,8 +16,6 @@ const purposes = (over: Record<string, unknown> = {}) => ({
   chat: { current: "", effective: "", warning: "" },
   summary: { current: "gpt-oss-20b", effective: "gpt-oss-20b", warning: "" },
   blog_assistant: { current: "", effective: "", warning: "" },
-  image: { current: "", effective: "", warning: "" },
-  video: { current: "", effective: "", warning: "" },
   ...over,
 });
 const text = ["chat", "summary", "blog_assistant"];
@@ -27,14 +25,13 @@ const view = (over: Record<string, unknown> = {}) => ({
     { id: "deepseek", name: "DeepSeek", on: true, purposes: text, defaultFor: [], usage: { calls: 812, tokens: 9_400_000 } },
     { id: "gpt-oss-20b", name: "GPT OSS 20B", on: true, purposes: text, defaultFor: ["summary"], usage: null },
     { id: "glm", name: "GLM", on: false, purposes: text, defaultFor: [], usage: { calls: 96, tokens: 1_100_000 } },
-    { id: "agnes", name: "Agnes Image", on: true, purposes: ["image"], defaultFor: ["image"], usage: null },
   ],
   purposes: purposes(),
   ...over,
 });
 
 /** The Models routes, scripted; every call is recorded so a test can say what was sent. */
-function server(o: { read?: () => unknown | number; policy?: (b: unknown) => Response; defaults?: (b: unknown) => Response; media?: (b: unknown) => Response } = {}) {
+function server(o: { read?: () => unknown | number; policy?: (b: unknown) => Response; defaults?: (b: unknown) => Response } = {}) {
   const calls: { method: string; path: string; body: unknown }[] = [];
   vi.stubGlobal(
     "fetch",
@@ -48,7 +45,6 @@ function server(o: { read?: () => unknown | number; policy?: (b: unknown) => Res
       }
       if (u.pathname === "/api/admin/model-policy") return o.policy ? o.policy(body) : json(200, { blocked: (body as { blocked: string[] }).blocked });
       if (u.pathname === "/api/admin/model-defaults") return o.defaults ? o.defaults(body) : json(200, view());
-      if (u.pathname === "/api/admin/media-models") return o.media ? o.media(body) : json(200, {});
       return json(404, {});
     }),
   );
@@ -65,6 +61,7 @@ describe("Admin → Models", () => {
     expect(screen.getByText("812 calls · 9.4M tokens")).toBeTruthy();
     expect(screen.getByText("Summaries and titles", { selector: "td" })).toBeTruthy();
     expect(document.body.textContent).toContain("never per person");
+    expect(document.body.textContent).toContain("Images and videos have no setting here: each one uses the cheapest model Kenari offers at that moment, and the result shows the model and its estimated cost.");
   });
 
   it("switches a model off by sending the list of models that are off, and reads again", async () => {
@@ -91,23 +88,22 @@ describe("Admin → Models", () => {
     await screen.findByRole("rowheader", { name: "DeepSeek" });
     const chat = screen.getByLabelText("Chat") as HTMLSelectElement;
     expect([...chat.options].map((o) => o.textContent)).toEqual(["Service default", "DeepSeek", "GPT OSS 20B"]);
-    const image = screen.getByLabelText("Images") as HTMLSelectElement;
-    expect([...image.options].map((o) => o.textContent)).toEqual(["Service default", "Agnes Image"]);
     expect((screen.getByLabelText("Summaries and titles") as HTMLSelectElement).value).toBe("gpt-oss-20b");
+    expect(screen.queryByLabelText("Images")).toBeNull();
+    expect(screen.queryByLabelText("Videos")).toBeNull();
   });
 
-  it("saves text defaults and media defaults through their own routes, only what changed", async () => {
+  it("saves text defaults through their own route, only what changed", async () => {
     const calls = server();
     render(<AdminScreens route={{ kind: "models" }} onNavigate={vi.fn()} />);
     await screen.findByRole("rowheader", { name: "DeepSeek" });
     const save = screen.getByRole("button", { name: "Save defaults" }) as HTMLButtonElement;
     expect(save.disabled).toBe(true);
     fireEvent.change(screen.getByLabelText("Chat"), { target: { value: "deepseek" } });
-    fireEvent.change(screen.getByLabelText("Images"), { target: { value: "agnes" } });
     expect(screen.getByText("Not saved yet.")).toBeTruthy();
     fireEvent.click(save);
     await waitFor(() => expect(calls.find((c) => c.path === "/api/admin/model-defaults")?.body).toEqual({ chat: "deepseek" }));
-    await waitFor(() => expect(calls.find((c) => c.path === "/api/admin/media-models")?.body).toEqual({ image: "agnes", video: "" }));
+    expect(calls.filter((c) => c.method === "PUT")).toHaveLength(1);
   });
 
   it("warns that a saved default is no longer in use, and keeps showing the saved choice", async () => {

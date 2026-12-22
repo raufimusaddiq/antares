@@ -158,7 +158,6 @@ function api(req, res, url) {
   if (/^\/api\/blog\/notices\/[^/]+\/seen$/.test(url.pathname) && req.method === "POST") { state.notices = []; res.writeHead(204); return res.end(); }
   // Spec 005: Admin → Capabilities. The mock keeps the writing-rules switch and answers like the server (counts only, the warning when asked for).
   if (state.admin && state.writing && url.pathname === "/api/admin/tool-policy" && req.method === "GET") return send(200, { tools: [{ name: "web", label: "Web search", description: "Search the web.", state: "on", reason: "" }], custom: false, reverifying: 0 });
-  if (state.admin && state.writing && url.pathname === "/api/admin/media-models" && req.method === "GET") return send(200, { image: { current: "", default: "img", options: [{ id: "img", name: "img", free: true }] }, video: { current: "", default: "vid", options: [{ id: "vid", name: "vid", free: false }] }, catalogue: "ok", reverifying: 0 });
   if (state.admin && state.writing && url.pathname === "/api/admin/runtime-update" && req.method === "GET") return send(200, { state: "OK", pullTarget: "ghcr.io/example/runtime:latest", activeImage: "ghcr.io/example/runtime@sha256:0123456789abcdef", imageId: "sha256:0123456789abcdef", digest: "ghcr.io/example/runtime@sha256:0123456789abcdef", createdAt: "2026-12-07T00:00:00Z", updateAvailable: false, latestDigest: "sha256:0123456789abcdef", latestCheckedAt: "2026-12-07T00:00:00Z", containers: { total: 2, running: 2, upToDate: 2, outdated: 0 }, tenants: { ready: 2, configuring: 0, failed: 0, unprovisioned: 0 } });
   if (state.admin && state.writing && url.pathname === "/api/admin/runtime-update" && req.method === "POST") return send(200, { pullTarget: "ghcr.io/example/runtime:latest", activeImage: "ghcr.io/example/runtime@sha256:0123456789abcdef", imageId: "sha256:0123456789abcdef", digest: "ghcr.io/example/runtime@sha256:0123456789abcdef", createdAt: "2026-12-07T00:00:00Z", updated: false, reverifying: 2 });
   if (state.admin && state.writing && url.pathname === "/api/admin/writing-rules") {
@@ -189,7 +188,6 @@ function api(req, res, url) {
     let raw = ""; req.on("data", (d) => (raw += d)); req.on("end", () => { Object.assign(state.models.current, JSON.parse(raw)); send(200, modelsView()); });
     return;
   }
-  if (state.admin && state.models && url.pathname === "/api/admin/media-models" && req.method === "PUT") { send(200, {}); return; }
   if (state.admin && url.pathname === "/api/admin/blog-posts" && req.method === "GET") {
     const f = url.searchParams.get("state");
     const items = state.posts.filter((p) => !f || p.state === f);
@@ -1388,19 +1386,17 @@ async function shareSettings(browser) {
 await new Promise((r) => server.listen(0, "127.0.0.1", r));
 base = `http://127.0.0.1:${server.address().port}`;
 const freshModels = () => ({
-  current: { chat: "", summary: "gpt-oss-20b", blog_assistant: "kimi-k2", image: "", video: "" },
+  current: { chat: "", summary: "gpt-oss-20b", blog_assistant: "kimi-k2" },
   rows: [
     { id: "deepseek-v3.2", name: "deepseek-v3.2", on: true, purposes: ["chat", "summary", "blog_assistant"], defaultFor: [], usage: { calls: 812, tokens: 9400000 } },
     { id: "gpt-oss-20b", name: "gpt-oss-20b", on: true, purposes: ["chat", "summary", "blog_assistant"], defaultFor: ["summary"], usage: null },
     { id: "glm-4.6", name: "glm-4.6", on: false, purposes: ["chat", "summary", "blog_assistant"], defaultFor: [], usage: { calls: 96, tokens: 1100000 } },
-    { id: "agnes-image-2-5-flash:free", name: "agnes-image-2-5-flash:free", on: true, purposes: ["image"], defaultFor: ["image"], usage: null },
-    { id: "veo-3.1-lite", name: "veo-3.1-lite", on: true, purposes: ["video"], defaultFor: ["video"], usage: null },
   ],
 });
 function modelsView() {
   const m = state.models;
   const st = (p) => ({ current: m.current[p], effective: m.current[p] === "kimi-k2" ? "" : m.current[p], warning: m.current[p] === "kimi-k2" ? "not_listed" : "" });
-  return { catalogue: "ok", models: m.rows, purposes: { chat: st("chat"), summary: st("summary"), blog_assistant: st("blog_assistant"), image: st("image"), video: st("video") } };
+  return { catalogue: "ok", models: m.rows, purposes: { chat: st("chat"), summary: st("summary"), blog_assistant: st("blog_assistant") } };
 }
 // ONLY=admin-a11y: the new admin and author screens for keyboard and screen-reader users (spec 004, T044), on a phone and a desktop: every control has
 // a name, every touch target on a phone is at least 44 px, a switch works from the keyboard and keeps focus when the screen reloads, focus lands somewhere
@@ -1477,7 +1473,7 @@ async function adminModels(browser) {
       await page.waitForSelector(".purpose-row", { timeout: 8000 }).catch(() => {});
       const m = await page.evaluate(() => ({ purposes: document.querySelectorAll(".purpose-row").length, switches: document.querySelectorAll("input.switch").length, warn: document.querySelectorAll(".purpose-note.warn").length, nav: [...document.querySelectorAll(".admin-nav a")].filter((a) => { const r = document.createRange(); r.selectNodeContents(a); return new Set([...r.getClientRects()].map((b) => Math.round(b.top))).size > 1; }).length }));
       let f = await fits(page, w);
-      check(`admin models, ${label} ${scheme}: five purposes, a switch per model, the warning for the dropped default, nav intact, the page fits`, m.purposes === 5 && m.switches === 5 && m.warn === 1 && m.nav === 0 && f.widened <= 0 && f.overflowX <= 0, JSON.stringify({ ...m, ...f }));
+      check(`admin models, ${label} ${scheme}: three purposes, a switch per model, the warning for the dropped default, nav intact, the page fits`, m.purposes === 3 && m.switches === 3 && m.warn === 1 && m.nav === 0 && f.widened <= 0 && f.overflowX <= 0, JSON.stringify({ ...m, ...f }));
       check(`admin models, ${label} ${scheme}: no control draws over another`, (await overlaps(page)).length === 0, JSON.stringify(await overlaps(page)));
       await page.screenshot({ path: path.join(outDir, `admin-models-${label}-${scheme}.png`), fullPage: true });
       await page.getByLabel("gpt-oss-20b for everyone").click();

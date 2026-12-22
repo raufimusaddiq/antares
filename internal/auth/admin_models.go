@@ -20,11 +20,11 @@ import (
 )
 
 // Admin → Models (specs/004-admin-full-control): every model Kenari offers with an on/off switch (the block list), the default
-// per purpose, and per-model usage totals. One read for the screen; the writes are PUT /api/admin/model-policy (switches),
-// PUT /api/admin/model-defaults and PUT /api/admin/media-models.
+// per purpose, and per-model usage totals. One read for the screen; the writes are PUT /api/admin/model-policy (switches)
+// and PUT /api/admin/model-defaults.
 
 // The purposes a model is chosen for.
-var purposeOrder = []string{"chat", "summary", "blog_assistant", "image", "video"}
+var purposeOrder = []string{"chat", "summary", "blog_assistant"}
 
 type modelRow struct {
 	ID         string            `json:"id"`
@@ -58,10 +58,6 @@ func (a *Auth) modelsView(ctx context.Context) (modelsView, error) {
 	if err != nil {
 		return v, err
 	}
-	image, video, err := store.TenantMediaModels(ctx, a.db)
-	if err != nil {
-		return v, err
-	}
 	usage, err := store.ModelUsageTotals(ctx, a.db, a.now().Add(-30*24*time.Hour))
 	if err != nil {
 		return v, err
@@ -72,20 +68,8 @@ func (a *Auth) modelsView(ctx context.Context) (modelsView, error) {
 			cat, v.Catalogue = m, "ok"
 		}
 	}
-	var mediaCat []kenari.Model
-	var mediaOK bool
-	if a.mediaCatalogue == nil {
-		mediaCat, mediaOK = cat, v.Catalogue == "ok"
-	} else {
-		if m, err := a.mediaCatalogue.List(ctx); err == nil {
-			mediaCat, mediaOK = m, true
-		}
-	}
 	now := a.now()
-	current := map[string]string{"chat": defaults["chat"], "summary": defaults["summary"], "blog_assistant": defaults["blog_assistant"], "image": image, "video": video}
-	// What each purpose really runs: the saved choice, else the plugin's own pick for media (so switching that one off is refused too).
-	running := map[string]string{"chat": defaults["chat"], "summary": defaults["summary"], "blog_assistant": defaults["blog_assistant"],
-		"image": firstNonEmpty(image, defaultImageModel), "video": firstNonEmpty(video, defaultVideoModel)}
+	current := map[string]string{"chat": defaults["chat"], "summary": defaults["summary"], "blog_assistant": defaults["blog_assistant"]}
 
 	rows := map[string]*modelRow{}
 	add := func(id, name string, free bool) *modelRow {
@@ -110,15 +94,6 @@ func (a *Auth) modelsView(ctx context.Context) (modelsView, error) {
 			r.Purposes = append(r.Purposes, "chat", "summary", "blog_assistant")
 		}
 	}
-	for _, m := range mediaCat {
-		free := m.Pricing != nil && m.Pricing.Free
-		if slices.Contains(m.Endpoints, "images") && m.HasModalities && m.Modalities.AcceptsInput("text") {
-			add(m.ID, m.Name, free).Purposes = append(rows[m.ID].Purposes, "image")
-		}
-		if slices.Contains(m.Endpoints, "videos") && m.HasModalities && m.Modalities.AcceptsInput("text") {
-			add(m.ID, m.Name, free).Purposes = append(rows[m.ID].Purposes, "video")
-		}
-	}
 	for _, id := range blocked { // a switched-off model Kenari no longer lists must still be switchable back on
 		add(id, "", false)
 	}
@@ -127,15 +102,6 @@ func (a *Auth) modelsView(ctx context.Context) (modelsView, error) {
 		if cur := current[p]; cur != "" {
 			pv.Effective = cur
 			switch {
-			case p == "image" || p == "video":
-				switch {
-				case slices.Contains(blocked, cur):
-					pv.Warning = modelpolicy.Off
-				case mediaOK && !slices.ContainsFunc(mediaCat, func(m kenari.Model) bool {
-					return m.ID == cur && slices.Contains(m.Endpoints, map[string]string{"image": "images", "video": "videos"}[p])
-				}):
-					pv.Warning = modelpolicy.NotListed
-				}
 			case v.Catalogue == "ok":
 				pv.Warning = modelpolicy.Reason(cat, blocked, cur, now)
 			case slices.Contains(blocked, cur):
@@ -146,7 +112,7 @@ func (a *Auth) modelsView(ctx context.Context) (modelsView, error) {
 			}
 		}
 		v.Purposes[p] = pv
-		if id := running[p]; id != "" {
+		if id := current[p]; id != "" {
 			r := add(id, "", false)
 			if pv.Warning == "" {
 				r.DefaultFor = append(r.DefaultFor, p)
@@ -158,13 +124,6 @@ func (a *Auth) modelsView(ctx context.Context) (modelsView, error) {
 	}
 	sort.Slice(v.Models, func(i, j int) bool { return v.Models[i].ID < v.Models[j].ID })
 	return v, nil
-}
-
-func firstNonEmpty(a, b string) string {
-	if a != "" {
-		return a
-	}
-	return b
 }
 
 func (a *Auth) adminModels(w http.ResponseWriter, r *http.Request) {

@@ -292,10 +292,6 @@ func TestHelperAndMediaClientAndIDOR(t *testing.T) {
 			_, _ = w.Write([]byte("PNGDATA"))
 			return
 		}
-		if r.URL.Path == "/internal/config/models" {
-			_, _ = w.Write([]byte(`{"imageModel":"img1","videoModel":"vid1","effectiveImageModel":"img1","effectiveVideoModel":"vid1","defaultImageModel":"d1","defaultVideoModel":"d2"}`))
-			return
-		}
 		w.WriteHeader(http.StatusNotFound)
 	}))
 	defer mediaSrv.Close()
@@ -314,10 +310,6 @@ func TestHelperAndMediaClientAndIDOR(t *testing.T) {
 	data, mt, err := mc.Media(context.Background(), "u_alice001", "/u_alice001/0123456789abcdef0123456789abcdef.png")
 	if err != nil || string(data) != "PNGDATA" || mt != "image/png" {
 		t.Fatalf("Media happy path failed: %q %q %v", data, mt, err)
-	}
-	mv, err := mc.SetModels(context.Background(), "img1", "vid1")
-	if err != nil || mv.ImageModel != "img1" {
-		t.Fatalf("SetModels: %+v err=%v", mv, err)
 	}
 }
 

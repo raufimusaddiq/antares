@@ -118,8 +118,7 @@ func run() error {
 		return err
 	}
 	tenants, err := tenant.New(tenant.Options{DB: db, Box: box, Helper: helper, Verifier: verifier,
-		ToolPolicy:  func(ctx context.Context) ([]string, string, error) { return store.TenantToolPolicy(ctx, db) },
-		MediaModels: func(ctx context.Context) (string, string, error) { return store.TenantMediaModels(ctx, db) }})
+		ToolPolicy: func(ctx context.Context) ([]string, string, error) { return store.TenantToolPolicy(ctx, db) }})
 	if err != nil {
 		return err
 	}
@@ -138,21 +137,12 @@ func run() error {
 	}
 	nourideClient := nouride.NewClient(nouride.ClientOptions{ContainerPrefix: cfg.NourideContainerPrefix})
 	var mediaSource chat.MediaSource
-	var mediaSync auth.MediaModelsSync
 	if cfg.MediaMCPConfigured() {
 		mc, err := nouride.NewMediaClient(cfg.MediaMCPURL, string(cfg.MediaMCPInternalToken), nil)
 		if err != nil {
 			return err
 		}
 		mediaSource = mc
-		mediaSync = mc
-		if img, vid, err := store.TenantMediaModels(ctx, db); err == nil && (img != "" || vid != "") {
-			sctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-			if _, err := mc.SetModels(sctx, img, vid); err != nil {
-				log.Printf("media-mcp: initial model sync deferred: %v", err)
-			}
-			cancel()
-		}
 	}
 	var vapid *push.VAPID
 	if cfg.PushConfigured() {
@@ -172,10 +162,6 @@ func run() error {
 	if cfg.ModelsURL != kenari.DefaultURL {
 		base := strings.TrimSuffix(strings.TrimRight(cfg.ModelsURL, "/"), "/models")
 		usageGateway = literouter.New(base, cfg.ModelsAPIKey, nil)
-	}
-	var mediaCat auth.ModelCatalogue
-	if cfg.ModelsURL != kenari.DefaultURL {
-		mediaCat = kenari.New(kenari.DefaultURL, nil)
 	}
 	if len(cfg.TitleAPIKey) > 0 {
 		m := &chat.TitleModel{URL: cfg.TitleBaseURL, Key: string(cfg.TitleAPIKey), Model: cfg.TitleModel,
@@ -220,8 +206,6 @@ func run() error {
 		// Admin → Assistant tools shows this while no policy is saved.
 		DefaultToolsets: cfg.TenantToolsets,
 		Catalogue:       chatCat,
-		MediaCatalogue:  mediaCat,
-		MediaModelsSync: mediaSync,
 		NourideUpdater:  helper,
 	})
 	if err != nil {

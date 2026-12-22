@@ -131,15 +131,8 @@ func ValidateAllowedToolsets(names []string) error {
 
 // Policy carries the tenant policy forwarded to nouride-provisioner.
 type Policy struct {
-	Toolsets   []string
-	ImageModel string
-	VideoModel string
+	Toolsets []string
 }
-
-var mediaModelID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/-]{0,99}$`)
-
-// ValidMediaModel reports whether s is empty (the default) or a valid model id.
-func ValidMediaModel(s string) bool { return s == "" || mediaModelID.MatchString(s) }
 
 func parseOrigin(raw string) (*url.URL, error) {
 	u, err := url.Parse(raw)
@@ -347,15 +340,10 @@ func (h *Helper) issue(ctx context.Context, path, slug string, p Policy) (Creden
 	if p.Toolsets != nil && ValidateOfferedToolsets(p.Toolsets) != nil {
 		return Credential{}, permanent("invalid tenant tool policy")
 	}
-	if !ValidMediaModel(p.ImageModel) || !ValidMediaModel(p.VideoModel) {
-		return Credential{}, permanent("invalid media model")
-	}
 	reqBody := struct {
-		Slug       string   `json:"slug"`
-		Toolsets   []string `json:"toolsets,omitempty"`
-		ImageModel string   `json:"imageModel,omitempty"`
-		VideoModel string   `json:"videoModel,omitempty"`
-	}{slug, p.Toolsets, p.ImageModel, p.VideoModel}
+		Slug     string   `json:"slug"`
+		Toolsets []string `json:"toolsets,omitempty"`
+	}{slug, p.Toolsets}
 	body, _ := json.Marshal(reqBody)
 	hr, err := http.NewRequestWithContext(ctx, http.MethodPost, h.base.String()+path, bytes.NewReader(body))
 	if err != nil {

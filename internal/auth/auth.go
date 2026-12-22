@@ -61,12 +61,8 @@ type Options struct {
 	// DefaultToolsets is the tenant toolset policy while an admin has set none (ANTARES_TENANT_ALLOWED_TOOLSETS),
 	// shown in Admin → Assistant tools.
 	DefaultToolsets []string
-	// Catalogue is Kenari's model list, the source of the admin's image and video model choices; nil lists none.
+	// Catalogue is Kenari's model list the admin's model switches and defaults come from; nil lists none.
 	Catalogue ModelCatalogue
-	// MediaCatalogue is the list the image and video choices come from (always Kenari's). Nil: the same as Catalogue.
-	MediaCatalogue ModelCatalogue
-	// MediaModelsSync, if set, pushes updated image/video model defaults to the isolated media-mcp service.
-	MediaModelsSync MediaModelsSync
 	// NourideUpdater queries and pulls the Nouride container image on the host provisioner.
 	NourideUpdater NourideUpdater
 }
@@ -77,9 +73,9 @@ type NourideUpdater interface {
 	PullImage(ctx context.Context) (nouride.ImageUpdateResult, error)
 }
 
-// MediaModelsSync syncs global image and video model defaults to tools/media-mcp.
-type MediaModelsSync interface {
-	SetModels(ctx context.Context, imageModel, videoModel string) (nouride.MediaModelsView, error)
+// ModelCatalogue is the Kenari model list the admin's models come from.
+type ModelCatalogue interface {
+	List(ctx context.Context) ([]kenari.Model, error)
 }
 
 // AccountUsage is the provider account reader the admin route calls.
@@ -116,8 +112,6 @@ type Auth struct {
 	limits         *requestLimits
 	tools          []string // DefaultToolsets
 	catalogue      ModelCatalogue
-	mediaCatalogue ModelCatalogue
-	mediaSync      MediaModelsSync
 	nourideUpdater NourideUpdater
 }
 
@@ -140,18 +134,11 @@ func New(o Options) (*Auth, error) {
 		return nil, errors.New("request limits must be positive integers")
 	}
 	a := &Auth{limits: newRequestLimits(limits), db: o.DB, ep: o.Endpoints, clientID: o.ClientID, secret: o.ClientSecret,
-		origin: strings.TrimRight(o.PublicOrigin, "/"), client: o.HTTPClient, now: o.Now, flows: newFlowStore(), tenants: o.Tenants, chat: o.Chat, push: o.Push, blog: o.Blog, usage: o.KenariUsage, tools: o.DefaultToolsets, catalogue: o.Catalogue, mediaCatalogue: o.MediaCatalogue, mediaSync: o.MediaModelsSync, nourideUpdater: o.NourideUpdater}
+		origin: strings.TrimRight(o.PublicOrigin, "/"), client: o.HTTPClient, now: o.Now, flows: newFlowStore(), tenants: o.Tenants, chat: o.Chat, push: o.Push, blog: o.Blog, usage: o.KenariUsage, tools: o.DefaultToolsets, catalogue: o.Catalogue, nourideUpdater: o.NourideUpdater}
 	a.blogReads = a.publicBucket(blogReadsPerMinute, "Too many reads; retry later")
 	a.blogImages = a.publicBucket(blogImagesPerMinute, "Too many image reads; retry later")
 	a.ver = &verifier{ep: o.Endpoints, clientID: o.ClientID, client: o.HTTPClient, now: o.Now}
 	return a, nil
-}
-
-func (a *Auth) mediaModelCatalogue() ModelCatalogue {
-	if a.mediaCatalogue != nil {
-		return a.mediaCatalogue
-	}
-	return a.catalogue
 }
 
 // ---- tokens -------------------------------------------------------------
