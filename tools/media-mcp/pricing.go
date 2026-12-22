@@ -29,48 +29,56 @@ type priceLine struct {
 	Variant  *string `json:"variant"`
 }
 
-// mediaPrices keeps the last price list that was read. A failed refresh keeps the old list.
-type mediaPrices struct {
-	mu    sync.Mutex
-	lines map[string][]priceLine
-	next  time.Time
+// mediaModel is what one /models row says about a model's prices and the clips it can make.
+type mediaModel struct {
+	lines       []priceLine
+	durations   []int
+	resolutions []string
 }
 
-func parsePriceLines(raw []byte) (map[string][]priceLine, bool) {
+// mediaPrices keeps the last list that was read, so a job's length and price come from the same answer. A failed refresh
+// keeps the old list.
+type mediaPrices struct {
+	mu     sync.Mutex
+	models map[string]mediaModel // nil until a list was read
+	next   time.Time
+}
+
+func parseMediaModels(raw []byte) (map[string]mediaModel, bool) {
 	var out struct {
 		Data []struct {
 			ID      string `json:"id"`
 			Pricing struct {
 				Free bool `json:"free"`
 			} `json:"pricing"`
-			Lines json.RawMessage `json:"pricing_lines"`
+			Lines       json.RawMessage `json:"pricing_lines"`
+			Durations   []int           `json:"video_durations"`
+			Resolutions []string        `json:"video_resolutions"`
 		} `json:"data"`
 	}
 	if json.Unmarshal(raw, &out) != nil || len(out.Data) == 0 {
 		return nil, false
 	}
-	m := map[string][]priceLine{}
+	m := map[string]mediaModel{}
 	for _, d := range out.Data {
+		row := mediaModel{durations: d.Durations, resolutions: d.Resolutions}
 		if d.Pricing.Free {
 			zero := int64(0)
-			m[d.ID] = []priceLine{
+			row.lines = []priceLine{
 				{Billable: "output_image", Endpoint: "images", Unit: "image", MicroIDR: &zero},
 				{Billable: "output_video", Endpoint: "videos", Unit: "second", MicroIDR: &zero},
 			}
-			continue
+		} else if len(d.Lines) > 0 && json.Unmarshal(d.Lines, &row.lines) != nil {
+			row.lines = nil // one unusable row leaves that model without a price, not the whole list
 		}
-		var lines []priceLine
-		if len(d.Lines) == 0 || json.Unmarshal(d.Lines, &lines) != nil {
-			continue // one unusable row leaves that model without a price, not the whole list
-		}
-		m[d.ID] = lines
+		m[d.ID] = row
 	}
 	return m, true
 }
 
-// priceLines holds the lock while it reads the list on purpose: a job that ran past a read in progress would see no
+// mediaModel looks a model up; read is false while no list could be read yet. It holds the lock while it reads the list on purpose: a job that ran past a read in progress would see no
 // price and skip the rupiah limit.
-func (k *KenariClient) priceLines(ctx context.Context, model string) []priceLine {
+func (k *KenariClient) mediaModel(ctx context.Context, model string) (m mediaModel, read bool) {
 	k.prices.mu.Lock()
 	defer k.prices.mu.Unlock()
 	if now := time.Now(); !now.Before(k.prices.next) {
@@ -78,12 +86,12 @@ func (k *KenariClient) priceLines(ctx context.Context, model string) []priceLine
 		defer cancel()
 		k.prices.next = now.Add(priceRetryAfter)
 		if status, raw, _, err := k.doJSON(pctx, http.MethodGet, "/models", nil, 2<<20); err == nil && status == http.StatusOK {
-			if m, ok := parsePriceLines(raw); ok {
-				k.prices.lines, k.prices.next = m, now.Add(priceTTL)
+			if list, ok := parseMediaModels(raw); ok {
+				k.prices.models, k.prices.next = list, now.Add(priceTTL)
 			}
 		}
 	}
-	return k.prices.lines[model]
+	return k.prices.models[model], k.prices.models != nil
 }
 
 // unitPrice finds the one price for a job. No match, or two different matches, is unknown.
@@ -107,16 +115,30 @@ func unitPrice(lines []priceLine, endpoint, billable, unit, variant string) (int
 
 // ImageCost is the list price of one image in micro-IDR; false when Kenari publishes none.
 func (k *KenariClient) ImageCost(ctx context.Context, model string) (int64, bool) {
-	return unitPrice(k.priceLines(ctx, model), "images", "output_image", "image", "")
+	m, _ := k.mediaModel(ctx, model)
+	return unitPrice(m.lines, "images", "output_image", "image", "")
 }
 
-// VideoCost is the list price of a clip of this length and resolution in micro-IDR; false when it is not known.
-func (k *KenariClient) VideoCost(ctx context.Context, model, resolution string, seconds int) (int64, bool) {
-	p, ok := unitPrice(k.priceLines(ctx, model), "videos", "output_video", "second", resolution)
+// videoCost is the list price of a clip of this length and resolution in micro-IDR; false when it is not known.
+func (m mediaModel) videoCost(resolution string, seconds int) (int64, bool) {
+	p, ok := unitPrice(m.lines, "videos", "output_video", "second", resolution)
+	if ok && p == 0 {
+		return 0, true
+	}
 	if !ok || seconds <= 0 || p > math.MaxInt64/int64(seconds) {
 		return 0, false
 	}
 	return p * int64(seconds), true
+}
+
+// pricesVideo says whether Kenari publishes any video price for the model.
+func (m mediaModel) pricesVideo() bool {
+	for _, l := range m.lines {
+		if l.Endpoint == "videos" && l.Billable == "output_video" {
+			return true
+		}
+	}
+	return false
 }
 
 // formatIDR writes micro-IDR as rupiah, rounded up to a whole rupiah: "Rp 4.000".

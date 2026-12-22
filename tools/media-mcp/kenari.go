@@ -523,14 +523,20 @@ func (k *KenariClient) GenerateVideoJob(ctx context.Context, model, prompt, aspe
 	aspect := normalizeVideoAspect(aspectRatio)
 	res := normalizeResolution(resolution)
 
-	durations, resolutions := k.videoLimits(callCtx, model)
+	info, read := k.mediaModel(callCtx, model)
+	if !read { // without the list neither the length nor the price is known, so the rupiah limit could not be applied
+		return nil, "", "", &mediaError{code: reasonProviderError, msg: "Video prices can't be read right now, so the video was not started. Nothing was charged. Try again in a minute."}
+	}
+	resolutions := info.resolutions
 	body := map[string]any{
 		"model":        model,
 		"prompt":       prompt,
 		"aspect_ratio": aspect,
 	}
-	if d, ok := nearestInt(durations, duration); ok {
+	if d, ok := nearestInt(info.durations, duration); ok {
 		body["duration"] = d
+	} else if duration != nil && *duration > 0 {
+		body["duration"] = *duration // the list names no lengths for this model: let the provider judge
 	}
 	if len(resolutions) > 0 {
 		if containsString(resolutions, res) {
@@ -544,7 +550,11 @@ func (k *KenariClient) GenerateVideoJob(ctx context.Context, model, prompt, aspe
 
 	seconds, _ := body["duration"].(int)
 	tier, _ := body["resolution"].(string)
-	if err := hooks.reserve(k.VideoCost(callCtx, model, tier, seconds)); err != nil {
+	cost, known := info.videoCost(tier, seconds)
+	if !known && info.pricesVideo() { // it has a price, just not one for this clip: never run it past the rupiah limit
+		return nil, "", "", &mediaError{code: reasonBadRequest, msg: "The cost of this video can't be worked out, so it was not started. Give a duration in seconds and a resolution the model supports."}
+	}
+	if err := hooks.reserve(cost, known); err != nil {
 		return nil, "", "", err
 	}
 
@@ -688,31 +698,6 @@ pollLoop:
 		}
 		return clip, ct, jobID, nil
 	}
-}
-
-func (k *KenariClient) videoLimits(ctx context.Context, model string) (durations []int, resolutions []string) {
-	lCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	status, raw, _, err := k.doJSON(lCtx, http.MethodGet, "/models", nil, 2<<20)
-	if err != nil || status < 200 || status >= 300 {
-		return nil, nil
-	}
-	var out struct {
-		Data []struct {
-			ID               string   `json:"id"`
-			VideoDurations   []int    `json:"video_durations"`
-			VideoResolutions []string `json:"video_resolutions"`
-		} `json:"data"`
-	}
-	if json.Unmarshal(raw, &out) != nil {
-		return nil, nil
-	}
-	for _, m := range out.Data {
-		if m.ID == model {
-			return m.VideoDurations, m.VideoResolutions
-		}
-	}
-	return nil, nil
 }
 
 func sizeForAspect(aspect string) string {

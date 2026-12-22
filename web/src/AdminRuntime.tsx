@@ -131,10 +131,10 @@ export function RuntimeUpdateCard({
     status.state === "OK"
       ? !verified
         ? "Not verified"
-        : status.updateAvailable === true
-          ? "New version available"
-          : failed
-            ? "Last update failed"
+        : failed
+          ? "Last update failed"
+          : status.updateAvailable === true
+            ? "New version available"
             : c && c.outdated > 0
               ? `${c.outdated} outdated`
               : status.updateAvailable === null
@@ -153,11 +153,11 @@ export function RuntimeUpdateCard({
         {status.state === "OK" ? (
           <span
             className={
-              !verified || status.updateAvailable === true
+              !verified
                 ? "badge"
                 : failed
                   ? "badge bad"
-                  : status.updateAvailable === null || (c && c.outdated > 0)
+                  : status.updateAvailable !== false || (c && c.outdated > 0)
                     ? "badge"
                     : "badge ok"
             }
@@ -244,7 +244,7 @@ export function RuntimeUpdateCard({
         <button type="button" disabled={busy || ownUpdating || status.state !== "OK"} onClick={() => void runUpdate()}>
           {busy ? "Pulling image…" : "Update all containers"}
         </button>
-        <button type="button" className="quiet" disabled={busy} onClick={onRefresh}>
+        <button type="button" className="quiet" disabled={busy || ownUpdating} onClick={onRefresh}>
           Refresh
         </button>
       </p>

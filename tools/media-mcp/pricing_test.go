@@ -33,7 +33,8 @@ func TestMediaCosts(t *testing.T) {
 	ctx := context.Background()
 	video := func(model, res string, secs int, want int64, known bool) {
 		t.Helper()
-		if got, ok := k.VideoCost(ctx, model, res, secs); got != want || ok != known {
+		m, _ := k.mediaModel(ctx, model)
+		if got, ok := m.videoCost(res, secs); got != want || ok != known {
 			t.Errorf("VideoCost(%s, %s, %d) = %d, %v; want %d, %v", model, res, secs, got, ok, want, known)
 		}
 	}
