@@ -68,6 +68,8 @@ func parsePriceLines(raw []byte) (map[string][]priceLine, bool) {
 	return m, true
 }
 
+// priceLines holds the lock while it reads the list on purpose: a job that ran past a read in progress would see no
+// price and skip the rupiah limit.
 func (k *KenariClient) priceLines(ctx context.Context, model string) []priceLine {
 	k.prices.mu.Lock()
 	defer k.prices.mu.Unlock()

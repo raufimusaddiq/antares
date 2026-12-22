@@ -250,7 +250,7 @@ func TestPollAndDownloadRetryThenGiveUp(t *testing.T) {
 		w.WriteHeader(http.StatusBadGateway)
 	})
 	upFail.HandleFunc("GET /videos/{id}/content", func(w http.ResponseWriter, r *http.Request) {
-		t.Fatal("download must not run after poll failures")
+		t.Error("download must not run after poll failures")
 	})
 	hf := newHarnessWithOptions(t, upFail, KenariOptions{PollDeadline: 5 * time.Second})
 	text, isErr, _ = callTool(t, hf.ts.URL, tok, "video_generate", map[string]any{"prompt": "fail polls"})
