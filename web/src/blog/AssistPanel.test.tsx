@@ -109,4 +109,19 @@ describe("the editor panel", () => {
     mount();
     expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Check with the editor" }));
   });
+
+  it("has a Close suggestions control that closes without cancelling, and does not take focus while hidden", async () => {
+    const fetchSpy = vi.fn(async (url: string, init: RequestInit) => (init.method === "POST" && String(url).endsWith("/check") ? json(running, 202) : json(running)));
+    vi.stubGlobal("fetch", fetchSpy);
+    const onClose = vi.fn();
+    const e = editor();
+    const r = render(<AssistPanel postId="p1" initial={running as unknown as Check} editor={e} bridge={makeBridge(e)} flush={async () => true} paused={false} canCheck onClose={onClose} open={false} />);
+    expect(screen.getByRole("complementary", { hidden: true }).hidden).toBe(true);
+    expect(document.activeElement).not.toBe(screen.getByRole("heading", { name: "Checking with the editor", hidden: true }));
+    r.rerender(<AssistPanel postId="p1" initial={running as unknown as Check} editor={e} bridge={makeBridge(e)} flush={async () => true} paused={false} canCheck onClose={onClose} open />);
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Checking with the editor" })));
+    fireEvent.click(screen.getByRole("button", { name: "Close suggestions" }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(fetchSpy.mock.calls.some(([u, i]) => String(u).includes("/cancel") || (i as RequestInit).method === "POST")).toBe(false);
+  });
 });

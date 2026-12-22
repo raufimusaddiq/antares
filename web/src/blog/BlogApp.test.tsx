@@ -58,3 +58,26 @@ describe("back to editing after a publish attempt", () => {
     expect(document.body.textContent).not.toContain("OLD");
   });
 });
+
+describe("publishing while the editor code loads", () => {
+  it("does not show the editor loading page before or above the takeover", async () => {
+    const saved = { id: "p1abcdef", title: "T", summary: "", slug: "", coverUrl: "", status: "draft", latestVersion: 1, publishedVersion: 0, doc: { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "Body" }] }] }, check: null, updatedAt: "" };
+    vi.stubGlobal("fetch", async (u: string) => new Response(JSON.stringify(u.includes("/limits") ? {} : saved), { status: u.includes("/limits") ? 500 : 200, headers: { "Content-Type": "application/json" } }));
+    vi.resetModules();
+    vi.doMock("./Editor", () => ({ default: () => { throw new Promise(() => {}); } }));
+    try {
+      const { BlogApp: Fresh } = await import("./BlogApp");
+      const caps = { writing: true, check: true, webSearch: false };
+      const base = { caps, email: "a@example.com", onNavigate: () => {}, onChats: () => {} };
+      const publish = render(<Fresh {...base} route={{ kind: "publish", id: "p1abcdef" }} />);
+      await screen.findByRole("dialog", { name: "Publish this post" });
+      expect(screen.queryByText("Loading the editor…")).toBeNull();
+      publish.unmount();
+      render(<Fresh {...base} route={{ kind: "edit", id: "p1abcdef" }} />);
+      expect(await screen.findByText("Loading the editor…")).toBeTruthy();
+    } finally {
+      vi.doUnmock("./Editor");
+      vi.resetModules();
+    }
+  });
+});
