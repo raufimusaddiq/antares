@@ -250,6 +250,66 @@ describe("live data waits natively instead of rewriting expressions", () => {
     expect(holdUntilLive(source, () => ({ rows: [] }))).toBe(source);
   });
 
+  it("checks indexed and bracket paths in query results", () => {
+    const dash = 't = TextContent("—")';
+    const indexed = [
+      "root = Card([t])",
+      `q = Query("public_json", {url: "${URL_A}"}, null)`,
+      "t = TextContent(q.rows[0].name)",
+    ].join("\n");
+    expect(holdUntilLive(indexed, () => undefined)).toContain(dash);
+    expect(holdUntilLive(indexed, () => ({ rows: [] }))).toContain(dash);
+    expect(holdUntilLive(indexed, () => ({ rows: [{ other: 1 }] }))).toContain(dash);
+    expect(holdUntilLive(indexed, () => ({ rows: [{ name: "A" }] }))).toBe(indexed);
+
+    const bracket = [
+      "root = Card([t])",
+      `q = Query("public_json", {url: "${URL_A}"}, null)`,
+      't = TextContent(q["name"])',
+    ].join("\n");
+    expect(holdUntilLive(bracket, () => undefined)).toContain(dash);
+    expect(holdUntilLive(bracket, () => ({ other: 1 }))).toContain(dash);
+    expect(holdUntilLive(bracket, () => ({ name: "" }))).toBe(bracket);
+  });
+
+  it("holds a query used only inside @Count, @Filter and @Sum until data arrives", () => {
+    const source = [
+      "root = Card([count, filtered, total])",
+      `q = Query("public_json", {url: "${URL_A}"}, null)`,
+      "count = TextContent(@Count(q.items))",
+      'filtered = TextContent(@Count(@Filter(q.rows, "active", "==", true)))',
+      "total = TextContent(@Sum(q.values))",
+    ].join("\n");
+    const loading = holdUntilLive(source, () => undefined);
+    expect((loading.match(/TextContent\("—"\)/g) ?? []).length).toBe(3);
+    expect(loading).not.toContain("@Count");
+    expect(loading).not.toContain("@Filter");
+    expect(loading).not.toContain("@Sum");
+    expect(holdUntilLive(source, () => ({ items: [], rows: [], values: [] }))).toBe(source);
+    const missing = holdUntilLive(source, () => ({}));
+    expect((missing.match(/TextContent\("—"\)/g) ?? []).length).toBe(3);
+    expect(holdUntilLive(source, () => ({ items: [1, 2], rows: [{ active: true }], values: [1, 2] }))).toBe(source);
+  });
+
+  it("exempts only openui-lang == and != null comparisons", () => {
+    const source = [
+      "root = Card([a, b, c, d])",
+      `q = Query("public_json", {url: "${URL_A}"}, null)`,
+      'a = TextContent(q.name == null ? "Unknown" : q.name)',
+      'b = TextContent(null != q.name ? "Known" : "Unknown")',
+      'c = TextContent(q.rows[0].name == null ? "None" : q.rows[0].name)',
+      'd = TextContent(q["name"] != null ? q["name"] : "None")',
+    ].join("\n");
+    expect(holdUntilLive(source, () => ({ name: null, rows: [{ name: null }] }))).toBe(source);
+
+    const strict = [
+      "root = Card([t])",
+      `q = Query("public_json", {url: "${URL_A}"}, null)`,
+      't = TextContent(q.name !== null ? q.name : "None")',
+    ].join("\n");
+    expect(holdUntilLive(strict, () => ({ name: null }))).toContain('t = TextContent("—")');
+  });
+
   it("ignores member names and object keys that collide with a failed query name", async () => {
     const bad = "https://api.example.com/bad.json";
     const program = [
