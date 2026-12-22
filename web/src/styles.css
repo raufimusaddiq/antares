@@ -425,14 +425,14 @@ button.danger:where(:not(.openui-root *)):hover:not(:disabled) { background: col
 .turn.assistant h3 { font-size: var(--fs-title-sm); }
 .turn p { margin: 0.375rem 0; }
 .turn .plain { white-space: pre-wrap; overflow-wrap: anywhere; }
-.turn pre { overflow: auto; margin: 0; padding: 0.875rem 1rem; background: var(--code); color: var(--code-ink); border: 1px solid var(--hair); border-radius: var(--r-md); font-family: var(--font-mono); font-size: var(--fs-body-sm); }
+.turn pre { overflow: auto; margin: 0; padding: 0.875rem 1rem; background: var(--code); color: var(--code-ink); border: 1px solid var(--hair); border-radius: var(--r-md); font-family: var(--font-mono); font-size: var(--fs-body-sm); white-space: pre-wrap; overflow-wrap: anywhere; }
 .codeblock { margin: 0.5rem 0; }
 .codehead { display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.25rem; }
 .codehead .label { margin: 0; font-weight: 600; letter-spacing: 0; text-transform: none; }
 .codehead button { min-height: var(--ctl-sm); padding: 0 0.625rem; font-family: var(--font-mono); font-size: var(--fs-caption); color: var(--ink-2); border-color: var(--hair); border-radius: var(--r-sm); }
 .tablewrap { overflow-x: auto; margin: 0.5rem 0; border: 1px solid var(--hair); border-radius: var(--r-md); background: var(--card); }
 .turn table, .ou-table { width: 100%; border-collapse: collapse; border: 0; }
-.turn th, .turn td { padding: 0.5rem 0.75rem; border: 0; border-bottom: 1px solid var(--hair); text-align: left; }
+.turn th, .turn td { padding: 0.5rem 0.75rem; border: 0; border-bottom: 1px solid var(--hair); text-align: left; white-space: normal; overflow-wrap: anywhere; }
 .turn tr:last-child td { border-bottom: 0; }
 .turn th { font-family: var(--font-ui); font-size: var(--fs-small); font-weight: 600; color: var(--ink-2); background: var(--rail); }
 .turn code { font-family: var(--font-mono); font-size: 0.88em; }
@@ -925,9 +925,9 @@ textarea:where(:not(.openui-root *)) { font-family: var(--font-ui); font-size: v
   .composer-meta { display: none; }
   .composer button.viz-pill { display: none; }
   .composer textarea { min-height: var(--ctl-lg); max-height: max(2.75rem, 12dvh); padding: 0.375rem 0.375rem; }
-  .composer [data-media="strip"] { flex-wrap: nowrap; overflow-x: auto; margin: 0; flex: 1 0 100%; gap: 0.25rem; }
+  .composer [data-media="strip"] { margin: 0; flex: 1 0 100%; gap: 0.25rem; }
   .composer [data-media="item"] { flex: none; padding: 0.125rem 0.375rem; }
-  .composer [data-media="thumb"] { width: 2.5rem; height: 2.5rem; }
+  .composer [data-media="thumb"] { width: var(--ctl-lg); height: var(--ctl-lg); }
   .composer [data-media="meta"] { font-size: var(--fs-caption); line-height: 1.3; }
 }
 /* On its side (short and wide enough): the message and its buttons share one row. */
@@ -1212,6 +1212,13 @@ details[open] > summary:where(:not(.openui-root *))::after { transform: none; }
   --openui-radius-s: var(--r-sm); --openui-radius-m: var(--r-md); --openui-radius-l: var(--r-md); --openui-radius-xl: var(--r-lg);
 }
 .openui-root .openui-card { gap: 0.875rem; padding: 1.125rem 1.25rem; background: var(--card); border: 1px solid var(--hair); border-radius: var(--r-lg); box-shadow: var(--hard); }
+.blog-block .openui-root .openui-card { padding: 0; background: transparent; border: 0; border-radius: 0; box-shadow: none; }
+.openui-root pre, .openui-root pre code { white-space: pre-wrap !important; overflow-wrap: anywhere; }
+/* Simple labelled rows stack at phone widths so each value keeps its own line. */
+@media (max-width: 40rem) {
+  .openui-root .openui-entity-list__row { flex-wrap: wrap; }
+  .openui-root .openui-entity-list__cell-left, .openui-root .openui-entity-list__cell-right { flex-basis: 100%; max-width: 100%; text-align: left; }
+}
 .openui-root .openui-header-top-left { display: block; font: 700 1.2rem/1.25 var(--font-ui); letter-spacing: -0.02em; }
 .openui-root .openui-header-top { flex-direction: column; align-items: flex-start; }
 .openui-root .openui-inline-header { margin-top: 0.375rem; }
@@ -1237,7 +1244,7 @@ details[open] > summary:where(:not(.openui-root *))::after { transform: none; }
 .openui-root .openui-table-head { background: var(--rail); border-bottom: 1px solid var(--hair); }
 .openui-root .openui-table-head-label { font: 600 0.72rem/1.4 var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink-2); }
 .openui-root .openui-table-row:nth-child(even) { background: transparent; }
-.openui-root .openui-table-cell { font-variant-numeric: tabular-nums; }
+.openui-root .openui-table-cell { font-variant-numeric: tabular-nums; white-space: normal; overflow-wrap: anywhere; }
 /* Tags: soft semantic editorial pills. */
 .openui-root .openui-tag { border: 1px solid var(--hair); border-radius: var(--r-pill); font-weight: 600; color: var(--ink); }
 .openui-root .openui-tag-block > :nth-child(3n + 1) .openui-tag, .openui-root .openui-tag-block > .openui-tag:nth-child(3n + 1) { background: var(--mint); }
@@ -1384,7 +1391,7 @@ a.btn:active, .composer button[type="submit"]:active:not(:disabled), .vjump butt
 .blog-body[data-empty="true"]::before { content: "Tell your story…"; position: absolute; top: 1rem; left: 0; color: var(--ink-2); font-size: var(--fs-body-lg); line-height: 1.7; pointer-events: none; }
 .blog-prose h2 { font-size: var(--fs-heading); } .blog-prose h3 { font-size: var(--fs-title-lg); } .blog-prose h4 { font-size: var(--fs-title-sm); }
 .blog-prose blockquote, .blog-doc blockquote { margin: 1rem 0; padding-left: 1rem; border-left: 2px solid var(--cobalt); color: var(--ink-2); }
-.blog-prose pre, .blog-doc pre { padding: 0.875rem 1rem; overflow-x: auto; background: var(--code, var(--rail)); color: var(--code-ink, var(--canvas)); border-radius: var(--r-md); }
+.blog-prose pre, .blog-doc pre { padding: 0.875rem 1rem; overflow-x: auto; background: var(--code, var(--rail)); color: var(--code-ink, var(--canvas)); border-radius: var(--r-md); white-space: pre-wrap; overflow-wrap: anywhere; }
 .blog-prose a, .blog-doc a { color: var(--cobalt); }
 .blog-prose img { max-width: 100%; height: auto; }
 

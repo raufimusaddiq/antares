@@ -81,7 +81,11 @@ export function ShareChat({ chatId }: { chatId: string }) {
       </button>
       {open && (
         <div id="share-panel" className="share-panel">
-          <p className="label">Anyone with the link can read this chat as it is now, without signing in. Later messages are not added. Images and files are left out.</p>
+          <p className="label">
+            {state.kind === "shared"
+              ? `Shared on ${day(state.createdAt)} (${state.turns} messages). Anyone with the link can read that copy without signing in; later messages, images and files are not included.`
+              : "Anyone with the link can read a copy of this chat without signing in. Later messages, images and files are left out."}
+          </p>
           {state.kind === "loading" && <p className="label" role="status">Checking…</p>}
           {state.kind === "error" && <p role="alert">{state.message}</p>}
           {state.kind === "none" && (
@@ -91,27 +95,24 @@ export function ShareChat({ chatId }: { chatId: string }) {
           )}
           {state.kind === "shared" && (
             <>
-              {state.url ? (
+              {state.url && (
                 <div className="share-link">
                   <input readOnly aria-label="Share link" value={state.url} onFocus={(e) => e.currentTarget.select()} />
                   <button type="button" className="quiet" data-icon="copy" onClick={() => void copy(state.url!)}>
-                    Copy
+                    Copy link
                   </button>
                   {typeof navigator.share === "function" && (
                     <button type="button" className="quiet" data-icon="share" onClick={() => void navigator.share({ url: state.url }).catch(() => {})}>
-                      Send…
+                      Share…
                     </button>
                   )}
                 </div>
-              ) : (
-                <p className="label">
-                  Shared on {day(state.createdAt)} ({state.turns} messages). The link was shown when it was made; make a new one to get it again.
-                </p>
               )}
+              {!state.url && <p className="label">The old link will stop working.</p>}
               <div className="actions">
                 {!state.url && (
                   <button type="button" className="quiet" disabled={busy} onClick={() => void make()}>
-                    New link
+                    Replace link
                   </button>
                 )}
                 <button type="button" className="quiet" disabled={busy} onClick={() => void stop()}>
@@ -150,7 +151,7 @@ export function ShareImageDialog({
   const ref = useRef<HTMLDialogElement>(null);
   const [mode, setMode] = useState<"summary" | "full">("full");
   const [summary, setSummary] = useState<string | null>(null);
-  const [img, setImg] = useState<{ url: string; file: File } | "failed" | null>(null);
+  const [img, setImg] = useState<{ url: string; file: File; cut: boolean } | "failed" | null>(null);
   const [note, setNote] = useState("");
   useEffect(() => {
     const d = ref.current;
@@ -180,11 +181,11 @@ export function ShareImageDialog({
     if (mode === "summary" && summary === null) return;
     let url = "";
     let live = true;
-    void renderShareImage(question, answer, new Date(), mode === "summary" ? (summary ?? undefined) : undefined).then((blob) => {
+    void renderShareImage(question, answer, new Date(), mode === "summary" ? (summary ?? undefined) : undefined).then((r) => {
       if (!live) return;
-      if (!blob) return setImg("failed");
-      url = URL.createObjectURL(blob);
-      setImg({ url, file: new File([blob], "antares-answer.png", { type: "image/png" }) });
+      if (!r) return setImg("failed");
+      url = URL.createObjectURL(r.blob);
+      setImg({ url, file: new File([r.blob], "antares-answer.png", { type: "image/png" }), cut: r.cut });
     });
     return () => {
       live = false;
@@ -219,7 +220,7 @@ export function ShareImageDialog({
                   setMode(m);
                 }}
               >
-                {m === "summary" ? "Summary" : "Full answer"}
+                {m === "summary" ? (summary === null ? "Generate summary" : "Summary") : "Full answer"}
               </button>
             ))}
           </div>
@@ -230,11 +231,17 @@ export function ShareImageDialog({
           </p>
         )}
         {img === "failed" && <p role="alert">This browser could not draw the image.</p>}
-        {ready && <img src={ready.url} alt="The question and answer as an image" />}
+        {ready && (
+          <img
+            src={ready.url}
+            alt={`The question and ${mode === "summary" ? "summary" : "full answer"} as an image${ready.cut ? ", shortened to fit" : ""}`}
+          />
+        )}
+        {ready?.cut && <p className="label">Shortened to fit.</p>}
         <div className="actions">
           {canSend && (
             <button type="button" data-icon="share" onClick={send}>
-              Send…
+              Share…
             </button>
           )}
           <button type="button" className={canSend ? "quiet" : undefined} data-icon="download" disabled={!ready} onClick={() => ready && saveBlob(ready.file.name, ready.file)}>

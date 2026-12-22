@@ -23,7 +23,10 @@ describe("the blog picture's colours", () => {
     expect(ratio(fg, bg)).toBeGreaterThanOrEqual(4.5);
   });
 
-  it("differs from the chat picture in its background and its strip, so the two are told apart", () => {
+  it("keeps the paper and strip close to the chat picture but still distinct, so the two are told apart", () => {
+    expect(BLOG_PALETTE.paper).toBe("#f3efe6");
+    expect(BLOG_PALETTE.mint).toBe("#dcece4");
+    expect(BLOG_PALETTE.mark).toBe("#ff6fae");
     expect(BLOG_PALETTE.paper).not.toBe(CHAT_PALETTE.paper);
     expect(BLOG_PALETTE.mint).not.toBe(CHAT_PALETTE.peri);
     expect(BLOG_PALETTE.badge).not.toBe(CHAT_PALETTE.badge);
