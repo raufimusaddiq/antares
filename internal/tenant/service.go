@@ -30,19 +30,14 @@ const (
 	// can make a second helper call: Rotate after ErrKeyExists, or Provision
 	// after Rotate reports a missing profile or key. Each recovery is bounded
 	// to two calls; a further conflict waits for the next run. The first error comes
-	// from the helper's fast path (no key written), so the budget covers one call
-	// plus probes, not two calls at their timeout. If both did run long, the run
-	// is cut at runBudget and stays CONFIGURING. The lease outlives runBudget, so
-	// a run still in flight is never mistaken for an interrupted one, and a cut
-	// run is retried, not lost. The two-call path is tight by design: in the
-	// helper's own exec budget (60s each) Provision with an existing key is 3
-	// execs and Rotate 3 (in either order); missing-profile Rotate 1 + Provision 4.
-	// Thus 6x60s + 15x15s probes = 585s worst case, 75s inside
-	// runBudget (660s); a new profile's Provision (4 execs) is never followed by
-	// Rotate. One more exec in either handler eats 60s of that margin. The
-	// provisioner tests TestHandlersStayBelowExecBudget and
-	// TestRotateThenProvisionRecoveryExecCounts pin the relevant call counts.
-	// TestRunBudgetCoversHelperAndProbes and TestLeaseOutlastsRunBudget pin the rest.
+	// from the helper's fast path (no key written), so the common path covers one
+	// call plus probes. The two-call path is tight by design: HelperTimeout (210s,
+	// the provisioner's 180s opBudget plus 30s write slack) twice plus 15x15s
+	// probes is 645s worst case, 15s inside runBudget (660s). If both calls do run
+	// long, the run is cut at runBudget and stays CONFIGURING. The lease outlives
+	// runBudget, so a run still in flight is never mistaken for an interrupted one,
+	// and a cut run is retried, not lost. TestRunBudgetCoversHelperAndProbes and
+	// TestLeaseOutlastsRunBudget pin the rest.
 	lease        = 12 * time.Minute
 	sweepEvery   = 10 * time.Second
 	sweepBatch   = 20

@@ -7,11 +7,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 const (
@@ -42,14 +44,8 @@ func (f *fakeRunner) Run(_ context.Context, args ...string) (string, string, err
 	return "", "", nil
 }
 
-func newTestServer(t *testing.T, r Runner, mediaIntURL string) (*server, string) {
-	t.Helper()
-	tenantsDir := t.TempDir()
-	pol, err := PolicyFromEnv("")
-	if err != nil {
-		t.Fatalf("PolicyFromEnv: %v", err)
-	}
-	cfg := Config{
+func testProvisionerConfig(tenantsDir string, pol ResolvedPolicy) Config {
+	return Config{
 		Image:              DefaultNourideImage,
 		Network:            "antares_edge",
 		TenantsDir:         tenantsDir,
@@ -62,15 +58,39 @@ func newTestServer(t *testing.T, r Runner, mediaIntURL string) (*server, string)
 		ApprovalsLevel:     "careful",
 		MediaMCPURL:        "http://antares-media-mcp:8760/mcp",
 		MediaTokenSecret:   []byte(testMediaSecret),
-		MediaInternalURL:   mediaIntURL,
+		MediaInternalURL:   "",
 		MediaInternalToken: testMediaIntToken,
 		Policy:             pol,
 	}
+}
+
+func newTestServer(t *testing.T, r Runner, mediaIntURL string) (*server, string) {
+	t.Helper()
+	tenantsDir := t.TempDir()
+	pol, err := PolicyFromEnv("")
+	if err != nil {
+		t.Fatalf("PolicyFromEnv: %v", err)
+	}
+	cfg := testProvisionerConfig(tenantsDir, pol)
+	cfg.MediaInternalURL = mediaIntURL
 	mgr, err := NewManager(cfg, r, nil)
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}
 	return newServer(mgr, testProvToken, pol), tenantsDir
+}
+
+func validPreflightJSON() string {
+	return `{"health":{"code":200,"body":{"status":"ok","eventProtocol":"1.10"}},"status":{"code":200,"body":{"agents":[{"id":"assistant","enabled":true,"everyTool":false,"tools":["web_search","web_fetch","memory","person","memory_write","notes"]},{"id":"blog-check","enabled":true,"everyTool":false,"tools":["web_search","web_fetch","ask_agent","attachment_read","notes","mission","work","schedule","persona","skill_root"]}]}},"memory":{"code":200}}`
+}
+
+func installExecHealthAndPreflight(fr *fakeRunner, preflight string) {
+	fr.handlers["exec"] = func(args []string) (string, string, error) {
+		if strings.Contains(args[len(args)-1], "/api/control/status") {
+			return preflight, "", nil
+		}
+		return "", "", nil
+	}
 }
 
 func doReq(t *testing.T, h http.Handler, method, path, tok, body string) *httptest.ResponseRecorder {
@@ -235,6 +255,9 @@ func TestProvisionRotateStopAndDeprovisionLifecycle(t *testing.T) {
 		}
 		if rel == "agents/blog-check/mcp.toml" && !strings.Contains(txt, "on = false") {
 			t.Fatalf("blog-check mcp.toml should disable media: %s", txt)
+		}
+		if rel == "agents/mcp.toml" && !strings.Contains(txt, "core = true") {
+			t.Fatalf("media mcp.toml missing core = true: %s", txt)
 		}
 		if rel == "config.toml" && !strings.Contains(txt, "max_tokens_per_turn = 1048576") {
 			t.Fatalf("config.toml missing max_tokens_per_turn")
@@ -528,6 +551,7 @@ func TestPullTargetAndImageLifecycle(t *testing.T) {
 		runImages = append(runImages, args[len(args)-1])
 		return "cid\n", "", nil
 	}
+	installExecHealthAndPreflight(fr, validPreflightJSON())
 
 	srv, tenantsDir := newTestServer(t, fr, "")
 	h := srv.routes()
@@ -661,5 +685,603 @@ func TestPullTargetAndImageLifecycle(t *testing.T) {
 	}
 	if stMissing.ImageID != "" || stMissing.Containers.Total != 1 || stMissing.Containers.Running != 1 || stMissing.Containers.UpToDate != 0 || stMissing.Containers.Outdated != 0 {
 		t.Fatalf("unexpected ImageStatus for missing image: %+v", stMissing)
+	}
+}
+
+func newManagerForTest(t *testing.T, fr Runner) (*Manager, string, ResolvedPolicy) {
+	t.Helper()
+	tenantsDir := t.TempDir()
+	pol, err := PolicyFromEnv("")
+	if err != nil {
+		t.Fatalf("PolicyFromEnv: %v", err)
+	}
+	mgr, err := NewManager(testProvisionerConfig(tenantsDir, pol), fr, nil)
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	return mgr, tenantsDir, pol
+}
+
+func installUpgradeFakes(fr *fakeRunner, slug string) {
+	fr.handlers["image"] = func(args []string) (string, string, error) {
+		return "sha256:new222|2026-12-07T10:00:00Z|ghcr.io/nouverse/nouride@sha256:newdigest\n", "", nil
+	}
+	fr.handlers["inspect"] = func(args []string) (string, string, error) {
+		if slices.Contains(args, "{{.Image}}") {
+			return "sha256:old111\n", "", nil
+		}
+		if slices.Contains(args, "{{.State.Status}}") {
+			return "running\n", "", nil
+		}
+		return "true|" + slug + "\n", "", nil
+	}
+	fr.handlers["rm"] = func(args []string) (string, string, error) {
+		return "", "", nil
+	}
+	fr.handlers["exec"] = func(args []string) (string, string, error) {
+		return "", "", nil
+	}
+}
+
+func callScript(args []string) string {
+	if len(args) == 0 {
+		return ""
+	}
+	return args[len(args)-1]
+}
+
+func findCallIndex(calls [][]string, start int, pred func([]string) bool) int {
+	for i := start; i < len(calls); i++ {
+		if pred(calls[i]) {
+			return i
+		}
+	}
+	return -1
+}
+
+func TestPreflightRejectsUnknownToolAndLeavesActiveAndTenantsAlone(t *testing.T) {
+	fr := newFakeRunner()
+	fr.handlers["pull"] = func(args []string) (string, string, error) { return "Pulled\n", "", nil }
+	fr.handlers["image"] = func(args []string) (string, string, error) {
+		return "sha256:candidate|2026-12-07T10:00:00Z|ghcr.io/nouverse/nouride@sha256:candidate\n", "", nil
+	}
+	fr.handlers["run"] = func(args []string) (string, string, error) { return "cid\n", "", nil }
+	fr.handlers["rm"] = func(args []string) (string, string, error) { return "", "", nil }
+	installExecHealthAndPreflight(fr, `{"health":{"code":200,"body":{"status":"ok","eventProtocol":"1.10"}},"status":{"code":200,"body":{"agents":[{"id":"assistant","enabled":true,"everyTool":false,"tools":["web_search","not_a_tool"]}]}},"memory":{"code":200}}`)
+
+	srv, tenantsDir := newTestServer(t, fr, "")
+	h := srv.routes()
+	existingDir := filepath.Join(tenantsDir, "u_existing1")
+	if err := os.MkdirAll(existingDir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(existingDir, "marker.txt")
+	if err := os.WriteFile(marker, []byte("keep"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+
+	rec := doReq(t, h, http.MethodPost, "/image/update", testProvToken, `{}`)
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("status=%d want 422 body=%s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "new nouride image failed its compatibility check") {
+		t.Fatalf("unexpected error body: %s", rec.Body.String())
+	}
+	if srv.mgr.ActiveImage() != DefaultNourideImage {
+		t.Fatalf("failed preflight changed active image to %q", srv.mgr.ActiveImage())
+	}
+	if b, err := os.ReadFile(marker); err != nil || string(b) != "keep" {
+		t.Fatalf("existing tenant changed: err=%v body=%q", err, string(b))
+	}
+	entries, err := os.ReadDir(tenantsDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := make([]string, 0, len(entries))
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	slices.Sort(names)
+	if !slices.Equal(names, []string{imageStateFile, "u_existing1"}) {
+		t.Fatalf("tenants dir entries=%v want existing tenant plus state only", names)
+	}
+	stateRaw, err := os.ReadFile(filepath.Join(tenantsDir, imageStateFile))
+	if err != nil {
+		t.Fatalf("read state: %v", err)
+	}
+	var st imageState
+	if err := json.Unmarshal(stateRaw, &st); err != nil {
+		t.Fatalf("decode state: %v", err)
+	}
+	if st.Active != DefaultNourideImage || st.Configured != DefaultNourideImage || st.LastUpdate == nil || st.LastUpdate.Outcome != "failed" || st.LastUpdate.Reason != "check_failed" {
+		t.Fatalf("unexpected state after failed preflight: %+v lastUpdate=%+v", st, st.LastUpdate)
+	}
+
+	var preflightRun []string
+	fr.mu.Lock()
+	for _, c := range fr.calls {
+		if c[0] == "run" && c[1] == "-d" {
+			preflightRun = c
+		}
+	}
+	fr.mu.Unlock()
+	joined := strings.Join(preflightRun, " ")
+	for _, want := range []string{"--network none", "NOURIDE_SYSTEM_PACKAGES=off", "--cap-drop ALL", "KENARI_API_KEY=sk-preflight-dummy"} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("preflight run missing %q: %s", want, joined)
+		}
+	}
+	for _, bad := range []string{"--restart", "antares.managed", "antares.tenant", testInferenceKey} {
+		if strings.Contains(joined, bad) {
+			t.Fatalf("preflight run should not contain %q: %s", bad, joined)
+		}
+	}
+}
+
+func TestPreflightCleanupOnFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		startErr bool
+	}{
+		{"start fails", true},
+		{"check fails", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fr := newFakeRunner()
+			fr.handlers["run"] = func(args []string) (string, string, error) {
+				if tc.startErr {
+					return "", "start failed", errors.New("start failed")
+				}
+				return "cid\n", "", nil
+			}
+			fr.handlers["exec"] = func(args []string) (string, string, error) {
+				if strings.Contains(callScript(args), "/api/control/status") {
+					return `{"health":{"code":200,"body":{"status":"ok","eventProtocol":"1.10"}},"status":{"code":200,"body":{"agents":[{"id":"assistant","enabled":false,"everyTool":false,"tools":["web_search"]}]}},"memory":{"code":200}}`, "", nil
+				}
+				return "", "", nil
+			}
+			fr.handlers["rm"] = func(args []string) (string, string, error) { return "", "", nil }
+			mgr, tenantsDir, _ := newManagerForTest(t, fr)
+			if err := mgr.preflight(context.Background(), "sha256:candidate"); !errors.Is(err, ErrImageCheckFailed) {
+				t.Fatalf("preflight err=%v want ErrImageCheckFailed", err)
+			}
+			calls := slices.Clone(fr.calls)
+			rmIdx := findCallIndex(calls, 0, func(c []string) bool {
+				return c[0] == "rm" && len(c) >= 3 && c[1] == "-f" && strings.HasPrefix(c[2], DefaultContainerPref+"u_")
+			})
+			if rmIdx < 0 {
+				t.Fatalf("preflight did not rm -f its container: %v", calls)
+			}
+			entries, err := os.ReadDir(tenantsDir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(entries) != 0 {
+				t.Fatalf("preflight left files behind: %v", entries)
+			}
+		})
+	}
+}
+
+func TestRotateUpgradeSuccess(t *testing.T) {
+	fr := newFakeRunner()
+	slug := "u_upgrade1"
+	mgr, tenantsDir, pol := newManagerForTest(t, fr)
+	if err := mgr.seedTenantDir(slug, "old-key", pol, false); err != nil {
+		t.Fatal(err)
+	}
+	installUpgradeFakes(fr, slug)
+	fr.handlers["run"] = func(args []string) (string, string, error) { return "cid\n", "", nil }
+
+	cred, err := mgr.Rotate(context.Background(), slug, pol)
+	if err != nil {
+		t.Fatalf("Rotate: %v", err)
+	}
+	if cred.Profile != slug || len(cred.Key) != 64 || cred.Key == "old-key" {
+		t.Fatalf("unexpected credential: %+v", cred)
+	}
+	tokRaw, err := os.ReadFile(filepath.Join(tenantsDir, slug, "data", ".control-token"))
+	if err != nil || strings.TrimSpace(string(tokRaw)) != cred.Key {
+		t.Fatalf("control token not updated: err=%v", err)
+	}
+
+	calls := slices.Clone(fr.calls)
+	stopIdx := findCallIndex(calls, 0, func(c []string) bool { return c[0] == "stop" })
+	backupIdx := findCallIndex(calls, 0, func(c []string) bool {
+		return c[0] == "run" && c[1] == "--rm" && strings.Contains(callScript(c), "mv .nouride-db-backup.tmp")
+	})
+	startIdx := findCallIndex(calls, 0, func(c []string) bool {
+		return c[0] == "run" && c[1] == "-d" && callScript(c) == DefaultNourideImage
+	})
+	if stopIdx < 0 || backupIdx < 0 || startIdx < 0 {
+		t.Fatalf("missing upgrade calls stop=%d backup=%d start=%d calls=%v", stopIdx, backupIdx, startIdx, calls)
+	}
+	if !(stopIdx < backupIdx && backupIdx < startIdx) {
+		t.Fatalf("wrong upgrade order stop=%d backup=%d start=%d", stopIdx, backupIdx, startIdx)
+	}
+	backupArgs := calls[backupIdx]
+	backupJoined := strings.Join(backupArgs, " ")
+	for _, want := range []string{"--network none", "--entrypoint sh", "sha256:old111", "nouride.db", "nouride.db-wal", "nouride.db-shm", "/target"} {
+		if !strings.Contains(backupJoined, want) {
+			t.Fatalf("backup command missing %q: %s", want, backupJoined)
+		}
+	}
+	if findCallIndex(calls, 0, func(c []string) bool { return strings.Contains(callScript(c), "rm -f data/nouride.db") }) >= 0 {
+		t.Fatalf("unexpected restore command on successful upgrade: %v", calls)
+	}
+	cleanupIdx := findCallIndex(calls, startIdx, func(c []string) bool {
+		return c[0] == "run" && c[1] == "--rm" && strings.Contains(callScript(c), "rm -rf /target/.nouride-db-backup")
+	})
+	if cleanupIdx < 0 {
+		t.Fatalf("backup copy was not removed after success: %v", calls)
+	}
+}
+
+func TestRotateUpgradeFallbackRestoresDBAndStartsOld(t *testing.T) {
+	fr := newFakeRunner()
+	slug := "u_fallbk01"
+	mgr, tenantsDir, pol := newManagerForTest(t, fr)
+	if err := mgr.seedTenantDir(slug, "old-key", pol, false); err != nil {
+		t.Fatal(err)
+	}
+	installUpgradeFakes(fr, slug)
+	cfgPath := filepath.Join(tenantsDir, slug, "agents", "assistant", "config.toml")
+	var starts []string
+	fr.handlers["run"] = func(args []string) (string, string, error) {
+		if args[1] == "--rm" {
+			return "", "", nil
+		}
+		img := callScript(args)
+		starts = append(starts, img)
+		if img == DefaultNourideImage {
+			_ = os.WriteFile(cfgPath, []byte("enabled = [\"memory\"]\n"), 0o640)
+			return "", "boom", errors.New("new start failed")
+		}
+		if img == "sha256:old111" {
+			return "cid\n", "", nil
+		}
+		return "", "unexpected image", errors.New("unexpected image")
+	}
+
+	cred, err := mgr.Rotate(context.Background(), slug, pol)
+	if err != nil {
+		t.Fatalf("fallback Rotate should succeed on old image: %v", err)
+	}
+	if len(cred.Key) != 64 {
+		t.Fatalf("bad credential key length: %d", len(cred.Key))
+	}
+	if !slices.Equal(starts, []string{DefaultNourideImage, "sha256:old111"}) {
+		t.Fatalf("start image sequence=%v want [%s %s]", starts, DefaultNourideImage, "sha256:old111")
+	}
+	cfgRaw, err := os.ReadFile(cfgPath)
+	if err != nil || !strings.Contains(string(cfgRaw), "memory_search") {
+		t.Fatalf("fallback did not re-seed old tool config: err=%v config=%s", err, string(cfgRaw))
+	}
+	tokRaw, _ := os.ReadFile(filepath.Join(tenantsDir, slug, "data", ".control-token"))
+	if strings.TrimSpace(string(tokRaw)) != cred.Key {
+		t.Fatalf("fallback did not keep returned credential")
+	}
+
+	calls := slices.Clone(fr.calls)
+	isBackup := func(c []string) bool {
+		return c[0] == "run" && c[1] == "--rm" && strings.Contains(callScript(c), "mv .nouride-db-backup.tmp")
+	}
+	isNewStart := func(c []string) bool { return c[0] == "run" && c[1] == "-d" && callScript(c) == DefaultNourideImage }
+	isRestore := func(c []string) bool {
+		return c[0] == "run" && c[1] == "--rm" && strings.Contains(callScript(c), "rm -f data/nouride.db")
+	}
+	isOldStart := func(c []string) bool { return c[0] == "run" && c[1] == "-d" && callScript(c) == "sha256:old111" }
+	stopIdx := findCallIndex(calls, 0, func(c []string) bool { return c[0] == "stop" })
+	backupIdx := findCallIndex(calls, 0, isBackup)
+	newIdx := findCallIndex(calls, 0, isNewStart)
+	if stopIdx < 0 || backupIdx < 0 || newIdx < 0 {
+		t.Fatalf("missing initial upgrade calls: %v", calls)
+	}
+	fallbackRmIdx := findCallIndex(calls, newIdx+1, func(c []string) bool { return c[0] == "rm" && c[1] == "-f" })
+	restoreIdx := findCallIndex(calls, 0, isRestore)
+	oldIdx := findCallIndex(calls, 0, isOldStart)
+	if fallbackRmIdx < 0 || restoreIdx < 0 || oldIdx < 0 {
+		t.Fatalf("missing fallback calls rm=%d restore=%d old=%d calls=%v", fallbackRmIdx, restoreIdx, oldIdx, calls)
+	}
+	if !(stopIdx < backupIdx && backupIdx < newIdx && newIdx < fallbackRmIdx && fallbackRmIdx < restoreIdx && restoreIdx < oldIdx) {
+		t.Fatalf("wrong fallback order stop=%d backup=%d new=%d rm=%d restore=%d old=%d", stopIdx, backupIdx, newIdx, fallbackRmIdx, restoreIdx, oldIdx)
+	}
+	restoreJoined := strings.Join(calls[restoreIdx], " ")
+	for _, want := range []string{"--network none", "--entrypoint sh", "sha256:old111", "rm -f data/nouride.db data/nouride.db-wal data/nouride.db-shm", "cp -p"} {
+		if !strings.Contains(restoreJoined, want) {
+			t.Fatalf("restore command missing %q: %s", want, restoreJoined)
+		}
+	}
+	healthIdx := findCallIndex(calls, oldIdx+1, func(c []string) bool { return c[0] == "exec" })
+	cleanupIdx := findCallIndex(calls, oldIdx+1, func(c []string) bool {
+		return c[0] == "run" && c[1] == "--rm" && strings.Contains(callScript(c), "rm -rf /target/.nouride-db-backup")
+	})
+	if healthIdx < 0 || cleanupIdx < 0 || cleanupIdx < healthIdx {
+		t.Fatalf("fallback old health/cleanup wrong order health=%d cleanup=%d", healthIdx, cleanupIdx)
+	}
+
+	stateRaw, err := os.ReadFile(filepath.Join(tenantsDir, imageStateFile))
+	if err != nil {
+		t.Fatalf("read state after fallback: %v", err)
+	}
+	var st imageState
+	if err := json.Unmarshal(stateRaw, &st); err != nil {
+		t.Fatal(err)
+	}
+	if st.Configured != DefaultNourideImage || st.Active != DefaultNourideImage || st.LastUpdate == nil || st.LastUpdate.Outcome != "kept_old" || st.LastUpdate.Reason != "tenant_kept_old" {
+		t.Fatalf("unexpected fallback state: %+v lastUpdate=%+v", st, st.LastUpdate)
+	}
+	reloaded, err := NewManager(testProvisionerConfig(tenantsDir, pol), fr, nil)
+	if err != nil {
+		t.Fatalf("NewManager reload: %v", err)
+	}
+	if lu := reloaded.LastUpdate(); lu == nil || lu.Outcome != "kept_old" || lu.Reason != "tenant_kept_old" {
+		t.Fatalf("fallback lastUpdate not persisted: %+v", lu)
+	}
+}
+
+func TestRotateCopyFailureStartsOldImage(t *testing.T) {
+	fr := newFakeRunner()
+	slug := "u_copyfail1"
+	mgr, tenantsDir, pol := newManagerForTest(t, fr)
+	if err := mgr.seedTenantDir(slug, "old-key", pol, false); err != nil {
+		t.Fatal(err)
+	}
+	installUpgradeFakes(fr, slug)
+	var starts []string
+	restoreCalled := false
+	fr.handlers["run"] = func(args []string) (string, string, error) {
+		if args[1] == "--rm" {
+			script := callScript(args)
+			if strings.Contains(script, "mv .nouride-db-backup.tmp") {
+				return "", "copy failed", errors.New("copy failed")
+			}
+			if strings.Contains(script, "rm -f data/nouride.db") {
+				restoreCalled = true
+			}
+			return "", "", nil
+		}
+		starts = append(starts, callScript(args))
+		return "cid\n", "", nil
+	}
+	cred, err := mgr.Rotate(context.Background(), slug, pol)
+	if err != nil {
+		t.Fatalf("Rotate with failed copy: %v", err)
+	}
+	if len(cred.Key) != 64 {
+		t.Fatalf("bad credential key")
+	}
+	if restoreCalled {
+		t.Fatal("copy failure should not run DB restore")
+	}
+	if !slices.Equal(starts, []string{"sha256:old111"}) {
+		t.Fatalf("copy failure starts=%v want only old image ID", starts)
+	}
+	calls := slices.Clone(fr.calls)
+	stopIdx := findCallIndex(calls, 0, func(c []string) bool { return c[0] == "stop" })
+	backupIdx := findCallIndex(calls, 0, func(c []string) bool {
+		return c[0] == "run" && c[1] == "--rm" && strings.Contains(callScript(c), "mv .nouride-db-backup.tmp")
+	})
+	oldIdx := findCallIndex(calls, 0, func(c []string) bool { return c[0] == "run" && c[1] == "-d" && callScript(c) == "sha256:old111" })
+	if stopIdx < 0 || backupIdx < 0 || oldIdx < 0 || !(stopIdx < backupIdx && backupIdx < oldIdx) {
+		t.Fatalf("wrong copy-failure order stop=%d backup=%d old=%d calls=%v", stopIdx, backupIdx, oldIdx, calls)
+	}
+	stateRaw, _ := os.ReadFile(filepath.Join(tenantsDir, imageStateFile))
+	var st imageState
+	if err := json.Unmarshal(stateRaw, &st); err != nil || st.LastUpdate == nil || st.LastUpdate.Outcome != "kept_old" || st.LastUpdate.Reason != "tenant_kept_old" {
+		t.Fatalf("copy failure state unexpected: %s", string(stateRaw))
+	}
+}
+
+func TestOldStateFileWithoutLastUpdateLoads(t *testing.T) {
+	fr := newFakeRunner()
+	tenantsDir := t.TempDir()
+	pol, _ := PolicyFromEnv("")
+	legacyActive := "ghcr.io/nouverse/nouride@sha256:legacy"
+	state := `{"configured":"` + DefaultNourideImage + `","active":"` + legacyActive + `"}`
+	if err := os.WriteFile(filepath.Join(tenantsDir, imageStateFile), []byte(state), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	mgr, err := NewManager(testProvisionerConfig(tenantsDir, pol), fr, nil)
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	if mgr.ActiveImage() != legacyActive {
+		t.Fatalf("active=%q want %q", mgr.ActiveImage(), legacyActive)
+	}
+	st, err := mgr.ImageStatus(context.Background())
+	if err != nil {
+		t.Fatalf("ImageStatus: %v", err)
+	}
+	if st.LastUpdate != nil {
+		t.Fatalf("lastUpdate should be absent for old state: %+v", st.LastUpdate)
+	}
+	raw, err := json.Marshal(st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "lastUpdate") {
+		t.Fatalf("ImageStatus JSON must omit absent lastUpdate: %s", raw)
+	}
+}
+
+func TestLastUpdatePersistedAcrossNewManager(t *testing.T) {
+	fr := newFakeRunner()
+	tenantsDir := t.TempDir()
+	pol, _ := PolicyFromEnv("")
+	cfg := testProvisionerConfig(tenantsDir, pol)
+	mgr, err := NewManager(cfg, fr, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := newServer(mgr, testProvToken, pol)
+	h := srv.routes()
+	installExecHealthAndPreflight(fr, validPreflightJSON())
+
+	fr.handlers["pull"] = func(args []string) (string, string, error) {
+		return "", "registry down", errors.New("pull failed")
+	}
+	if rec := doReq(t, h, http.MethodPost, "/image/update", testProvToken, `{}`); rec.Code != http.StatusBadGateway {
+		t.Fatalf("failed pull status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	reloaded, err := NewManager(cfg, fr, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reloaded.ActiveImage() != DefaultNourideImage {
+		t.Fatalf("failed pull lost active image: %q", reloaded.ActiveImage())
+	}
+	lu := reloaded.LastUpdate()
+	if lu == nil || lu.Outcome != "failed" || lu.Reason != "pull_failed" {
+		t.Fatalf("lastUpdate after failed pull=%+v", lu)
+	}
+	at, err := time.Parse(time.RFC3339, lu.At)
+	if err != nil || !strings.HasSuffix(lu.At, "Z") {
+		t.Fatalf("lastUpdate.at=%q not RFC3339 UTC: %v", lu.At, err)
+	}
+	_ = at
+
+	fr.handlers["pull"] = func(args []string) (string, string, error) { return "Pulled\n", "", nil }
+	fr.handlers["image"] = func(args []string) (string, string, error) {
+		return "sha256:new222|2026-12-07T10:00:00Z|ghcr.io/nouverse/nouride@sha256:newdigest\n", "", nil
+	}
+	fr.handlers["run"] = func(args []string) (string, string, error) { return "cid\n", "", nil }
+	fr.handlers["rm"] = func(args []string) (string, string, error) { return "", "", nil }
+	if rec := doReq(t, h, http.MethodPost, "/image/update", testProvToken, `{}`); rec.Code != http.StatusOK {
+		t.Fatalf("successful update status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	reloaded2, err := NewManager(cfg, fr, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reloaded2.ActiveImage() != "ghcr.io/nouverse/nouride@sha256:newdigest" {
+		t.Fatalf("successful update active=%q", reloaded2.ActiveImage())
+	}
+	lu2 := reloaded2.LastUpdate()
+	if lu2 == nil || lu2.Outcome != "ok" {
+		t.Fatalf("lastUpdate after success=%+v", lu2)
+	}
+}
+
+func TestRotateCutShortDuringUpgradeRestoresFirst(t *testing.T) {
+	fr := newFakeRunner()
+	slug := "u_cutshort1"
+	mgr, tenantsDir, pol := newManagerForTest(t, fr)
+	if err := mgr.seedTenantDir(slug, "old-key", pol, false); err != nil {
+		t.Fatal(err)
+	}
+	installUpgradeFakes(fr, slug)
+	restoreFails := true
+	var steps []string
+	fr.handlers["run"] = func(args []string) (string, string, error) {
+		script := callScript(args)
+		switch {
+		case strings.Contains(script, "mv .nouride-db-backup.tmp"):
+			steps = append(steps, "copy")
+		case strings.Contains(script, "rm -f data/nouride.db"):
+			steps = append(steps, "restore")
+			if restoreFails {
+				return "", "", errors.New("host went away")
+			}
+		case args[1] == "-d":
+			steps = append(steps, "start "+script)
+			if script == DefaultNourideImage {
+				return "", "", errors.New("new image broken")
+			}
+		}
+		return "", "", nil
+	}
+	if _, err := mgr.Rotate(context.Background(), slug, pol); err == nil {
+		t.Fatal("a failed restore must not start the old image on a damaged database")
+	}
+	if want := []string{"copy", "start " + DefaultNourideImage, "restore"}; !slices.Equal(steps, want) {
+		t.Fatalf("steps=%v want %v", steps, want)
+	}
+
+	// A new process with no container left must still restore the copy, never take a new one.
+	fr.handlers["inspect"] = func([]string) (string, string, error) {
+		return "", "Error: No such object", errors.New("exit 1")
+	}
+	restoreFails, steps = false, nil
+	reloaded, err := NewManager(testProvisionerConfig(tenantsDir, pol), fr, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reloaded.Rotate(context.Background(), slug, pol); err != nil {
+		t.Fatalf("Rotate after restart: %v", err)
+	}
+	if want := []string{"restore", "start sha256:old111"}; !slices.Equal(steps, want) {
+		t.Fatalf("steps=%v want %v", steps, want)
+	}
+	if got := reloaded.unsettledUpgrade(slug); got != "" {
+		t.Fatalf("upgrade still unsettled: %q", got)
+	}
+}
+
+func TestRotateStopsWhenContainerCannotBeInspected(t *testing.T) {
+	fr := newFakeRunner()
+	slug := "u_inspect01"
+	mgr, _, pol := newManagerForTest(t, fr)
+	if err := mgr.seedTenantDir(slug, "old-key", pol, false); err != nil {
+		t.Fatal(err)
+	}
+	fr.handlers["inspect"] = func([]string) (string, string, error) {
+		return "", "Cannot connect to the Docker daemon", errors.New("exit 1")
+	}
+	if _, err := mgr.Rotate(context.Background(), slug, pol); err == nil {
+		t.Fatal("Rotate must not go on without knowing the current image")
+	}
+	for _, c := range fr.calls {
+		if c[0] == "rm" || c[0] == "stop" || c[0] == "run" {
+			t.Fatalf("unexpected docker call %v", c)
+		}
+	}
+}
+
+func TestDBScriptsCopyAndRestore(t *testing.T) {
+	dir := t.TempDir()
+	put := func(name, body string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, "data", name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run := func(script string) error {
+		script = strings.ReplaceAll(script, "/target", dir)
+		script = strings.ReplaceAll(script, "chown 1000:1000", "ls")
+		return exec.Command("sh", "-c", script).Run()
+	}
+	if err := os.Mkdir(filepath.Join(dir, "data"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	put("nouride.db", "old")
+	if err := run(restoreDBScript); err == nil {
+		t.Fatal("restore without a copy must fail")
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "data", "nouride.db")); string(b) != "old" {
+		t.Fatalf("restore without a copy touched the database: %q", b)
+	}
+	put("nouride.db-wal", "old-wal")
+	if err := run(backupDBScript); err != nil {
+		t.Fatalf("backup: %v", err)
+	}
+	put("nouride.db", "migrated")
+	put("nouride.db-wal", "new-wal")
+	put("nouride.db-shm", "new-shm")
+	for range 2 {
+		if err := run(restoreDBScript); err != nil {
+			t.Fatalf("restore: %v", err)
+		}
+	}
+	for name, want := range map[string]string{"nouride.db": "old", "nouride.db-wal": "old-wal", "nouride.db-shm": ""} {
+		if b, _ := os.ReadFile(filepath.Join(dir, "data", name)); string(b) != want {
+			t.Errorf("%s = %q, want %q", name, b, want)
+		}
+	}
+	if err := run(cleanupDBScript); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".nouride-db-backup")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("copy left behind: %v", err)
 	}
 }

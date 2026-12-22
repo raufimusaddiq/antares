@@ -133,6 +133,7 @@ func TestAdminNourideUpdateSuccessRequeuesAndKicks(t *testing.T) {
 			Digest:      "ghcr.io/nouverse/nouride@sha256:old",
 			CreatedAt:   "2026-12-01T00:00:00Z",
 			Containers:  nouride.ContainerSummary{Total: 2, Running: 2, UpToDate: 2, Outdated: 0},
+			LastUpdate:  &nouride.LastUpdate{At: "2026-12-01T00:00:00Z", Outcome: "failed", Reason: "check_failed"},
 		},
 		pull: nouride.ImageUpdateResult{
 			PullTarget:  "ghcr.io/nouverse/nouride:latest",
@@ -152,6 +153,9 @@ func TestAdminNourideUpdateSuccessRequeuesAndKicks(t *testing.T) {
 	_ = json.Unmarshal(w.Body.Bytes(), &st)
 	if st.State != "OK" || st.Containers == nil || st.Containers.Total != 2 || st.Tenants.Ready != 2 {
 		t.Fatalf("unexpected OK status: %+v", st)
+	}
+	if st.LastUpdate == nil || st.LastUpdate.Outcome != "failed" || st.LastUpdate.Reason != "check_failed" {
+		t.Fatalf("unexpected lastUpdate passthrough: %+v", st.LastUpdate)
 	}
 
 	w = admin.send("POST", "/api/admin/runtime-update", `{}`, sameOriginHdr)
@@ -173,6 +177,34 @@ func TestAdminNourideUpdateSuccessRequeuesAndKicks(t *testing.T) {
 	}
 	if n := h.count(`SELECT COUNT(*) FROM audit_log WHERE action = 'nouride.update' AND outcome = 'ok'`); n != 1 {
 		t.Fatalf("ok audit rows = %d, want 1", n)
+	}
+}
+
+func TestAdminNourideUpdateRejectsFailedCompatibilityCheck(t *testing.T) {
+	h := newHarness(t)
+	admin := h.userIn("adm", "APPROVED", "READY", "ADMIN", true)
+	_ = h.userIn("usr", "APPROVED", "READY", "USER", true)
+	ft := &fakeTenants{}
+	h.a.tenants = ft
+	h.a.nourideUpdater = &fakeNourideUpdater{
+		pullErr: &nouride.Failure{
+			Class:  errors.Join(nouride.ErrPermanent, nouride.ErrCheckFailed),
+			Detail: "new nouride image failed its compatibility check",
+		},
+	}
+
+	w := admin.send("POST", "/api/admin/runtime-update", `{}`, sameOriginHdr)
+	if w.Code != http.StatusBadGateway || errCode(t, w.Body.Bytes()) != "IMAGE_REJECTED" {
+		t.Fatalf("POST failed check = %d %s, want 502 IMAGE_REJECTED", w.Code, w.Body.String())
+	}
+	if n := h.count(`SELECT COUNT(*) FROM users WHERE tenant_status = 'CONFIGURING'`); n != 0 {
+		t.Fatalf("failed compatibility check requeued %d tenants", n)
+	}
+	if len(ft.kicked) != 0 {
+		t.Fatalf("failed compatibility check kicked %v", ft.kicked)
+	}
+	if n := h.count(`SELECT COUNT(*) FROM audit_log WHERE action = 'nouride.update' AND outcome = 'failed'`); n != 1 {
+		t.Fatalf("failed audit rows = %d, want 1", n)
 	}
 }
 

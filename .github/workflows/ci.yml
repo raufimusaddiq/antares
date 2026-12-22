@@ -77,6 +77,31 @@ jobs:
         working-directory: tools/media-mcp
         run: go test -race -count=1 ./...
 
+  # Real-image contract: pinned official Nouride images prove an upgrade falls
+  # back to the old image when the new one never gets healthy, then upgrades for
+  # real, and the root Verifier accepts the migrated tenant.
+  nouride-contract:
+    name: nouride-contract
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Contract test against pinned Nouride images
+        working-directory: tools/nouride-provisioner
+        env:
+          NOURIDE_CONTRACT_OLD: ghcr.io/nouverse/nouride@sha256:3e293cf93161dc6eae418a56ebd81c32a10caa8a54257fc178a0363ccfa10ae5
+          NOURIDE_CONTRACT_NEW: ghcr.io/nouverse/nouride@sha256:e991c784fbed280f9bdffb7b3403e7bcd0b85bafb48c83ce92a17082575c02aa
+          NOURIDE_CONTRACT_OUT: ${{ runner.temp }}/nouride-contract.json
+        run: go test -count=1 -timeout 20m -run '^TestNourideLiveContract$' -v ./...
+      - name: Verify upgraded tenant with Antares Verifier
+        env:
+          NOURIDE_CONTRACT_TARGET: ${{ runner.temp }}/nouride-contract.json
+        run: go test -count=1 -timeout 5m -run '^TestNourideLiveContractVerifier$' -v ./internal/nouride
+
   # The required check keeps this exact name. It fails unless both needed jobs
   # succeeded: a failed, cancelled or SKIPPED shard fails it (matrix results are
   # aggregated) and the results are printed either way.

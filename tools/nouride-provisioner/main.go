@@ -246,6 +246,10 @@ func (s *server) imageUpdate(w http.ResponseWriter, r *http.Request) {
 
 	res, err := s.mgr.PullImage(ctx)
 	if err != nil {
+		if errors.Is(err, ErrImageCheckFailed) {
+			writeErr(w, http.StatusUnprocessableEntity, "new nouride image failed its compatibility check")
+			return
+		}
 		writeErr(w, http.StatusBadGateway, err.Error())
 		return
 	}

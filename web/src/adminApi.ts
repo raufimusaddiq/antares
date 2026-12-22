@@ -206,6 +206,8 @@ export function describeAdminCode(code: string, status: number): string {
       return "The host provisioner does not support image updates yet. Update the provisioner binary first.";
     case "PROVISIONER_FAILED":
       return "Could not pull the latest assistant runtime image from the host provisioner.";
+    case "IMAGE_REJECTED":
+      return "The new assistant runtime image failed its compatibility check. Nothing was changed.";
     case "ROLLOUT_FAILED":
       return "The new runtime image is active, but tenants could not be requeued. Retry to finish the rollout.";
     default:

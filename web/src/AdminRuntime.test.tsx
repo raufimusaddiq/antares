@@ -38,6 +38,14 @@ describe("Assistant runtime parsers", () => {
       })
     )?.toMatchObject({ updated: true, reverifying: 3 });
     expect(parseRuntimeUpdateResult({ updated: "yes", reverifying: 1 })).toBeNull();
+    expect(
+      parseRuntimeStatus(
+        okStatus({
+          lastUpdate: { at: "2026-12-07T12:00:00Z", outcome: "failed", reason: "check_failed" },
+        })
+      )?.lastUpdate
+    ).toMatchObject({ outcome: "failed", reason: "check_failed" });
+    expect(parseRuntimeStatus({ ...okStatus(), lastUpdate: { at: "x", outcome: "nope", reason: "x" } })).toBeNull();
   });
 });
 
@@ -76,12 +84,66 @@ describe("RuntimeUpdateCard", () => {
     expect((screen.getByRole("button", { name: "Update all containers" }) as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByText("Provisioner outdated")).toBeTruthy();
 
+    const onRefreshFail = vi.fn();
     const triggerFail = vi.fn().mockResolvedValue({ ok: false, code: "PROVISIONER_FAILED", status: 502 });
-    rerender(<RuntimeUpdateCard status={okStatus()} onRefresh={() => {}} trigger={triggerFail} />);
+    rerender(<RuntimeUpdateCard status={okStatus()} onRefresh={onRefreshFail} trigger={triggerFail} />);
     fireEvent.click(screen.getByRole("button", { name: "Update all containers" }));
 
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain("Could not pull the latest assistant runtime image");
+    expect(onRefreshFail).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows a failed update badge instead of up to date and the plain reason", () => {
+    render(
+      <RuntimeUpdateCard
+        status={okStatus({
+          containers: { total: 4, running: 4, upToDate: 4, outdated: 0 },
+          lastUpdate: { at: "2026-12-07T12:00:00Z", outcome: "failed", reason: "check_failed" },
+        })}
+        onRefresh={() => {}}
+      />
+    );
+    const badge = screen.getByText("Last update failed");
+    expect(badge.className).toBe("badge bad");
+    expect(screen.queryByText("Up to date")).toBeNull();
+    expect(screen.getByText(/Last update: .*the new version did not pass its check, so nothing was changed/)).toBeTruthy();
+  });
+
+  it("shows the kept-old reason and renders unknown reasons generically", () => {
+    const { rerender } = render(
+      <RuntimeUpdateCard
+        status={okStatus({
+          containers: { total: 4, running: 4, upToDate: 2, outdated: 2 },
+          lastUpdate: { at: "2026-12-07T12:00:00Z", outcome: "kept_old", reason: "tenant_kept_old" },
+        })}
+        onRefresh={() => {}}
+      />
+    );
+    expect(screen.getByText("2 outdated")).toBeTruthy();
+    expect(screen.getByText(/an account could not start on the new version and stayed on the old one/)).toBeTruthy();
+
+    rerender(
+      <RuntimeUpdateCard
+        status={okStatus({
+          lastUpdate: { at: "2026-12-07T12:00:00Z", outcome: "failed", reason: "constructor" },
+        })}
+        onRefresh={() => {}}
+      />
+    );
+    expect(screen.getByText("Last update failed")).toBeTruthy();
+    expect(screen.queryByText(/constructor/)).toBeNull();
+    expect(screen.getByText(/the reason was not recorded/)).toBeTruthy();
+  });
+
+  it("reports IMAGE_REJECTED and refreshes after a failed compatibility check", async () => {
+    const onRefresh = vi.fn();
+    const trigger = vi.fn().mockResolvedValue({ ok: false, code: "IMAGE_REJECTED", status: 502 });
+    render(<RuntimeUpdateCard status={okStatus()} onRefresh={onRefresh} trigger={trigger} />);
+    fireEvent.click(screen.getByRole("button", { name: "Update all containers" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("compatibility check");
+    expect(onRefresh).toHaveBeenCalledTimes(1);
   });
 
   it("does not claim the runtime is up to date when the active image was not verified", () => {

@@ -31,6 +31,11 @@ var defaultAllowedToolsets = []string{
 
 var floorDeniedTools = []string{"exec"}
 
+// assistantHandedTools are held by every agent with a tool in Nouride 0.8.61, listed or not. 0.8.70
+// adds them (with notes and schedule) to each list once, at its first start, and from then on
+// honours the list, so a config written later must name them or the assistant loses them.
+var assistantHandedTools = []string{"ask_agent", "attachment_read", "mission", "work", "persona", "skill_root"}
+
 // ResolvedPolicy is the Nouride agent tool + MCP configuration derived from an
 // allowed toolset list.
 type ResolvedPolicy struct {

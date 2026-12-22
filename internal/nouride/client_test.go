@@ -365,7 +365,17 @@ func TestToolsetListsMatchProvisioner(t *testing.T) {
 			}
 		}
 		gotExp := ExpectedToolsForToolsets([]string{ts})
-		if len(gotExp) != len(provTools) {
+		extra := 0
+		if ts == "memory" {
+			// The provisioner keeps writing 0.8.61 names; the verifier also accepts 0.8.70's merged names.
+			extra = 2
+			for _, alias := range []string{"memory", "person"} {
+				if !gotExp[alias] {
+					t.Fatalf("toolset memory missing 0.8.70 alias %q in ExpectedToolsForToolsets", alias)
+				}
+			}
+		}
+		if len(gotExp) != len(provTools)+extra {
 			t.Fatalf("toolset %s tool count drift: expected=%v provisioner=%v", ts, gotExp, provTools)
 		}
 		for _, tool := range provTools {

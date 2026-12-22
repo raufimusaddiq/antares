@@ -20,6 +20,7 @@ type adminNourideStatusView struct {
 	CreatedAt   string                    `json:"createdAt,omitempty"`
 	Containers  *nouride.ContainerSummary `json:"containers,omitempty"`
 	Tenants     store.TenantCounts        `json:"tenants"`
+	LastUpdate  *nouride.LastUpdate       `json:"lastUpdate,omitempty"`
 }
 
 type adminNourideUpdateView struct {
@@ -63,6 +64,7 @@ func (a *Auth) adminNourideStatus(w http.ResponseWriter, r *http.Request) {
 	v.Digest = st.Digest
 	v.CreatedAt = st.CreatedAt
 	v.Containers = &st.Containers
+	v.LastUpdate = st.LastUpdate
 	writeJSON(w, http.StatusOK, v)
 }
 
@@ -92,6 +94,10 @@ func (a *Auth) adminNourideUpdate(w http.ResponseWriter, r *http.Request) {
 		rcancel()
 		if errors.Is(err, nouride.ErrUnsupported) {
 			a.apiError(w, r, http.StatusNotImplemented, "UPDATE_UNSUPPORTED", "The host provisioner does not support image updates yet")
+			return
+		}
+		if errors.Is(err, nouride.ErrCheckFailed) {
+			a.apiError(w, r, http.StatusBadGateway, "IMAGE_REJECTED", "The new Nouride image failed its compatibility check. Nothing was changed.")
 			return
 		}
 		log.Printf("auth: nouride image pull: %v", err)

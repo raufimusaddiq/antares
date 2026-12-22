@@ -22,10 +22,10 @@ func ValidSlug(s string) bool { return slugRE.MatchString(s) }
 
 const (
 	maxHelperBody = 1 << 20
-	HelperTimeout = 150 * time.Second
+	HelperTimeout = 210 * time.Second
 	// PullTimeout outlasts the provisioner's own pull budget plus its write slack so the client
 	// still receives the result after a slow pull activates.
-	PullTimeout = 6 * time.Minute
+	PullTimeout = 13 * time.Minute
 	MinTokenLen = 32
 )
 
@@ -35,6 +35,7 @@ var (
 	ErrKeyExists      = errors.New("nouride: profile already exists")
 	ErrNotProvisioned = errors.New("nouride: profile or key missing")
 	ErrUnsupported    = errors.New("nouride: operation unsupported by provisioner")
+	ErrCheckFailed    = errors.New("nouride: new image failed its compatibility check")
 )
 
 // Failure is a classified provisioner failure with a fixed vocabulary detail.
@@ -72,13 +73,29 @@ var (
 
 var toolsetTools = map[string][]string{
 	"web":       {"web_search", "web_fetch"},
-	"memory":    {"memory_read", "memory_write", "memory_search", "person_record", "person_notes"},
+	"memory":    {"memory_read", "memory_write", "memory_search", "person_record", "person_notes", "memory", "person"},
 	"notes":     {"notes"},
 	"files":     {"read", "write", "edit", "grep"},
 	"cron":      {"schedule"},
 	"image_gen": {"media__image_generate"},
 	"video_gen": {"media__video_generate"},
 	"skills":    nil,
+}
+
+// daemonHandedTools are held by every Nouride agent with a tool, whatever its list says. 0.8.70
+// writes all of them onto each list at its first start. Two of them are also policy toolsets.
+var daemonHandedTools = []string{"ask_agent", "attachment_read", "mission", "work", "persona", "skill_root", "notes", "schedule"}
+
+// handedByDaemon reports whether tool is on an agent's list because the daemon hands it out. notes
+// and schedule count only as part of the full set; alone they are a grant the policy must allow.
+func handedByDaemon(tool string, list []string) bool {
+	if !slices.Contains(daemonHandedTools, tool) {
+		return false
+	}
+	if tool != "notes" && tool != "schedule" {
+		return true
+	}
+	return !slices.ContainsFunc(daemonHandedTools, func(t string) bool { return !slices.Contains(list, t) })
 }
 
 // ExpectedToolsForToolsets returns the exact allow-list of assistant tools
@@ -200,6 +217,13 @@ type ContainerSummary struct {
 	Outdated int `json:"outdated"`
 }
 
+// LastUpdate records the outcome of the most recent image pull or rollout.
+type LastUpdate struct {
+	At      string `json:"at"`
+	Outcome string `json:"outcome"`
+	Reason  string `json:"reason"`
+}
+
 // ImageStatus describes the active Nouride image and managed container rollout state.
 type ImageStatus struct {
 	PullTarget  string           `json:"pullTarget"`
@@ -208,6 +232,7 @@ type ImageStatus struct {
 	Digest      string           `json:"digest"`
 	CreatedAt   string           `json:"createdAt"`
 	Containers  ContainerSummary `json:"containers"`
+	LastUpdate  *LastUpdate      `json:"lastUpdate,omitempty"`
 }
 
 // ImageUpdateResult is returned by the provisioner's POST /image/update.
@@ -280,6 +305,8 @@ func (h *Helper) PullImage(ctx context.Context) (ImageUpdateResult, error) {
 		return ImageUpdateResult{}, &Failure{errors.Join(ErrPermanent, ErrUnsupported), "provisioning helper does not support image updates"}
 	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
 		return ImageUpdateResult{}, permanent("provisioning helper refused our token")
+	case resp.StatusCode == http.StatusUnprocessableEntity:
+		return ImageUpdateResult{}, &Failure{errors.Join(ErrPermanent, ErrCheckFailed), "new nouride image failed its compatibility check"}
 	case resp.StatusCode == http.StatusBadRequest:
 		return ImageUpdateResult{}, permanent("provisioning helper rejected the request")
 	default:
