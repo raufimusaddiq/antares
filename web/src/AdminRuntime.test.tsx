@@ -220,7 +220,7 @@ describe("RuntimeUpdateCard", () => {
 });
 
 function RuntimeHarness() {
-  const { state, ownUpdating, reload } = useRuntimeStatus();
+  const { state, ownUpdating, refreshing, reload } = useRuntimeStatus();
   if (state.kind === "loading") return <p role="status">Loading runtime</p>;
   if (state.kind === "forbidden") return <p role="alert">Forbidden</p>;
   if (state.kind === "error") return <p role="alert">{state.message}</p>;
@@ -230,6 +230,7 @@ function RuntimeHarness() {
       onRefresh={() => reload()}
       onUpdateSuccess={() => reload(true)}
       ownUpdating={ownUpdating}
+      refreshing={refreshing}
     />
   );
 }
@@ -249,6 +250,31 @@ const jsonResponse = (body: unknown, status = 200) => new Response(JSON.stringif
 describe("RuntimeUpdateCard after Update", () => {
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  it("keeps the runtime card and shows a manual refresh pending until it answers", async () => {
+    let gets = 0;
+    let release: (r: Response) => void = () => {};
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        if ((init?.method ?? "GET") === "POST") return jsonResponse(updateResult);
+        gets++;
+        if (gets === 1) return jsonResponse(okStatus());
+        return new Promise<Response>((resolve) => (release = resolve));
+      })
+    );
+    render(<RuntimeHarness />);
+    await waitFor(() => expect(screen.getByText("Up to date")).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    const refreshing = await screen.findByRole("button", { name: "Refreshing…" });
+    expect((refreshing as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "Update all containers" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText("Up to date")).toBeTruthy();
+    expect(screen.queryByText("Loading runtime")).toBeNull();
+    release(jsonResponse(okStatus({ updateAvailable: true })));
+    expect(await screen.findByText("New version available")).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Refresh" }) as HTMLButtonElement).disabled).toBe(false);
   });
 
   it("keeps the card and retries every 5 s while the admin's own account is updating", async () => {
