@@ -36,7 +36,7 @@ describe("the preview frame", () => {
   it("is a token-less sandbox pointed at the server, never inline markup", () => {
     const { container } = render(<Artifacts chatId="c1" seq={1} turnRef="r1" text={TEXT} />);
     expect(container.querySelector("iframe")).toBeNull(); // nothing loads until asked
-    fireEvent.click(screen.getAllByRole("button", { name: "Preview" })[0]);
+    fireEvent.click(screen.getByRole("button", { name: "Preview HTML 1" }));
     const f = container.querySelector("iframe")!;
     // sandbox="" : no scripts, no same-origin, no forms, popups, top navigation, downloads.
     expect(f.getAttribute("sandbox")).toBe("");
@@ -49,9 +49,23 @@ describe("the preview frame", () => {
   });
   it("offers a named download of the owner's artifact", () => {
     render(<Artifacts chatId="c1" seq={1} turnRef="r1" text={TEXT} />);
-    const links = screen.getAllByRole("link", { name: "Download" });
+    const links = [screen.getByRole("link", { name: "Download HTML 1" }), screen.getByRole("link", { name: "Download SVG 2" })];
     expect(links.map((l) => l.getAttribute("href"))).toEqual(["/api/chats/c1/messages/1/artifacts/0?ref=r1", "/api/chats/c1/messages/1/artifacts/1?ref=r1"]);
     expect(links[1].getAttribute("download")).toBe("antares-turn1-artifact2.svg");
+  });
+  it("names each control for its artifact and binds the toggle to its frame", () => {
+    const { container } = render(<Artifacts chatId="c1" seq={1} turnRef="r1" text={TEXT} />);
+    expect(screen.getByRole("button", { name: "Preview HTML 1" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Preview SVG 2" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Download HTML 1" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Download SVG 2" })).toBeTruthy();
+    const toggle = screen.getByRole("button", { name: "Preview SVG 2" });
+    expect(toggle.getAttribute("aria-controls")).toBeNull();
+    fireEvent.click(toggle);
+    const frame = container.querySelector("iframe")!;
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(toggle.getAttribute("aria-controls")).toBe(frame.id);
+    expect(frame.getAttribute("title")).toBe("SVG 2 preview");
   });
   it("renders nothing for a turn without artifacts", () => {
     const { container } = render(<Artifacts chatId="c1" seq={1} turnRef="r1" text={"plain"} />);

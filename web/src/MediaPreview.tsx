@@ -16,29 +16,62 @@ export interface AttachmentRef {
 }
 
 export function Lightbox({ src, alt, onClose }: { src: string; alt: string; onClose: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
   const close = useRef<HTMLButtonElement>(null);
+  const closed = useRef(false);
+  const latest = useRef(onClose);
+  latest.current = onClose;
+  const finish = () => {
+    if (closed.current) return;
+    closed.current = true;
+    latest.current();
+  };
   useEffect(() => {
+    const d = dialog.current;
     const prev = document.activeElement as HTMLElement | null;
+    const finish = () => {
+      if (closed.current) return;
+      closed.current = true;
+      latest.current();
+    };
+    if (d && !d.open) {
+      if (typeof d.showModal === "function") d.showModal();
+      else d.setAttribute("open", "");
+    }
     close.current?.focus();
     const key = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      finish();
     };
     document.addEventListener("keydown", key);
     return () => {
       document.removeEventListener("keydown", key);
+      if (d?.open && typeof d.close === "function") d.close();
       prev?.focus?.();
     };
-  }, [onClose]);
+  }, []);
   return (
-    <div role="dialog" aria-modal="true" aria-label={alt} data-media="lightbox" onClick={onClose}>
-      <img src={src} alt={alt} onClick={(e) => e.stopPropagation()} />
-      <a href={src.replace("?inline=1", "")} download onClick={(e) => e.stopPropagation()}>
+    <dialog
+      ref={dialog}
+      aria-label={alt}
+      data-media="lightbox"
+      onCancel={(e) => {
+        e.preventDefault();
+        finish();
+      }}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) finish();
+      }}
+    >
+      <img src={src} alt={alt} />
+      <a href={src.replace("?inline=1", "")} download>
         Download
       </a>
-      <button ref={close} type="button" onClick={onClose}>
+      <button ref={close} type="button" onClick={finish}>
         Close
       </button>
-    </div>
+    </dialog>
   );
 }
 

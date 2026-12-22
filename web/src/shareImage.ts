@@ -444,9 +444,14 @@ function summaryUnits(ctx: Ctx, blocks: Block[], x: number, width: number, size:
   return out;
 }
 
-/** The picture of one exchange as a PNG, or null when this browser cannot draw it. With a summary of the answer (#261)
- * it is 9:16 and carries the summary, in type as large as fits, instead of the whole answer. */
-export async function renderShareImage(question: string, answer: string, date: Date, summary?: string): Promise<Blob | null> {
+/** The picture of one exchange as a PNG with whether it was shortened, or null when this browser cannot draw it. With a
+ * summary of the answer (#261) it is 9:16 and carries the summary, in type as large as fits, instead of the whole answer. */
+export interface ShareImage {
+  blob: Blob;
+  cut: boolean;
+}
+
+export async function renderShareImage(question: string, answer: string, date: Date, summary?: string): Promise<ShareImage | null> {
   const canvas = document.createElement("canvas");
   const ctx = canvas.getContext("2d");
   if (!ctx || typeof ctx.roundRect !== "function") return null;
@@ -591,5 +596,6 @@ export async function renderShareImage(question: string, answer: string, date: D
   ctx.font = `400 21px ${MONO}`;
   ctx.fillStyle = C.ink2;
   ctx.fillText(summary === undefined ? "Shared from Antares" : "Summarised by AI from the full answer · Shared from Antares", PAD, H - PAD);
-  return await new Promise<Blob | null>((done) => canvas.toBlob(done, "image/png"));
+  const blob = await new Promise<Blob | null>((done) => canvas.toBlob(done, "image/png"));
+  return blob ? { blob, cut } : null;
 }

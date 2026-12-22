@@ -131,7 +131,7 @@ export function ImageStrip({ items, onRemove, onRetry }: { items: Attachment[]; 
             {a.status === "failed" && <span role="alert">{a.error ?? "Upload failed"}</span>}
           </span>
           {a.status === "failed" && (
-            <button type="button" onClick={() => onRetry(a.key)}>
+            <button type="button" aria-label={`Retry ${a.file.name || "image"}`} onClick={() => onRetry(a.key)}>
               Retry
             </button>
           )}
