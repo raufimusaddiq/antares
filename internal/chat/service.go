@@ -576,11 +576,11 @@ func (s *Service) stopUpstream(userID, hid string) bool {
 	return true
 }
 
-// Cancel ends the user's run. It is recorded CANCELLED first (so no later
-// upstream event can turn it into anything else), the worker's upstream
-// connection is closed, and Hermes is asked to stop. upstreamStopped says
-// whether that last request was accepted; a false means the run may keep
-// running on Hermes' side and the user is told so.
+// Cancel ends the user's run. The worker's upstream connection is closed and Nouride is asked to stop; only a stop
+// Nouride accepted (or an answer without a stopped count, as older Nouride sends) is recorded CANCELLED. When Nouride
+// answers stopped: 0, the run's real state is read once: a finished run is shown as it finished (its reply included),
+// while one still running stays CANCELLED and upstreamStopped is false so the user is told it may still be working.
+// upstreamStopped is true when Nouride stopped it or it is no longer running there.
 func (s *Service) Cancel(ctx context.Context, userID, runID string) (run store.Run, upstreamStopped bool, err error) {
 	run, err = store.GetRun(ctx, s.db, userID, runID)
 	if err != nil {
@@ -588,6 +588,58 @@ func (s *Service) Cancel(ctx context.Context, userID, runID string) (run store.R
 	}
 	if store.RunTerminal(run.Status) {
 		return run, false, nil
+	}
+	l := s.liveFor(runID)
+	if l != nil {
+		if stop := l.markCancelled(); stop != nil {
+			stop() // closes the upstream stream
+		}
+	}
+	var probed *nouride.RunStatus
+	if run.HermesRunID != "" {
+		sctx, scancel := context.WithTimeout(context.WithoutCancel(s.base), 15*time.Second)
+		b, _, gerr := s.gate(sctx, userID)
+		if gerr != nil {
+			scancel()
+			log.Printf("chat: upstream stop failed: %s", nouride.CodeOf(gerr))
+			upstreamStopped = false
+		} else {
+			outcome, serr := s.hx.StopRunOutcome(sctx, b, run.HermesRunID)
+			scancel()
+			switch {
+			case serr != nil:
+				log.Printf("chat: upstream stop failed: %s", nouride.CodeOf(serr))
+				upstreamStopped = false
+			case outcome.Reported && outcome.Stopped <= 0:
+				// Nothing was stopped: read the run's real state once rather than guess.
+				if st, rerr := s.reconcile(ctx, userID, run.HermesRunID); rerr == nil {
+					probed = &st
+					s.recordUsage(userID, runID, st.Usage)
+					upstreamStopped = st.Terminal()
+				} else {
+					upstreamStopped = false
+				}
+			default:
+				upstreamStopped = true
+			}
+		}
+		if probed == nil {
+			// What the run spent before it stopped still counts against the budget:
+			// read Nouride's usage once. Nothing reported records nothing.
+			if st, rerr := s.reconcile(ctx, userID, run.HermesRunID); rerr == nil {
+				s.recordUsage(userID, runID, st.Usage)
+			}
+		}
+	} else {
+		upstreamStopped = true // never reached Nouride as far as we recorded; runNew stops it if it did
+	}
+	if probed != nil && probed.Terminal() {
+		if l == nil {
+			l = newLive(runID, userID, run.ChatID)
+		}
+		s.finishFromUpstream(l, *probed)
+		run, err = store.GetRun(ctx, s.db, userID, runID)
+		return run, upstreamStopped, err
 	}
 	moved, err := store.MoveRun(ctx, s.db, userID, runID, store.RunSources(store.RunCancelled), store.RunCancelled, "", "", s.now())
 	if err != nil {
@@ -602,22 +654,6 @@ func (s *Service) Cancel(ctx context.Context, userID, runID string) (run store.R
 	}
 	if err := store.PauseQueueIfWaiting(ctx, s.db, userID, run.ChatID, store.RunCancelled); err != nil { // a stop is not "go on"
 		log.Printf("chat: run %s: could not pause its chat's queue: %v", runID, err)
-	}
-	l := s.liveFor(runID)
-	if l != nil {
-		if stop := l.markCancelled(); stop != nil {
-			stop() // closes the upstream stream
-		}
-	}
-	if run.HermesRunID != "" {
-		upstreamStopped = s.stopUpstream(userID, run.HermesRunID)
-		// What the run spent before it stopped still counts against the budget:
-		// read Hermes' usage once. Nothing reported records nothing.
-		if st, rerr := s.reconcile(ctx, userID, run.HermesRunID); rerr == nil {
-			s.recordUsage(userID, runID, st.Usage)
-		}
-	} else {
-		upstreamStopped = true // never reached Hermes as far as we recorded; runNew stops it if it did
 	}
 	if run, err = store.GetRun(ctx, s.db, userID, runID); err != nil {
 		return store.Run{}, false, err

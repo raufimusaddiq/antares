@@ -1591,9 +1591,10 @@ func (m *Manager) renderDaemonConfig(slug string, pol ResolvedPolicy) []byte {
 	if m.cfg.Timezone != "" {
 		tzLine = fmt.Sprintf("timezone = %q\n", m.cfg.Timezone)
 	}
-	var llmExtra strings.Builder
+	var llmExtra, contextExtra strings.Builder
 	if m.cfg.SmallModel != "" {
 		fmt.Fprintf(&llmExtra, "small_model = %q\n", m.cfg.SmallModel)
+		contextExtra.WriteString("\n[llm.context]\nsummary_model = \"small\"\n")
 	}
 	if m.cfg.HighModel != "" {
 		fmt.Fprintf(&llmExtra, "high_model = %q\n", m.cfg.HighModel)
@@ -1633,7 +1634,7 @@ headers = { "x-tenant" = %q }
 provider = "kenari"
 model = %q
 %smax_tokens = 0
-
+%s
 [llm.limits]
 max_tokens_per_turn = 1048576
 
@@ -1652,7 +1653,7 @@ enabled = %t
 
 [mcp_server]
 enabled = false
-`, "antares-"+slug, tzLine, m.cfg.InferenceBaseURL, slug, m.cfg.DefaultModel, llmExtra.String(), m.cfg.ApprovalsLevel, pol.CronEnabled))
+`, "antares-"+slug, tzLine, m.cfg.InferenceBaseURL, slug, m.cfg.DefaultModel, llmExtra.String(), contextExtra.String(), m.cfg.ApprovalsLevel, pol.CronEnabled))
 }
 
 func renderIdentityMD() []byte {

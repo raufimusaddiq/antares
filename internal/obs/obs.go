@@ -14,10 +14,9 @@ import (
 // Request holds what the layers below the access log learn about a request: who it was (the internal, opaque user id)
 // and the error category of a refusal. The access log middleware creates it; the auth guard and apiError fill it in.
 type Request struct {
-	mu       sync.Mutex
-	ID       string
-	userID   string
-	category string
+	mu     sync.Mutex
+	ID     string
+	userID string
 }
 
 type ctxKey struct{}
@@ -43,23 +42,11 @@ func (r *Request) SetUser(id string) {
 	r.mu.Unlock()
 }
 
-// SetCategory records the API error code a refusal answered with.
-func (r *Request) SetCategory(code string) {
-	if r == nil {
-		return
-	}
-	r.mu.Lock()
-	if r.category == "" {
-		r.category = code
-	}
-	r.mu.Unlock()
-}
-
-// Fields returns the user id and error category recorded so far.
+// Fields returns the user id recorded so far.
 func (r *Request) Fields() (userID, category string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.userID, r.category
+	return r.userID, ""
 }
 
 // Counters that only the running process knows. Read with Snapshot.

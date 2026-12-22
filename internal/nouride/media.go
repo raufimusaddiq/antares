@@ -91,27 +91,6 @@ type MediaModelsView struct {
 	DefaultVideoModel   string `json:"defaultVideoModel"`
 }
 
-func (m *MediaClient) GetModels(ctx context.Context) (MediaModelsView, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, m.base.String()+"/internal/config/models", nil)
-	if err != nil {
-		return MediaModelsView{}, permanent("could not build media-mcp request")
-	}
-	req.Header.Set("Authorization", "Bearer "+m.token)
-	resp, err := m.client.Do(req)
-	if err != nil {
-		return MediaModelsView{}, transient("media-mcp unreachable")
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return MediaModelsView{}, transient("media-mcp failed to read models")
-	}
-	var out MediaModelsView
-	if json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&out) != nil {
-		return MediaModelsView{}, transient("media-mcp sent unreadable models")
-	}
-	return out, nil
-}
-
 func (m *MediaClient) SetModels(ctx context.Context, imageModel, videoModel string) (MediaModelsView, error) {
 	if !ValidMediaModel(imageModel) || !ValidMediaModel(videoModel) {
 		return MediaModelsView{}, permanent("invalid media model")

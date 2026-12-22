@@ -428,12 +428,6 @@ func (h jobHooks) refunded() {
 	}
 }
 
-// GenerateImage calls Kenari POST /images/generations and returns raw image bytes.
-func (k *KenariClient) GenerateImage(ctx context.Context, model, prompt, aspectRatio string) ([]byte, error) {
-	data, _, err := k.GenerateImageJob(ctx, model, prompt, aspectRatio, jobHooks{})
-	return data, err
-}
-
 // GenerateImageJob generates an image and reports its price and acceptance through hooks.
 // Creation is never retried after it reaches the provider.
 func (k *KenariClient) GenerateImageJob(ctx context.Context, model, prompt, aspectRatio string, hooks jobHooks) ([]byte, string, error) {
@@ -498,12 +492,6 @@ func (k *KenariClient) GenerateImageJob(ctx context.Context, model, prompt, aspe
 		return nil, "", &mediaError{code: reasonProviderError, msg: "The generated image size was out of bounds."}
 	}
 	return imgBytes, "", nil
-}
-
-// GenerateVideo runs Kenari's async video generation workflow and returns clip bytes + content type.
-func (k *KenariClient) GenerateVideo(ctx context.Context, model, prompt, aspectRatio, resolution string, duration *int) ([]byte, string, error) {
-	data, ct, _, err := k.GenerateVideoJob(ctx, model, prompt, aspectRatio, resolution, duration, jobHooks{})
-	return data, ct, err
 }
 
 // GenerateVideoJob runs Kenari's async video workflow, returning the provider job id.
