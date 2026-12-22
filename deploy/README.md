@@ -31,5 +31,6 @@ deploy/verify-helper-revision.sh <sha>
 | `MEDIA_MCP_DAILY_VIDEOS` | `0` | Accepted videos per tenant per UTC day; `0` means no limit |
 | `MEDIA_MCP_DAILY_IDR` | `0` | Rupiah per tenant per UTC day, from the provider's list prices; `0` means no limit. With a limit set, a video whose cost cannot be worked out (including a model missing from `/models` or without pricing lines) is not started; only an image with no listed price counts only toward the limits above |
 
+An image or video creation whose outcome is unclear (a transport failure after sending, or status 408, 502, 504, 520-524) counts toward these limits; clear refusals do not.
 Limits and per-tenant usage live in `<MEDIA_MCP_DATA_DIR>/<slug>/.usage.json` and are removed with the tenant bucket.
 Each tenant may run one image and one video at a time.
