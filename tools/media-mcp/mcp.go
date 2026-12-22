@@ -211,6 +211,7 @@ type jobBill struct {
 
 func (b *jobBill) hooks(s *Store, slug, kind string) jobHooks {
 	return jobHooks{
+		MustPrice: s.dailyIDR > 0,
 		Reserve: func(cost int64, known bool) error {
 			c, err := s.ReserveCharge(slug, kind, cost, known)
 			var se *SpendLimitError

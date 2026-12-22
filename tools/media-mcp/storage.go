@@ -23,9 +23,9 @@ const (
 	DefaultImageModel = "agnes-image-2-5-flash:free"
 	DefaultVideoModel = "veo-3.1-lite"
 
-	DefaultDailyImages = 50
-	DefaultDailyVideos = 3
-	DefaultDailyIDR    = 20_000
+	DefaultDailyImages = 0
+	DefaultDailyVideos = 0
+	DefaultDailyIDR    = 0
 
 	modelsFileName = ".models.json"
 	usageFileName  = ".usage.json"
