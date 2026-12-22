@@ -102,18 +102,18 @@ jobs:
           NOURIDE_CONTRACT_TARGET: ${{ runner.temp }}/nouride-contract.json
         run: go test -count=1 -timeout 5m -run '^TestNourideLiveContractVerifier$' -v ./internal/nouride
 
-  # The required check keeps this exact name. It fails unless both needed jobs
+  # The required check keeps this exact name. It fails unless every needed job
   # succeeded: a failed, cancelled or SKIPPED shard fails it (matrix results are
   # aggregated) and the results are printed either way.
   go:
     name: go
-    needs: [go-test, go-static]
+    needs: [go-test, go-static, nouride-contract]
     if: always()
     runs-on: ubuntu-latest
     steps:
       - name: Every Go job succeeded
         env:
-          RESULTS: go-test=${{ needs.go-test.result }} go-static=${{ needs.go-static.result }}
+          RESULTS: go-test=${{ needs.go-test.result }} go-static=${{ needs.go-static.result }} nouride-contract=${{ needs.nouride-contract.result }}
         run: |
           echo "$RESULTS"
           status=0

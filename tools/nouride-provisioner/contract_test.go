@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -106,7 +108,7 @@ func contractExec(t *testing.T, ctx context.Context, r Runner, container, script
 	t.Helper()
 	cctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	out, stderr, err := r.Run(cctx, "exec", container, "bun", "-e", script)
+	out, stderr, err := r.Run(cctx, "exec", "-u", "1000", container, "bun", "-e", script)
 	if err != nil {
 		t.Fatalf("exec in %s: %v %s", container, err, stderr)
 	}
@@ -164,7 +166,17 @@ func TestNourideLiveContract(t *testing.T) {
 
 	brokenRef := "antares-nouride-contract-broken:test"
 	buildDir := t.TempDir()
-	dockerfile := "FROM " + newRef + "\nCMD [\"sh\", \"-c\", \"sed -i 's/^port = 18254$/port = 18255/' /app/.nouride/config.toml && exec bun --smol --no-install run nouride.bundle.js start\", \"start\"]\n"
+	// Migrates the database, notes the schema it reached, but never answers on the expected port.
+	brokenScript := `sed -i 's/^port = 18254$/port = 18255/' /app/.nouride/config.toml || exit 1
+bun --smol --no-install run nouride.bundle.js start &
+sleep 20
+bun -e 'import {Database} from "bun:sqlite";console.log(new Database("/app/.nouride/data/nouride.db",{readonly:true}).query("pragma user_version").get().user_version)' > /app/.nouride/data/broken-schema
+wait
+`
+	if err := os.WriteFile(filepath.Join(buildDir, "broken.sh"), []byte(brokenScript), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dockerfile := "FROM " + newRef + "\nCOPY broken.sh /broken.sh\nCMD [\"sh\", \"/broken.sh\", \"start\"]\n"
 	dockerfilePath := filepath.Join(buildDir, "Dockerfile")
 	if err := os.WriteFile(dockerfilePath, []byte(dockerfile), 0o600); err != nil {
 		t.Fatal(err)
@@ -237,6 +249,10 @@ func TestNourideLiveContract(t *testing.T) {
 	if got := contractExec(t, ctx, r, containerName, readDB); got != oldSchema+" kept" {
 		t.Fatalf("database after fallback = %q, want schema %s with the marker row", got, oldSchema)
 	}
+	reached, err := strconv.Atoi(contractExec(t, ctx, r, containerName, `console.log((await Bun.file("/app/.nouride/data/broken-schema").text()).trim())`))
+	if before, _ := strconv.Atoi(oldSchema); err != nil || reached <= before {
+		t.Fatalf("broken image reached schema %d (err=%v), want it to migrate past %s", reached, err, oldSchema)
+	}
 	if id, err := brokenMgr.containerImageID(ctx, slug); err != nil || id != oldID {
 		t.Fatalf("fallback runs image %q (err=%v), want %q", id, err, oldID)
 	}
@@ -263,10 +279,28 @@ func TestNourideLiveContract(t *testing.T) {
 	if code, body, err := contractGet(ctx, newOrigin+"/api/control/status", newCred.Key); err != nil || code != http.StatusOK {
 		t.Fatalf("status after second rotate: code=%d err=%v", code, err)
 	} else {
-		for _, tool := range append([]string{"memory", "person"}, assistantHandedTools...) {
-			if !strings.Contains(string(body), `"`+tool+`"`) {
-				t.Errorf("tool %q is gone after a second rotate", tool)
+		var status struct {
+			Agents []struct {
+				ID    string   `json:"id"`
+				Tools []string `json:"tools"`
+			} `json:"agents"`
+		}
+		if err := json.Unmarshal(body, &status); err != nil {
+			t.Fatal(err)
+		}
+		var tools []string
+		for _, a := range status.Agents {
+			if a.ID == "assistant" {
+				tools = a.Tools
 			}
+		}
+		for _, tool := range slices.Concat([]string{"memory", "person", "memory_write", "notes", "schedule"}, assistantHandedTools) {
+			if !slices.Contains(tools, tool) {
+				t.Errorf("assistant lost %q after a second rotate: %v", tool, tools)
+			}
+		}
+		if slices.Contains(tools, "memory_read") {
+			t.Errorf("assistant still lists a retired name: %v", tools)
 		}
 	}
 	if err := contractHealthy(ctx, newOrigin); err != nil {

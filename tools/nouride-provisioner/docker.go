@@ -734,17 +734,24 @@ func (m *Manager) Rotate(ctx context.Context, slug string, pol ResolvedPolicy) (
 
 	activeRef := m.ActiveImage()
 	unsettled := m.unsettledUpgrade(slug)
-	oldImageID := unsettled
-	if oldImageID == "" {
-		if oldImageID, err = m.containerImageID(ctx, slug); err != nil {
-			return Credential{}, err
-		}
+	oldImageID, err := m.containerImageID(ctx, slug)
+	if err != nil {
+		return Credential{}, err
 	}
 	upgrade := false
 	if oldImageID != "" {
 		// An active image that cannot be read counts as different: the upgrade path is the safe one.
 		activeID, _, _, err := m.inspectImage(ctx, activeRef)
 		upgrade = err != nil || activeID != oldImageID
+	}
+	if unsettled != "" && oldImageID != "" && !upgrade && m.healthy(ctx, slug) {
+		// The upgrade worked and only settling it was cut short. Scheduled jobs may have run since,
+		// so the copy is stale.
+		if err := m.markUpgrade(slug, ""); err != nil {
+			return Credential{}, fmt.Errorf("settle upgrade: %w", err)
+		}
+		m.removeDBCopy(ctx, slug, unsettled)
+		unsettled = ""
 	}
 
 	key, err := newHexKey()
@@ -757,8 +764,10 @@ func (m *Manager) Rotate(ctx context.Context, slug string, pol ResolvedPolicy) (
 	cred := Credential{Profile: slug, Key: key, Endpoint: m.Endpoint(slug)}
 
 	if unsettled != "" {
-		// An earlier upgrade was cut short, so the database may be migrated or half restored.
-		if err := m.fallBack(ctx, slug, key, pol, unsettled); err != nil {
+		// An earlier upgrade was cut short, so the database may be migrated or half restored. Not
+		// when the old image's container is there: it is removed before the database changes and
+		// created again only after the restore.
+		if err := m.fallBack(ctx, slug, key, pol, unsettled, oldImageID != unsettled); err != nil {
 			return Credential{}, err
 		}
 		return cred, nil
@@ -782,10 +791,14 @@ func (m *Manager) Rotate(ctx context.Context, slug string, pol ResolvedPolicy) (
 	}
 	if err != nil {
 		log.Printf("tenant %s keeps its image, database copy failed: %v", slug, err)
-		if err := m.forceRemoveContainer(ctx, slug); err != nil {
-			return Credential{}, err
+		// Started again rather than recreated, so there is never a moment without a container to
+		// tell a retry the old image.
+		cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		if _, _, err := m.runner.Run(cctx, "start", m.ContainerName(slug)); err != nil {
+			return Credential{}, errors.New("failed to start nouride container")
 		}
-		if err := m.startHealthy(ctx, slug, pol, oldImageID); err != nil {
+		if err := m.waitHealthy(ctx, slug); err != nil {
 			return Credential{}, err
 		}
 		m.recordLastUpdate("kept_old", "tenant_kept_old")
@@ -798,7 +811,7 @@ func (m *Manager) Rotate(ctx context.Context, slug string, pol ResolvedPolicy) (
 	}
 	if err != nil {
 		log.Printf("tenant %s goes back to its old image: %v", slug, err)
-		if err := m.fallBack(ctx, slug, key, pol, oldImageID); err != nil {
+		if err := m.fallBack(ctx, slug, key, pol, oldImageID, true); err != nil {
 			return Credential{}, err
 		}
 		return cred, nil
@@ -812,12 +825,15 @@ func (m *Manager) Rotate(ctx context.Context, slug string, pol ResolvedPolicy) (
 
 // fallBack puts a tenant back on the image and database it had before an unsettled upgrade. Every
 // step can be repeated: the upgrade stays unsettled until the old image is healthy again.
-func (m *Manager) fallBack(ctx context.Context, slug, key string, pol ResolvedPolicy, oldImageID string) error {
+func (m *Manager) fallBack(ctx context.Context, slug, key string, pol ResolvedPolicy, oldImageID string, restore bool) error {
+	_ = m.stopContainer(ctx, slug)
 	if err := m.forceRemoveContainer(ctx, slug); err != nil {
 		return err
 	}
-	if err := m.runTenantHelper(ctx, slug, oldImageID, restoreDBScript); err != nil {
-		return fmt.Errorf("restore tenant database: %w", err)
+	if restore {
+		if err := m.runTenantHelper(ctx, slug, oldImageID, restoreDBScript); err != nil {
+			return fmt.Errorf("restore tenant database: %w", err)
+		}
 	}
 	// The new image may have rewritten the agent configs.
 	if err := m.seedTenantPreservingSoul(ctx, slug, key, pol, oldImageID); err != nil {
@@ -936,10 +952,11 @@ func (m *Manager) Deprovision(ctx context.Context, slug string) error {
 	if err := m.deleteMediaBucket(ctx, slug); err != nil {
 		return err
 	}
-	if err := m.removeTenantDir(ctx, slug); err != nil {
+	// Before the directory: a mark without its database copy could never be settled.
+	if err := m.markUpgrade(slug, ""); err != nil {
 		return err
 	}
-	return m.markUpgrade(slug, "")
+	return m.removeTenantDir(ctx, slug)
 }
 
 func (m *Manager) verifyManagedIfPresent(ctx context.Context, slug string) error {
@@ -1056,8 +1073,18 @@ func (m *Manager) startPreflightContainer(ctx context.Context, slug string, imag
 	return nil
 }
 
+func (m *Manager) healthy(ctx context.Context, slug string) bool {
+	cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	_, _, err := m.runner.Run(
+		cctx,
+		"exec", m.ContainerName(slug),
+		"bun", "-e", `const r=await fetch("http://127.0.0.1:18254/health");const j=await r.json();if(!r.ok||j.status!=="ok")process.exit(1);`,
+	)
+	return err == nil
+}
+
 func (m *Manager) waitHealthy(ctx context.Context, slug string) error {
-	name := m.ContainerName(slug)
 	wait := m.healthWait
 	if wait <= 0 {
 		wait = 45 * time.Second
@@ -1067,14 +1094,7 @@ func (m *Manager) waitHealthy(ctx context.Context, slug string) error {
 		if time.Now().After(deadline) || ctx.Err() != nil {
 			return errors.New("nouride container did not become healthy in time")
 		}
-		cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		_, _, err := m.runner.Run(
-			cctx,
-			"exec", name,
-			"bun", "-e", `const r=await fetch("http://127.0.0.1:18254/health");const j=await r.json();if(!r.ok||j.status!=="ok")process.exit(1);`,
-		)
-		cancel()
-		if err == nil {
+		if m.healthy(ctx, slug) {
 			return nil
 		}
 		select {

@@ -1054,15 +1054,18 @@ func TestRotateCopyFailureStartsOldImage(t *testing.T) {
 	if restoreCalled {
 		t.Fatal("copy failure should not run DB restore")
 	}
-	if !slices.Equal(starts, []string{"sha256:old111"}) {
-		t.Fatalf("copy failure starts=%v want only old image ID", starts)
+	if len(starts) != 0 {
+		t.Fatalf("copy failure created containers %v, want the old one started again", starts)
 	}
 	calls := slices.Clone(fr.calls)
 	stopIdx := findCallIndex(calls, 0, func(c []string) bool { return c[0] == "stop" })
 	backupIdx := findCallIndex(calls, 0, func(c []string) bool {
 		return c[0] == "run" && c[1] == "--rm" && strings.Contains(callScript(c), "mv .nouride-db-backup.tmp")
 	})
-	oldIdx := findCallIndex(calls, 0, func(c []string) bool { return c[0] == "run" && c[1] == "-d" && callScript(c) == "sha256:old111" })
+	oldIdx := findCallIndex(calls, 0, func(c []string) bool { return c[0] == "start" })
+	if findCallIndex(calls, 0, func(c []string) bool { return c[0] == "rm" && !strings.HasSuffix(c[2], ".db") }) >= 0 {
+		t.Fatalf("copy failure removed the old container: %v", calls)
+	}
 	if stopIdx < 0 || backupIdx < 0 || oldIdx < 0 || !(stopIdx < backupIdx && backupIdx < oldIdx) {
 		t.Fatalf("wrong copy-failure order stop=%d backup=%d old=%d calls=%v", stopIdx, backupIdx, oldIdx, calls)
 	}
@@ -1283,5 +1286,47 @@ func TestDBScriptsCopyAndRestore(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, ".nouride-db-backup")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("copy left behind: %v", err)
+	}
+}
+
+func TestRotateSettlesUpgradeFromTheContainerItFinds(t *testing.T) {
+	for _, tc := range []struct{ name, running, wantStart string }{
+		{"new image healthy: keep its database", "sha256:new222", DefaultNourideImage},
+		{"old image present: database never changed", "sha256:old111", "sha256:old111"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fr := newFakeRunner()
+			slug := "u_settle001"
+			mgr, _, pol := newManagerForTest(t, fr)
+			if err := mgr.seedTenantDir(slug, "old-key", pol, false); err != nil {
+				t.Fatal(err)
+			}
+			installUpgradeFakes(fr, slug)
+			inspect := fr.handlers["inspect"]
+			fr.handlers["inspect"] = func(args []string) (string, string, error) {
+				if slices.Contains(args, "{{.Image}}") {
+					return tc.running + "\n", "", nil
+				}
+				return inspect(args)
+			}
+			if err := mgr.markUpgrade(slug, "sha256:old111"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := mgr.Rotate(context.Background(), slug, pol); err != nil {
+				t.Fatal(err)
+			}
+			started := ""
+			for _, c := range fr.calls {
+				if strings.Contains(callScript(c), "rm -f data/nouride.db") {
+					t.Fatal("restored a stale copy over the live database")
+				}
+				if c[0] == "run" && c[1] == "-d" {
+					started = callScript(c)
+				}
+			}
+			if started != tc.wantStart || mgr.unsettledUpgrade(slug) != "" {
+				t.Fatalf("started %q want %q, unsettled %q", started, tc.wantStart, mgr.unsettledUpgrade(slug))
+			}
+		})
 	}
 }
