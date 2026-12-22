@@ -191,7 +191,7 @@ export function App() {
     }
     const notices = blogWriting ? <TakedownNotices onOpen={isBlogPath(path) ? undefined : () => navigate("/blog")} /> : null;
     if (isBlogPath(path)) return <>{notices}<BlogApp caps={blogCaps} email={session.account.email} name={session.account.displayName} route={parseBlogPath(path)} onNavigate={navigate} onChats={() => navigate("/")} onReadBlog={() => window.location.assign("/b")} onSignOut={onSignOut} signOutBusy={signOutBusy} signOutError={signOutMessage} /></>;
-    return <>{notices}<Chat initialChatId={chatIdFromPath(path) ?? deepLink ?? null} email={session.account.email} canAdmin={session.account.canAdmin} onAdmin={() => navigate("/admin/users")} onBlog={blogWriting ? () => navigate("/blog") : undefined} onReadBlog={() => window.location.assign("/b")} onSignOut={onSignOut} signOutError={signOutMessage} /></>;
+    return <>{notices}<Chat initialChatId={chatIdFromPath(path) ?? deepLink ?? null} email={session.account.email} canAdmin={session.account.canAdmin} onAdmin={() => navigate("/admin/users")} onBlog={blogWriting ? () => navigate("/blog") : undefined} onReadBlog={() => window.location.assign("/b")} onSignOut={onSignOut} signOutBusy={signOutBusy} signOutError={signOutMessage} /></>;
   }
   return (
     <Screen

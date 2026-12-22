@@ -5,6 +5,7 @@ import { PwaNotice } from "./PwaNotice";
 import { SharedChat, sharedToken } from "./SharedChat";
 import { PublicIndex, PublicPostPage, publicBlogRoute } from "./blog/Public";
 import "./styles.css";
+import "./entry.css";
 import { applyAppearance, loadAppearance } from "./appearance";
 
 applyAppearance(loadAppearance()); // before the first paint: no flash of the wrong theme or size

@@ -103,7 +103,8 @@ describe("image paste, chip and send (#108 image acceptance, MEDIA-EXT-001/002)"
     await act(async () => {});
     expect(screen.queryByText("Attach image")).toBeNull();
     paste([png()]);
-    expect((await screen.findByRole("alert")).textContent).toMatch(/does not accept images/);
+    const notice = await screen.findByText(/does not accept images/);
+    expect(notice.getAttribute("role")).toBe("alert");
     expect(media.uploadImage).not.toHaveBeenCalled();
     // Text still sends, through the unchanged path.
     fireEvent.change(box(), { target: { value: "hello" } });
@@ -119,7 +120,8 @@ describe("image paste, chip and send (#108 image acceptance, MEDIA-EXT-001/002)"
     await act(async () => {});
     expect(screen.queryByText("Attach image")).toBeNull();
     paste([png()]);
-    expect((await screen.findByRole("alert")).textContent).toMatch(/cannot be confirmed/);
+    const notice = await screen.findByText(/cannot be confirmed/);
+    expect(notice.getAttribute("role")).toBe("alert");
   });
 
   it("the empty new-chat screen refuses pasted and dropped images: no upload, no chip", async () => {

@@ -154,12 +154,12 @@ describe("controls look like what they are", () => {
   const rules = css.replace(/\/\*[\s\S]*?\*\//g, "");
   it("has no dashed border anywhere (disabled is a solid, faded outline)", () => {
     expect(rules).not.toMatch(/dashed/);
-    expect(block("button:disabled {")).toMatch(/opacity:/);
+    expect(block("button:where(:not(.openui-root *)):disabled {")).toMatch(/opacity:/);
   });
   it("draws the turn controls as one family with no dotted underline", () => {
-    const tc = rules.slice(rules.indexOf(".turn-control button, .turn-controls > button {"));
+    const tc = rules.slice(rules.indexOf(".turn-controls > button {"));
     expect(tc.slice(0, tc.indexOf("}"))).not.toMatch(/underline/);
-    expect(rules).not.toMatch(/\.turn-control button \{[^}]*underline dotted/);
+    expect(rules).not.toMatch(/\.turn-controls > button \{[^}]*underline dotted/);
   });
   it("keeps the extras in a drawer at every width: hidden unless open, outside any media query", () => {
     // Brace depth 0 at the rule's start: a top-level rule, not one inside an @media block.

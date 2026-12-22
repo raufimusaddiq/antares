@@ -6,7 +6,11 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { signOut } from "./api";
 import { App, signOutWords } from "./App";
 import { AdminShell } from "./Admin";
+import { Chat } from "./Chat";
 import { SettingsDialog } from "./SettingsDialog";
+
+const chatApi = vi.hoisted(() => ({ listChats: vi.fn(), getMessages: vi.fn(), getRun: vi.fn(), getUsage: vi.fn(), getCapabilities: vi.fn() }));
+vi.mock("./chatApi", async (orig) => ({ ...(await orig<typeof import("./chatApi")>()), ...chatApi }));
 
 const calls: string[] = [];
 const answer = (status: number) => vi.stubGlobal("fetch", vi.fn(async (path: string) => (calls.push(path), new Response(null, { status }))));
@@ -61,6 +65,26 @@ describe("sign-out feedback in the active shells", () => {
         <p>Users page</p>
       </AdminShell>,
     );
+    expect((screen.getByRole("button", { name: "Sign out" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("shows pending and error beside Chat's Sign out even when its menu is closed, and re-enables retry", async () => {
+    vi.stubGlobal("EventSource", class { addEventListener() {} close() {} });
+    chatApi.listChats.mockResolvedValue({ ok: true, value: { chats: [], nextCursor: "" } });
+    chatApi.getMessages.mockResolvedValue({ ok: true, value: { turns: [], nextCursor: "", total: 0 } });
+    chatApi.getRun.mockResolvedValue({ ok: false, code: "NOT_FOUND" });
+    chatApi.getUsage.mockResolvedValue({ ok: false, code: "NOT_FOUND" });
+    chatApi.getCapabilities.mockResolvedValue({ ok: false, code: "NOT_FOUND", status: 0 });
+    const props = { email: "a@example.test", onSignOut: () => {} };
+    const { rerender } = render(<Chat {...props} signOutBusy signOutError="Could not sign out. Try again." />);
+    await waitFor(() => expect(screen.queryByText("Loading…")).toBeNull());
+    const menu = screen.getByRole("button", { name: "Menu" });
+    expect(menu.getAttribute("aria-expanded")).toBe("false");
+    const alert = screen.getByText("Could not sign out. Try again.");
+    expect(alert.getAttribute("role")).toBe("alert");
+    expect(document.getElementById("bar-actions")?.contains(alert)).toBe(false);
+    expect((screen.getByRole("button", { name: "Signing out…" }) as HTMLButtonElement).disabled).toBe(true);
+    rerender(<Chat {...props} signOutError="Could not sign out. Try again." />);
     expect((screen.getByRole("button", { name: "Sign out" }) as HTMLButtonElement).disabled).toBe(false);
   });
 

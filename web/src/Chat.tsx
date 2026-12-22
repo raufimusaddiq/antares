@@ -1832,11 +1832,11 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
                 Admin
               </button>
             )}
-            <button type="button" className="quiet" data-icon="logout" disabled={signOutBusy} onClick={() => onSignOut()}>
+            <button type="button" className="quiet" data-icon="logout" disabled={signOutBusy} aria-busy={signOutBusy || undefined} onClick={() => onSignOut()}>
               {signOutBusy ? "Signing out…" : "Sign out"}
             </button>
-            {signOutError && <p role="alert">{signOutError}</p>}
           </div>
+          {signOutError && !settingsTab && <p className="notice" role="alert">{signOutError}</p>}
         </div>
       </header>
       {settingsTab && <SettingsDialog tab={settingsTab} jobs={jobsTab} onClose={closeSettings} onTab={chooseSettingsTab} onSignOutEverywhere={() => onSignOut(true)} signOutBusy={signOutBusy} signOutError={signOutError} />}

@@ -97,6 +97,11 @@
   aspect-ratio: 680 / 244;
   color: var(--ink);
 }
+.entry .sky-stars,
+.chat-home .sky-stars {
+  stroke: currentColor;
+  fill: none;
+}
 .entry .sky-star,
 .chat-home .sky-star {
   fill: color-mix(in srgb, var(--chart-4) 58%, var(--mark));

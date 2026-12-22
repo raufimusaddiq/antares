@@ -411,7 +411,6 @@ button.danger:where(:not(.openui-root *)):hover:not(:disabled) { background: col
 .hero { display: flex; flex-direction: column; align-items: center; text-align: center; width: min(44rem, 100%); margin: auto auto 1.25rem; padding: 1.25rem 1rem 0.5rem; background: transparent; border: 0; box-shadow: none; }
 .hero-tag { display: inline-grid; place-items: center; width: 2.5rem; height: 2.5rem; margin-bottom: 0.875rem; background: var(--cobalt); color: var(--cobalt-ink); border: 0; border-radius: var(--r-md); box-shadow: var(--hard-sm); }
 .hero-title { margin: 0 0 0.375rem; font-family: var(--font-display); font-size: var(--fs-hero); font-weight: 700; line-height: 1.15; letter-spacing: -0.03em; color: var(--ink); }
-.hero-text { margin: 0; font-family: var(--font-ui); font-size: var(--fs-body); font-weight: 400; line-height: 1.5; color: var(--ink-2); }
 /* Starters: built-in prompts or the reader's own saved templates, offered on the new-chat welcome. */
 .hero .starters { display: grid; grid-template-columns: repeat(auto-fit, minmax(11.5rem, 1fr)); gap: 0.5rem; width: 100%; max-width: 38rem; margin: 1.375rem 0 0; padding: 0; list-style: none; }
 .hero .starters button { width: 100%; height: 100%; min-height: var(--ctl-md); justify-content: flex-start; text-align: left; padding: 0.5rem 0.875rem; font-size: var(--fs-small); font-weight: 500; white-space: normal; overflow-wrap: anywhere; background: var(--card); border: 1px solid var(--hair); border-radius: var(--r-md); box-shadow: var(--hard-sm); }
@@ -439,10 +438,10 @@ button.danger:where(:not(.openui-root *)):hover:not(:disabled) { background: col
 .codehead .label { margin: 0; font-weight: 600; letter-spacing: 0; text-transform: none; }
 .codehead button { min-height: var(--ctl-sm); padding: 0 0.625rem; font-family: var(--font-mono); font-size: var(--fs-caption); color: var(--ink-2); border-color: var(--hair); border-radius: var(--r-sm); }
 .tablewrap { overflow-x: auto; margin: 0.5rem 0; border: 1px solid var(--hair); border-radius: var(--r-md); background: var(--card); }
-.turn table, .ou-table { width: 100%; border-collapse: collapse; border: 0; }
+.turn table { width: 100%; border-collapse: collapse; border: 0; }
 .turn th, .turn td { padding: 0.5rem 0.75rem; border: 0; border-bottom: 1px solid var(--hair); text-align: left; white-space: normal; overflow-wrap: anywhere; }
 .turn tr:last-child td { border-bottom: 0; }
-.turn th { font-family: var(--font-ui); font-size: var(--fs-small); font-weight: 600; color: var(--ink-2); background: var(--rail); }
+.turn th { font-family: var(--font-ui); font-size: var(--fs-small); font-weight: 600; letter-spacing: 0; text-transform: none; color: var(--ink-2); background: var(--rail); }
 .turn code { font-family: var(--font-mono); font-size: 0.88em; }
 .turn :not(pre) > code { padding: 0.08em 0.35em; background: color-mix(in srgb, var(--ink) 7%, transparent); border-radius: var(--r-xs); }
 .turn blockquote { margin: 0.5rem 0; padding-left: 0.875rem; border-left: 2px solid var(--cobalt); color: var(--ink-2); }
@@ -473,16 +472,9 @@ pre.plain { white-space: pre-wrap; overflow-wrap: anywhere; }
   .turn .turn-controls[data-latest="true"] { opacity: 0.85; }
   .turn:hover .turn-controls, .turn:focus-within .turn-controls { opacity: 1; }
 }
-.turn-control { display: inline-flex; flex-wrap: wrap; align-items: center; min-width: 0; max-width: 100%; }
-.turn-control button, .turn-controls > button { min-height: var(--ctl-sm); padding: 0 0.625rem; background: var(--card); border: 1px solid var(--hair); border-radius: var(--r-sm); font-family: var(--font-ui); font-size: var(--fs-caption); font-weight: 500; letter-spacing: 0; box-shadow: none; }
-.turn-control button { color: var(--ink-2); cursor: help; }
-.turn-controls > button { color: var(--ink-2); font-weight: 500; }
+.turn-controls > button { min-height: var(--ctl-sm); padding: 0 0.625rem; background: var(--card); border: 1px solid var(--hair); border-radius: var(--r-sm); font-family: var(--font-ui); font-size: var(--fs-caption); font-weight: 500; letter-spacing: 0; box-shadow: none; color: var(--ink-2); }
 .turn-controls > button:hover:not(:disabled) { background: var(--rail); color: var(--ink); border-color: color-mix(in srgb, var(--ink) 25%, var(--hair)); }
-.turn-control button:hover:not(:disabled) { background: var(--rail); color: var(--cobalt); }
-.turn-control button[data-icon]::before, .turn-controls > button[data-icon]::before { width: 1em; height: 1em; margin-right: 0.25rem; }
-.turn-control small { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; }
-.turn-control[data-reason="shown"] small, .turn-control:has(button:focus-visible) small { position: static; width: auto; height: auto; flex-basis: 100%; margin: 0.25rem 0 0; overflow: visible; clip: auto; clip-path: none; white-space: normal; padding: 0.25rem 0.75rem; background: var(--ink); color: var(--canvas); border-radius: var(--r-sm); font-family: var(--font-mono); font-size: var(--fs-caption); }
-@media (hover: hover) { .turn-control:hover small { position: static; width: auto; height: auto; flex-basis: 100%; margin: 0.25rem 0 0; overflow: visible; clip: auto; clip-path: none; white-space: normal; padding: 0.25rem 0.75rem; background: var(--ink); color: var(--canvas); border-radius: var(--r-sm); font-family: var(--font-mono); font-size: var(--fs-caption); } }
+.turn-controls > button[data-icon]::before { width: 1em; height: 1em; margin-right: 0.25rem; }
 
 /* ---- composer: modern 2-row unified editorial card -------------------------------- */
 .composer { position: relative; display: flex; flex-direction: column; flex-shrink: 0; align-items: stretch; gap: 0.5rem; width: 100%; max-width: 47.5rem; margin: 0 auto 0.5rem; padding: 0.75rem 0.875rem 0.625rem; background: var(--card); border: 1px solid var(--field-edge); border-radius: var(--r-lg); box-shadow: var(--hard); }
@@ -534,21 +526,7 @@ pre.plain { white-space: pre-wrap; overflow-wrap: anywhere; }
 .ou-note { margin: 0.5rem 0 0; font-family: var(--font-mono); font-size: var(--fs-caption); color: var(--ink-2); }
 .ou-note summary { cursor: pointer; }
 .ou-note pre { max-height: 20rem; overflow: auto; }
-.ou-stack { display: flex; flex-direction: column; gap: 0.5rem; }
-.ou-card { padding: 1rem 1.125rem; background: var(--card); border: 1px solid var(--hair); border-radius: var(--r-lg); box-shadow: var(--hard); }
-.ou-card > .ou-heading { margin-top: 0; }
-.ou-heading { margin: 0.25rem 0; font-size: var(--fs-body); font-weight: 700; letter-spacing: -0.02em; }
-.ou-text { margin: 0.25rem 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-.ou-badge, .badge { display: inline-block; align-self: flex-start; width: fit-content; padding: 0.125rem 0.625rem; background: var(--rail); color: var(--ink); border: 1px solid var(--hair); border-radius: var(--r-pill); font-family: var(--font-ui); font-size: var(--fs-small); font-weight: 600; letter-spacing: 0; text-transform: none; white-space: nowrap; }
-.ou-metric { display: inline-flex; flex-direction: column; margin-right: 0.75rem; }
-.ou-metric-value { font-size: var(--fs-title-lg); font-weight: 700; letter-spacing: -0.02em; }
-.ou-metric-label { font-size: var(--fs-small); color: var(--ink-2); }
-.ou-list { margin: 0.25rem 0; padding-left: 1.25rem; }
-.ou-table-wrap { overflow: auto; max-width: 100%; }
-.ou-table { font-size: var(--fs-body-sm); }
-.ou-table th, .ou-table td { padding: 0.375rem 0.625rem; border: 0; border-bottom: 1px solid var(--hair); text-align: left; overflow-wrap: anywhere; }
-.ou-table th { font-family: var(--font-ui); font-size: var(--fs-small); font-weight: 600; color: var(--ink-2); }
-.ou-divider { border: 0; border-top: 1px solid var(--hair); margin: 0.5rem 0; }
+.badge { display: inline-block; align-self: flex-start; width: fit-content; padding: 0.125rem 0.625rem; background: var(--rail); color: var(--ink); border: 1px solid var(--hair); border-radius: var(--r-pill); font-family: var(--font-ui); font-size: var(--fs-small); font-weight: 600; letter-spacing: 0; text-transform: none; white-space: nowrap; }
 
 /* ---- admin: refined editorial cards and tables ------------------------------------ */
 .admin-app { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); gap: 0.75rem; min-height: 100vh; padding: 0.75rem 1rem; }
@@ -782,18 +760,6 @@ textarea:where(:not(.openui-root *)) { font-family: var(--font-ui); font-size: v
 .template-manager ul { margin: 0.25rem 0; padding: 0; list-style: none; }
 .template-manager li { display: flex; align-items: center; gap: 0.5rem; }
 .template-manager form { display: grid; gap: 0.5rem; margin-top: 0.5rem; }
-.ou-chart { margin: 0.25rem 0; max-width: 28rem; }
-.ou-chart-svg { width: 100%; height: auto; max-height: 14rem; }
-.ou-axis { stroke: var(--ink-2); stroke-width: 1; }
-.ou-line { stroke-width: 2; }
-.ou-slice { stroke: var(--canvas); stroke-width: 1; }
-.ou-chart-data { margin-top: 0.25rem; }
-.ou-chart-data th { font-weight: 400; }
-.ou-field { display: flex; flex-wrap: wrap; gap: 0.375rem; align-items: center; margin: 0.25rem 0; border: 0; padding: 0; }
-.ou-field input[type="text"] { flex: 1 1 10rem; min-width: 0; }
-.ou-option { display: block; flex-basis: 100%; }
-.ou-button:disabled { opacity: 0.5; }
-
 /* Pending approvals and questions from the assistant (RunPrompts). */
 /* Tool activity (issue #163): one group per reply, folded once the reply ends. */
 .activity { margin: 0.25rem 0 0.5rem; }
@@ -888,8 +854,8 @@ textarea:where(:not(.openui-root *)) { font-family: var(--font-ui); font-size: v
   .turn.assistant h2:not(.who) { font-size: var(--fs-title); }
   /* Calm ghost turn actions on mobile: full 44px touch targets without heavy bordered boxes. */
   .turn-controls { gap: 0 0.25rem; margin: 0.125rem 0 0; }
-  .turn-control button, .turn-controls > button { background: transparent; border-color: transparent; box-shadow: none; color: var(--ink-2); padding: 0 0.5rem; font-size: var(--fs-small); border-radius: var(--r-sm); }
-  .turn-controls > button:hover:not(:disabled), .turn-controls > button:active:not(:disabled), .turn-control button:hover:not(:disabled) { background: var(--rail); color: var(--ink); border-color: transparent; }
+  .turn-controls > button { background: transparent; border-color: transparent; box-shadow: none; color: var(--ink-2); padding: 0 0.5rem; font-size: var(--fs-small); border-radius: var(--r-sm); }
+  .turn-controls > button:hover:not(:disabled), .turn-controls > button:active:not(:disabled) { background: var(--rail); color: var(--ink); border-color: transparent; }
   /* Organized Options sheet on mobile. */
   .extras.open { width: calc(100% - 2rem); max-height: 42dvh; margin: 0.125rem auto 0.5rem; padding: 0.875rem 1rem 0.875rem; border-radius: var(--r-lg); }
   .extras.open button.quiet, .extras.open .export button, .extras.open .share > button { background: var(--canvas); border-radius: var(--r-sm); padding: 0 0.875rem; }
@@ -975,10 +941,9 @@ textarea:where(:not(.openui-root *)) { font-family: var(--font-ui); font-size: v
   button:where(:not(.openui-root *)), a.btn, select:where(:not(.openui-root *)), input:not([type="checkbox"]):not([type="radio"]):where(:not(.openui-root *)), input[type="file"], textarea:where(:not(.openui-root *)) { min-height: var(--ctl-lg); }
   button:where(:not(.openui-root *)), a.btn { min-width: 2.75rem; }
   label:has(> input[type="checkbox"], > input[type="radio"]) { min-height: var(--ctl-lg); }
-  .chat-app button, .chat-app a.btn, .chat-app .side .item, .chat-app .vstatus button, .chat-app .codehead button, .chat-app .composer .templates button, .chat-app .turn-control button, .chat-app .side > .rail-blogs > button.rail-blog, .chat-app .side > .rail-blogs > button.rail-read, .chat-app .side li.archive-toggle button, .chat-app .side .archive > button { min-height: var(--ctl-lg); min-width: 2.75rem; }
+  .chat-app button, .chat-app a.btn, .chat-app .side .item, .chat-app .vstatus button, .chat-app .codehead button, .chat-app .composer .templates button, .chat-app .side > .rail-blogs > button.rail-blog, .chat-app .side > .rail-blogs > button.rail-read, .chat-app .side li.archive-toggle button, .chat-app .side .archive > button { min-height: var(--ctl-lg); min-width: 2.75rem; }
   .chat-app .row-menu [role="menuitem"], .row-menu [role="menuitem"], .blog-menu-list [role="menuitem"] { min-height: var(--ctl-lg); }
   .dialog button, .dialog-actions button, .dialog-actions a.btn { min-height: var(--ctl-lg); }
-  .chat-app .turn-control button { padding: 0 0.375rem; }
   .chat-app .turn-controls { gap: 0 0.25rem; }
   .chat-app summary { min-height: var(--ctl-lg); padding-block: 0.625rem; }
   .chat-app select, .chat-app input:not([type="checkbox"]):not([type="radio"]):not([type="file"]) { min-height: var(--ctl-lg); }
@@ -988,7 +953,7 @@ textarea:where(:not(.openui-root *)) { font-family: var(--font-ui); font-size: v
 /* ---- accessibility fallbacks: tokens change, selectors do not ---------------------------------- */
 @media (prefers-contrast: more) {
   :root { --hair: var(--ink); --ink-2: var(--ink); }
-  .turn-control button, .vstatus span { text-decoration-thickness: 2px; }
+  .vstatus span { text-decoration-thickness: 2px; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; }
@@ -1157,24 +1122,6 @@ details[open] > summary:where(:not(.openui-root *))::after { transform: none; }
 .settings-body .notify, .settings-body .notify-panel { position: static; width: auto; padding: 0; border: 0; box-shadow: none; background: none; }
 
 /* ---- rich replies, refined editorial cards ---------------------------------------- */
-.turn th, .ou-table th { font-family: var(--font-ui); font-size: var(--fs-small); font-weight: 600; letter-spacing: 0; text-transform: none; color: var(--ink-2); white-space: nowrap; }
-.turn :is(th, td), .ou-table :is(th, td) { overflow-wrap: normal; word-break: normal; }
-.ou-metric { padding: 0.625rem 1rem; border: 1px solid var(--hair); border-radius: var(--r-md); background: var(--canvas); box-shadow: none; }
-.ou-bar, .ou-dot, .ou-slice:nth-child(6n+1) { fill: var(--cobalt); }
-.ou-line { stroke: var(--cobalt); }
-.ou-slice:nth-child(6n+2) { fill: var(--mark); }
-.ou-slice:nth-child(6n+3) { fill: var(--ink-2); opacity: 1; }
-.ou-slice:nth-child(6n+4) { fill: var(--blush); opacity: 1; }
-.ou-slice:nth-child(6n+5) { fill: var(--peri); opacity: 1; }
-.ou-slice:nth-child(6n) { fill: var(--ink); }
-.ou-swatch { display: inline-block; width: 0.75em; height: 0.75em; margin-right: 0.45em; border-radius: var(--r-xs); border: 1px solid var(--hair); vertical-align: -0.05em; }
-.ou-swatch[data-slice="0"] { background: var(--cobalt); }
-.ou-swatch[data-slice="1"] { background: var(--mark); }
-.ou-swatch[data-slice="2"] { background: var(--ink-2); }
-.ou-swatch[data-slice="3"] { background: var(--blush); }
-.ou-swatch[data-slice="4"] { background: var(--peri); }
-.ou-swatch[data-slice="5"] { background: var(--ink); }
-.ou-metric { align-self: flex-start; }
 
 /* ---- model picker: refined popover above the composer ----------------------------- */
 .model-menu { position: absolute; bottom: calc(100% + 0.5rem); left: 0; right: 0; z-index: 30; box-sizing: border-box;
@@ -1570,8 +1517,7 @@ a.btn:active, .composer button[type="submit"]:active:not(:disabled), .vjump butt
 /* The AI-added marker needs to own a line above the block: as an inline box it sat on the program card's border. */
 .blog-block > .chip { display: block; width: fit-content; margin: 0 0 0.75rem; }
 .blog-block-plain { padding: 0.5rem; }
-.blog-sources, .blog-sources-line { margin-top: 0.75rem; font-size: var(--fs-body-sm); }
-.blog-sources ul { margin: 0.5rem 0; padding-left: 1.25rem; }
+.blog-sources-line { margin-top: 0.75rem; font-size: var(--fs-body-sm); }
 .blog-ack { display: flex; gap: 0.5rem; align-items: center; margin-top: 0.5rem; font-weight: 600; }
 
 /* Public pages */
@@ -1645,7 +1591,6 @@ a.btn.plain:hover, button.btn.plain:hover:not(:disabled) { background: var(--rai
   .latest-posts a:active, .blog-card a:active { box-shadow: var(--hard-sm); transition-duration: 60ms; }
 }
 
-.blog-preview h2 { margin-top: 1.5rem; }
 
 /* The editor's own base rules, copied from @tiptap/core 3.33.0 (its `style` string). TipTap would inject them as an inline
    <style> element, which the page's Content-Security-Policy refuses (style-src has no 'unsafe-inline'), leaving the editor

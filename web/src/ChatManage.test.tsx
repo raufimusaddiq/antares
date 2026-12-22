@@ -283,7 +283,7 @@ describe("delete", () => {
     // The list shows the server's flag after a failed delete.
     api.listChats.mockImplementation(() => Promise.resolve(ok({ chats: [chat("c1", "Keep me", { deleteFailed: true })], nextCursor: "" })));
     api.deleteChat.mockResolvedValue(ok({ deleted: true }));
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Try again" }));
     await waitFor(() => expect(rows()).toEqual([]));
     expect(api.deleteChat).toHaveBeenCalledTimes(2);
   });

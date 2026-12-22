@@ -10,7 +10,7 @@ const STYLELESS: Record<string, string> = {
 };
 
 const src = join(__dirname);
-const css = readFileSync(join(src, "styles.css"), "utf8");
+const css = ["styles.css", "entry.css"].map((name) => readFileSync(join(src, name), "utf8")).join("\n");
 
 function sources(dir: string): string[] {
   return readdirSync(dir).flatMap((name) => {
