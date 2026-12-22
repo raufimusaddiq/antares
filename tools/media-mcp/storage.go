@@ -14,7 +14,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"time"
 )
 
 const (
@@ -25,7 +24,8 @@ const (
 	DefaultVideoModel = "veo-3.1-lite"
 
 	DefaultDailyImages = 50
-	DefaultDailyVideos = 10
+	DefaultDailyVideos = 3
+	DefaultDailyIDR    = 20_000
 
 	modelsFileName = ".models.json"
 	usageFileName  = ".usage.json"
@@ -66,7 +66,9 @@ type Store struct {
 
 	dailyImages int
 	dailyVideos int
+	dailyIDR    int64
 	limitMu     sync.Mutex
+	pending     map[string]int64 // micro-IDR reserved by jobs not accepted yet, per tenant
 }
 
 // NewStore initializes a Store at dataDir and loads persisted model settings if present.
@@ -88,12 +90,21 @@ func NewStore(dataDir, envImageModel, envVideoModel string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
+	dailyIDR, err := envLimit("MEDIA_MCP_DAILY_IDR", DefaultDailyIDR)
+	if err != nil {
+		return nil, err
+	}
+	if dailyIDR > 1_000_000_000 {
+		return nil, errors.New("MEDIA_MCP_DAILY_IDR must be at most 1000000000")
+	}
 	s := &Store{
 		dataDir:     dataDir,
 		envImg:      envImageModel,
 		envVid:      envVideoModel,
 		dailyImages: dailyImages,
 		dailyVideos: dailyVideos,
+		dailyIDR:    int64(dailyIDR),
+		pending:     map[string]int64{},
 	}
 	if err := s.loadModels(); err != nil {
 		return nil, err
@@ -214,6 +225,8 @@ type tenantUsage struct {
 	Day    string `json:"day"`
 	Images int    `json:"images"`
 	Videos int    `json:"videos"`
+	// SpentMicroIDR is the list price of the accepted jobs whose price was known.
+	SpentMicroIDR int64 `json:"spentMicroIdr"`
 }
 
 // DailyLimitError reports that a tenant reached its UTC-day cap.
@@ -231,7 +244,7 @@ func (e *DailyLimitError) Error() string {
 }
 
 func (s *Store) readUsage(slug string) (tenantUsage, error) {
-	today := time.Now().UTC().Format("2006-01-02")
+	today := utcDay()
 	u := tenantUsage{Day: today}
 	root, err := os.OpenRoot(s.dataDir)
 	if err != nil {
@@ -260,7 +273,7 @@ func (s *Store) readUsage(slug string) (tenantUsage, error) {
 	if stored.Day != today {
 		return u, nil
 	}
-	if stored.Images < 0 || stored.Videos < 0 {
+	if stored.Images < 0 || stored.Videos < 0 || stored.SpentMicroIDR < 0 {
 		return u, errors.New("invalid usage counters")
 	}
 	return stored, nil
@@ -309,29 +322,6 @@ func (s *Store) CheckDailyLimit(slug, kind string) error {
 		return &DailyLimitError{Kind: kind, Limit: limit}
 	}
 	return nil
-}
-
-// RecordAccepted increments a tenant's UTC-day counter after the provider accepts a job.
-func (s *Store) RecordAccepted(slug, kind string) error {
-	if !ValidSlug(slug) {
-		return errors.New("invalid slug")
-	}
-	s.limitMu.Lock()
-	defer s.limitMu.Unlock()
-	u, err := s.readUsage(slug)
-	if err != nil {
-		return err
-	}
-	u.Day = time.Now().UTC().Format("2006-01-02")
-	switch kind {
-	case "image":
-		u.Images++
-	case "video":
-		u.Videos++
-	default:
-		return errors.New("invalid media kind")
-	}
-	return s.writeUsage(slug, u)
 }
 
 func (s *Store) writeTenantFile(slug, filename string, data []byte) error {

@@ -331,7 +331,7 @@ func TestImageAndVideoGenerationAndTenantIsolation(t *testing.T) {
 	if !strings.HasPrefix(res.Result.Content[0].Text, prefix) {
 		t.Fatalf("missing MEDIA tag: %q", res.Result.Content[0].Text)
 	}
-	imgFile := strings.TrimPrefix(res.Result.Content[0].Text, prefix)
+	imgFile, _, _ := strings.Cut(strings.TrimPrefix(res.Result.Content[0].Text, prefix), "\n")
 
 	// 2. Internal fetch succeeds for u_alice001 with internal token and headers
 	reqImg, _ := http.NewRequest(http.MethodGet, h.ts.URL+"/internal/media/u_alice001/"+imgFile, nil)

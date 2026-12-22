@@ -42,6 +42,7 @@ const (
 	reasonCanceled         = "canceled"
 	reasonSlotBusy         = "slot_busy"
 	reasonDailyLimit       = "daily_limit"
+	reasonSpendLimit       = "spend_limit"
 	reasonStorageError     = "storage_error"
 )
 
@@ -213,7 +214,20 @@ func classifyUpstream(status int, raw []byte) *mediaError {
 	}
 }
 
-func classifyJobFailure(status, reason string) *mediaError {
+// classifyJobFailure reads the documented failure_code first; failure_reason is free text, usually Indonesian.
+func classifyJobFailure(status, failureCode, reason string) *mediaError {
+	switch failureCode {
+	case "content_policy":
+		return errorForReason(reasonContentPolicy)
+	case "unsupported_input":
+		return errorForReason(reasonBadRequest)
+	case "no_capacity":
+		return errorForReason(reasonRateLimited)
+	case "timeout":
+		return errorForReason(reasonTimedOut)
+	case "upstream_error":
+		return errorForReason(reasonProviderError)
+	}
 	if r := reasonFromText(reason); r != "" {
 		return errorForReason(r)
 	}
@@ -238,6 +252,7 @@ type KenariClient struct {
 	pollDeadline time.Duration
 	callTimeout  time.Duration
 	retryBackoff time.Duration
+	prices       mediaPrices
 }
 
 // KenariOptions configures timeouts and transport overrides (for tests).
@@ -374,25 +389,41 @@ func (k *KenariClient) doJSON(ctx context.Context, method, path string, body any
 	return resp.StatusCode, raw, resp.Header.Get("Content-Type"), nil
 }
 
-func recordAccepted(onAccepted func() error) error {
-	if onAccepted == nil {
+// jobHooks tie a job to the tenant's limits. Any of them may be nil.
+type jobHooks struct {
+	Reserve  func(cost int64, known bool) error // before the provider is called; an error stops the job
+	Accepted func()                             // the provider took the job
+	Refunded func()                             // the provider reported a failure it does not charge for
+}
+
+func (h jobHooks) reserve(cost int64, known bool) error {
+	if h.Reserve == nil {
 		return nil
 	}
-	if err := onAccepted(); err != nil {
-		return &mediaError{code: reasonProviderError, msg: "Media usage could not be recorded."}
+	return h.Reserve(cost, known)
+}
+
+func (h jobHooks) accepted() {
+	if h.Accepted != nil {
+		h.Accepted()
 	}
-	return nil
+}
+
+func (h jobHooks) refunded() {
+	if h.Refunded != nil {
+		h.Refunded()
+	}
 }
 
 // GenerateImage calls Kenari POST /images/generations and returns raw image bytes.
 func (k *KenariClient) GenerateImage(ctx context.Context, model, prompt, aspectRatio string) ([]byte, error) {
-	data, _, err := k.GenerateImageJob(ctx, model, prompt, aspectRatio, nil)
+	data, _, err := k.GenerateImageJob(ctx, model, prompt, aspectRatio, jobHooks{})
 	return data, err
 }
 
-// GenerateImageJob generates an image and reports the creation attempt through onAccepted.
+// GenerateImageJob generates an image and reports its price and acceptance through hooks.
 // Creation is never retried after it reaches the provider.
-func (k *KenariClient) GenerateImageJob(ctx context.Context, model, prompt, aspectRatio string, onAccepted func() error) ([]byte, string, error) {
+func (k *KenariClient) GenerateImageJob(ctx context.Context, model, prompt, aspectRatio string, hooks jobHooks) ([]byte, string, error) {
 	prompt = strings.TrimSpace(prompt)
 	if prompt == "" {
 		return nil, "", &mediaError{code: reasonBadRequest, msg: "Prompt is required."}
@@ -404,6 +435,9 @@ func (k *KenariClient) GenerateImageJob(ctx context.Context, model, prompt, aspe
 	}
 	defer k.release()
 
+	if err := hooks.reserve(k.ImageCost(callCtx, model)); err != nil {
+		return nil, "", err
+	}
 	reqBody := map[string]any{
 		"model":           model,
 		"prompt":          prompt,
@@ -414,18 +448,14 @@ func (k *KenariClient) GenerateImageJob(ctx context.Context, model, prompt, aspe
 	status, raw, _, err := k.doJSON(callCtx, http.MethodPost, "/images/generations", reqBody, maxUpstreamJSON)
 	if err != nil {
 		if status >= 200 && status < 300 {
-			if rerr := recordAccepted(onAccepted); rerr != nil {
-				return nil, "", rerr
-			}
+			hooks.accepted()
 		}
 		return nil, "", err
 	}
 	if status < 200 || status >= 300 {
 		return nil, "", classifyUpstream(status, raw)
 	}
-	if err := recordAccepted(onAccepted); err != nil {
-		return nil, "", err
-	}
+	hooks.accepted()
 	var out struct {
 		Data []struct {
 			B64 string `json:"b64_json"`
@@ -459,13 +489,13 @@ func (k *KenariClient) GenerateImageJob(ctx context.Context, model, prompt, aspe
 
 // GenerateVideo runs Kenari's async video generation workflow and returns clip bytes + content type.
 func (k *KenariClient) GenerateVideo(ctx context.Context, model, prompt, aspectRatio, resolution string, duration *int) ([]byte, string, error) {
-	data, ct, _, err := k.GenerateVideoJob(ctx, model, prompt, aspectRatio, resolution, duration, nil)
+	data, ct, _, err := k.GenerateVideoJob(ctx, model, prompt, aspectRatio, resolution, duration, jobHooks{})
 	return data, ct, err
 }
 
 // GenerateVideoJob runs Kenari's async video workflow, returning the provider job id.
 // Creation is never retried; polling and download retry transient failures up to five times.
-func (k *KenariClient) GenerateVideoJob(ctx context.Context, model, prompt, aspectRatio, resolution string, duration *int, onAccepted func() error) ([]byte, string, string, error) {
+func (k *KenariClient) GenerateVideoJob(ctx context.Context, model, prompt, aspectRatio, resolution string, duration *int, hooks jobHooks) ([]byte, string, string, error) {
 	prompt = strings.TrimSpace(prompt)
 	if prompt == "" {
 		return nil, "", "", &mediaError{code: reasonBadRequest, msg: "Prompt is required."}
@@ -499,23 +529,25 @@ func (k *KenariClient) GenerateVideoJob(ctx context.Context, model, prompt, aspe
 		body["resolution"] = res
 	}
 
+	seconds, _ := body["duration"].(int)
+	tier, _ := body["resolution"].(string)
+	if err := hooks.reserve(k.VideoCost(callCtx, model, tier, seconds)); err != nil {
+		return nil, "", "", err
+	}
+
 	createCtx, cancelCreate := context.WithTimeout(callCtx, 60*time.Second)
 	status, raw, _, err := k.doJSON(createCtx, http.MethodPost, "/videos/generations", body, 1<<20)
 	cancelCreate()
 	if err != nil {
 		if status >= 200 && status < 300 {
-			if rerr := recordAccepted(onAccepted); rerr != nil {
-				return nil, "", "", rerr
-			}
+			hooks.accepted()
 		}
 		return nil, "", "", err
 	}
 	if status < 200 || status >= 300 {
 		return nil, "", "", classifyUpstream(status, raw)
 	}
-	if err := recordAccepted(onAccepted); err != nil {
-		return nil, "", "", err
-	}
+	hooks.accepted()
 	var created struct {
 		ID string `json:"id"`
 	}
@@ -534,7 +566,7 @@ func (k *KenariClient) GenerateVideoJob(ctx context.Context, model, prompt, aspe
 pollLoop:
 	for {
 		if !time.Now().Before(deadline) {
-			return nil, "", jobID, &mediaError{code: reasonTimedOut, msg: "The video generation timed out."}
+			return nil, "", jobID, &mediaError{code: reasonTimedOut, msg: "The video was not ready in time. The provider may still finish and charge for it."}
 		}
 		wait := k.pollInterval
 		if rem := time.Until(deadline); rem < wait {
@@ -547,7 +579,7 @@ pollLoop:
 		select {
 		case <-callCtx.Done():
 			timer.Stop()
-			return nil, "", jobID, &mediaError{code: reasonTimedOut, msg: "The video generation timed out."}
+			return nil, "", jobID, &mediaError{code: reasonTimedOut, msg: "The video was not ready in time. The provider may still finish and charge for it."}
 		case <-timer.C:
 		}
 
@@ -556,7 +588,7 @@ pollLoop:
 		cancelPoll()
 		if pErr != nil {
 			if callCtx.Err() != nil {
-				return nil, "", jobID, &mediaError{code: reasonTimedOut, msg: "The video generation timed out."}
+				return nil, "", jobID, &mediaError{code: reasonTimedOut, msg: "The video was not ready in time. The provider may still finish and charge for it."}
 			}
 			pollFailures++
 			lastPollErr = asMediaError(pErr)
@@ -585,6 +617,7 @@ pollLoop:
 		pollFailures = 0
 		var job struct {
 			Status        string `json:"status"`
+			FailureCode   string `json:"failure_code"`
 			FailureReason string `json:"failure_reason"`
 		}
 		if err := json.Unmarshal(pRaw, &job); err != nil {
@@ -595,11 +628,12 @@ pollLoop:
 			done = true
 			break pollLoop
 		case "failed", "expired", "cancelled", "canceled":
-			return nil, "", jobID, classifyJobFailure(job.Status, job.FailureReason)
+			hooks.refunded()
+			return nil, "", jobID, classifyJobFailure(job.Status, job.FailureCode, job.FailureReason)
 		}
 	}
 	if !done {
-		return nil, "", jobID, &mediaError{code: reasonTimedOut, msg: "The video generation timed out."}
+		return nil, "", jobID, &mediaError{code: reasonTimedOut, msg: "The video was not ready in time. The provider may still finish and charge for it."}
 	}
 
 	var dlFailures int

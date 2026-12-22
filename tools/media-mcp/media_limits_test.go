@@ -570,7 +570,7 @@ func TestWholeCallDeadlineCoversCreationAndPolling(t *testing.T) {
 	})
 	start = time.Now()
 	text, isErr, _ = callTool(t, hPoll.ts.URL, tok, "video_generate", map[string]any{"prompt": "never done"})
-	if !isErr || !strings.Contains(strings.ToLower(text), "timed out") {
+	if !isErr || !strings.Contains(strings.ToLower(text), "not ready in time") {
 		t.Fatalf("slow poll: isErr=%v text=%q", isErr, text)
 	}
 	if elapsed := time.Since(start); elapsed > 3*time.Second {

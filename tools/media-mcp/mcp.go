@@ -9,6 +9,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"strconv"
 	"sync"
 	"time"
 )
@@ -193,12 +194,62 @@ func (m *MCPHandler) handleToolCall(ctx context.Context, w http.ResponseWriter, 
 	}
 }
 
-func logMediaJob(slug, kind, model, result string, start time.Time, bytes int, jobID string) {
+func logMediaJob(slug, kind, model, result string, start time.Time, bytes int, jobID, cost string) {
 	if jobID == "" {
 		jobID = "-"
 	}
-	log.Printf("media job tenant=%s kind=%s model=%s result=%s duration_ms=%d bytes=%d job_id=%s",
-		slug, kind, model, result, time.Since(start).Milliseconds(), bytes, jobID)
+	log.Printf("media job tenant=%s kind=%s model=%s result=%s duration_ms=%d bytes=%d job_id=%s cost_idr=%s",
+		slug, kind, model, result, time.Since(start).Milliseconds(), bytes, jobID, cost)
+}
+
+// jobBill is what one job costs, for its result text and log line.
+type jobBill struct {
+	charge *mediaCharge
+	cost   int64
+	known  bool
+}
+
+func (b *jobBill) hooks(s *Store, slug, kind string) jobHooks {
+	return jobHooks{
+		Reserve: func(cost int64, known bool) error {
+			c, err := s.ReserveCharge(slug, kind, cost, known)
+			var se *SpendLimitError
+			if errors.As(err, &se) {
+				return &mediaError{code: reasonSpendLimit, msg: se.Error()}
+			}
+			if err != nil {
+				return &mediaError{code: reasonStorageError, msg: "Media usage could not be read."}
+			}
+			b.charge, b.cost, b.known = c, cost, known
+			return nil
+		},
+		Accepted: func() { b.charge.Accept() },
+		Refunded: func() { b.charge.Refund() },
+	}
+}
+
+func (b *jobBill) release() {
+	if b.charge != nil {
+		b.charge.Release()
+	}
+}
+
+func (b *jobBill) line() string {
+	if !b.known {
+		return "Estimated cost: unknown (the provider lists no price)."
+	}
+	return "Estimated cost: " + formatIDR(b.cost) + "."
+}
+
+// logCost is the list price in rupiah: "-" when the job never reached the provider or was refunded.
+func (b *jobBill) logCost() string {
+	if b.charge == nil || !b.charge.accepted || b.charge.refunded {
+		return "-"
+	}
+	if !b.known {
+		return "unknown"
+	}
+	return strconv.FormatFloat(float64(b.cost)/microPerIDR, 'f', -1, 64)
 }
 
 func (m *MCPHandler) acquireSlot(slug, kind string) bool {
@@ -248,8 +299,10 @@ func (m *MCPHandler) runImage(ctx context.Context, w http.ResponseWriter, id jso
 	result := reasonProviderError
 	bytesOut := 0
 	var jobID string
+	var bill jobBill
+	defer bill.release()
 	defer func() {
-		logMediaJob(slug, "image", model, result, start, bytesOut, jobID)
+		logMediaJob(slug, "image", model, result, start, bytesOut, jobID, bill.logCost())
 	}()
 
 	ctx, cancel := context.WithTimeout(ctx, m.kenari.CallTimeout())
@@ -283,9 +336,7 @@ func (m *MCPHandler) runImage(ctx context.Context, w http.ResponseWriter, id jso
 		return
 	}
 
-	data, jid, err := m.kenari.GenerateImageJob(ctx, model, args.Prompt, args.AspectRatio, func() error {
-		return m.store.RecordAccepted(slug, "image")
-	})
+	data, jid, err := m.kenari.GenerateImageJob(ctx, model, args.Prompt, args.AspectRatio, bill.hooks(m.store, slug, "image"))
 	jobID = jid
 	if err != nil {
 		result = mediaResultCode(err)
@@ -300,7 +351,7 @@ func (m *MCPHandler) runImage(ctx context.Context, w http.ResponseWriter, id jso
 		return
 	}
 	result = reasonOK
-	writeToolSuccess(w, id, "Generated image: MEDIA:/"+slug+"/"+filename)
+	writeToolSuccess(w, id, "Generated image: MEDIA:/"+slug+"/"+filename+"\n"+bill.line())
 }
 
 func (m *MCPHandler) runVideo(ctx context.Context, w http.ResponseWriter, id json.RawMessage, slug, model string, rawArgs json.RawMessage) {
@@ -308,8 +359,10 @@ func (m *MCPHandler) runVideo(ctx context.Context, w http.ResponseWriter, id jso
 	result := reasonProviderError
 	bytesOut := 0
 	var jobID string
+	var bill jobBill
+	defer bill.release()
 	defer func() {
-		logMediaJob(slug, "video", model, result, start, bytesOut, jobID)
+		logMediaJob(slug, "video", model, result, start, bytesOut, jobID, bill.logCost())
 	}()
 
 	ctx, cancel := context.WithTimeout(ctx, m.kenari.CallTimeout())
@@ -345,9 +398,7 @@ func (m *MCPHandler) runVideo(ctx context.Context, w http.ResponseWriter, id jso
 		return
 	}
 
-	data, ct, jid, err := m.kenari.GenerateVideoJob(ctx, model, args.Prompt, args.AspectRatio, args.Resolution, args.Duration, func() error {
-		return m.store.RecordAccepted(slug, "video")
-	})
+	data, ct, jid, err := m.kenari.GenerateVideoJob(ctx, model, args.Prompt, args.AspectRatio, args.Resolution, args.Duration, bill.hooks(m.store, slug, "video"))
 	jobID = jid
 	if err != nil {
 		result = mediaResultCode(err)
@@ -362,7 +413,7 @@ func (m *MCPHandler) runVideo(ctx context.Context, w http.ResponseWriter, id jso
 		return
 	}
 	result = reasonOK
-	writeToolSuccess(w, id, "Generated video: MEDIA:/"+slug+"/"+filename)
+	writeToolSuccess(w, id, "Generated video: MEDIA:/"+slug+"/"+filename+"\n"+bill.line())
 }
 
 func (m *MCPHandler) createSession(slug string) (string, error) {

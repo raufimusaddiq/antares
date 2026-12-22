@@ -38,7 +38,7 @@ func NewMediaClient(baseURL, internalToken string, client *http.Client) (*MediaC
 		return nil, errors.New("nouride: media-mcp internal token must be at least 32 characters")
 	}
 	if client == nil {
-		client = &http.Client{Timeout: 5 * time.Minute}
+		client = &http.Client{Timeout: 60 * time.Second}
 	}
 	c := *client
 	c.CheckRedirect = noRedirect
