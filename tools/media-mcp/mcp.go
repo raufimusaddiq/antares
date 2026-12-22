@@ -525,11 +525,11 @@ func mcpToolDefinitions() []map[string]any {
 					},
 					"resolution": map[string]any{
 						"type":        "string",
-						"description": "Optional resolution: 360p, 720p, or 1080p. The cheapest model is used, so the clip may have another resolution.",
+						"description": "Optional resolution: 360p, 720p, or 1080p. Used when the model offers it. The model with the lowest price for the clip is used, so the clip may have another resolution.",
 					},
 					"duration": map[string]any{
 						"type":        "integer",
-						"description": "Optional target duration in seconds. The cheapest model is used; the clip gets the nearest length it can make.",
+						"description": "Optional target duration in seconds. The model with the lowest price for the clip is used; the clip gets the nearest length it can make.",
 					},
 				},
 				"required": []string{"prompt"},

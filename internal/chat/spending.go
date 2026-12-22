@@ -185,6 +185,31 @@ func (s *Service) HardLimitReached(ctx context.Context, uid string) (bool, error
 // errSpendLimit is the hard-limit gate's refusal, decided inside the admission transaction.
 var errSpendLimit = errors.New("chat: daily hard spending limit reached")
 
+// hardLimitRefusal is the hard-limit gate for a user-started model call outside admit.
+func (s *Service) hardLimitRefusal(ctx context.Context, uid string) error {
+	reached, err := s.HardLimitReached(ctx, uid)
+	if err != nil {
+		return ErrSpendingUnknown
+	}
+	if reached {
+		return errSpendLimit
+	}
+	return nil
+}
+
+// writeHardLimit answers a hard-limit refusal with the same 403 codes and messages chat and blog use.
+func writeHardLimit(w http.ResponseWriter, err error) bool {
+	switch {
+	case errors.Is(err, ErrSpendingUnknown):
+		apiError(w, http.StatusForbidden, "SPENDING_UNKNOWN", spendingUnknownMsg)
+	case errors.Is(err, errSpendLimit):
+		apiError(w, http.StatusForbidden, "BUDGET_REACHED", "You have reached the daily spending limit you set; raise or remove it to continue")
+	default:
+		return false
+	}
+	return true
+}
+
 // prepareHardLimitGate fetches the gateway cost before the admission transaction. The returned gate reads the limits
 // inside the transaction and applies the fetched value to the current daily hard limit.
 func (s *Service) prepareHardLimitGate(ctx context.Context, uid string) (func(context.Context, store.Querier) error, error) {

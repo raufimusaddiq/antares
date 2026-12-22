@@ -25,7 +25,9 @@ deploy/verify-helper-revision.sh <sha>
 `tools/media-mcp` reads its configuration from `MEDIA_MCP_ENV_FILE`. Required: `MEDIA_MCP_TOKEN_SECRET`,
 `MEDIA_MCP_INTERNAL_TOKEN`, `MEDIA_MCP_UPSTREAM_BASE_URL`, `MEDIA_MCP_UPSTREAM_API_KEY`. Optional:
 `MEDIA_MCP_ADDR` (`:8760`), `MEDIA_MCP_DATA_DIR` (`/data`). There is no model setting: each
-job takes the cheapest image or video model on Kenari's list, read at most once an hour. Per-tenant generation limits:
+job takes the cheapest image model or the video model with the lowest price for the clip on Kenari's list. The list is
+read again after 5 minutes. If that fails it is retried each minute, and a list read more than 15 minutes ago is no
+longer used. Per-tenant generation limits:
 
 | Variable | Default | Meaning |
 |---|---|---|

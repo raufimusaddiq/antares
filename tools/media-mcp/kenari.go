@@ -507,7 +507,7 @@ func (k *KenariClient) GenerateImageJob(ctx context.Context, prompt, aspectRatio
 	return imgBytes, "", nil
 }
 
-// GenerateVideoJob runs Kenari's async video workflow with the cheapest listed model, returning the provider job id.
+// GenerateVideoJob runs Kenari's async video workflow with the listed model whose clip costs least, returning the provider job id.
 // Creation is never retried; polling and download retry transient failures up to five times.
 func (k *KenariClient) GenerateVideoJob(ctx context.Context, prompt, aspectRatio, resolution string, duration *int, hooks jobHooks) ([]byte, string, string, error) {
 	prompt = strings.TrimSpace(prompt)
@@ -524,7 +524,7 @@ func (k *KenariClient) GenerateVideoJob(ctx context.Context, prompt, aspectRatio
 	aspect := normalizeVideoAspect(aspectRatio)
 	res := normalizeResolution(resolution)
 
-	pick, err := k.cheapestVideo(callCtx, res)
+	pick, err := k.cheapestVideo(callCtx, res, duration)
 	if err != nil {
 		return nil, "", "", err
 	}
@@ -535,13 +535,10 @@ func (k *KenariClient) GenerateVideoJob(ctx context.Context, prompt, aspectRatio
 		"aspect_ratio": aspect,
 		"resolution":   pick.resolution,
 	}
-	if d, ok := nearestInt(pick.durations, duration); ok {
-		body["duration"] = d
-	} else if duration != nil && *duration > 0 {
-		body["duration"] = *duration // the list names no lengths for this model: let the provider judge
+	if pick.durationKnown {
+		body["duration"] = pick.duration
 	}
-	seconds, _ := body["duration"].(int)
-	cost, known := clipCost(pick.perSecond, seconds)
+	cost, known := clipCost(pick.perSecond, pick.duration)
 	if !known && hooks.MustPrice { // the length is not known, so the rupiah limit could not be applied
 		return nil, "", "", &mediaError{code: reasonBadRequest, msg: "The cost of this video can't be worked out, so it was not started. Give a duration in seconds."}
 	}
@@ -728,7 +725,7 @@ func normalizeResolution(res string) string {
 
 func nearestInt(allowed []int, want *int) (int, bool) {
 	if len(allowed) == 0 {
-		if want == nil {
+		if want == nil || *want <= 0 {
 			return 0, false
 		}
 		return *want, true

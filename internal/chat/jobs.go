@@ -315,6 +315,11 @@ func (s *Service) jobAction(action string) http.HandlerFunc {
 				apiError(w, http.StatusTooManyRequests, nouride.CodeRateLimited, "This task ran less than an hour ago, is running now, or is due within the hour")
 				return
 			}
+			uid, _ := user(r)
+			if err := s.hardLimitRefusal(r.Context(), uid); err != nil {
+				writeHardLimit(w, err)
+				return
+			}
 		}
 		j, err := s.hx.JobAction(r.Context(), b, id, action)
 		if err != nil {

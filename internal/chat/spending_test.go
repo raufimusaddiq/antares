@@ -249,6 +249,21 @@ func TestHardLimitHoldsWhenTheChatsRunFinishesDuringTheSend(t *testing.T) {
 	}
 }
 
+// The hard-limit gate uses a fresh cost: a screen read cached seconds earlier does not hide new spend.
+func TestHardLimitGateDoesNotReuseTheScreenCost(t *testing.T) {
+	a, f := gatewayApp(t)
+	alice := a.user("alice")
+	chat := alice.newChat()
+	putSpending(t, alice, map[string]any{"dailySoft": nil, "monthlySoft": nil, "dailyHard": 10000})
+	if sp := getSpending(t, alice); sp.Day.Spent == nil || *sp.Day.Spent != 0 || sp.HardReached {
+		t.Fatalf("spend before: %+v", sp)
+	}
+	f.add(alice.profile, usdRow(today(), 1, 0)) // Rp 18.000, over the limit
+	if got := send(alice, chat, nextIdem()); got != 403 {
+		t.Fatalf("gate reused the screen's cached cost: send = %d", got)
+	}
+}
+
 // #152 fail closed: a hard limit with an unreadable gateway refuses with SPENDING_UNKNOWN; no hard limit never waits.
 func TestHardLimitFailsClosedWhenCostUnreadable(t *testing.T) {
 	a, f := gatewayApp(t)

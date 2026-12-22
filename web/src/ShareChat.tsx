@@ -169,7 +169,8 @@ export function ShareImageDialog({
     void ask.current(ctl.signal).then((r) => {
       if (ctl.signal.aborted) return;
       if (r.ok) return setSummary(r.value);
-      setNote("No summary could be written just now, so this is the whole answer.");
+      const refused = r.code === "BUDGET_REACHED" || r.code === "SPENDING_UNKNOWN";
+      setNote((refused && r.message) || "No summary could be written just now, so this is the whole answer.");
       setMode("full");
     });
     return () => ctl.abort();

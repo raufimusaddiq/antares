@@ -26,8 +26,8 @@ import (
 const (
 	// ScreenMaxAge is how long a screen may reuse a gateway answer.
 	ScreenMaxAge = 30 * time.Second
-	// GateMaxAge is the longest a spending-limit gate may reuse an answer.
-	GateMaxAge = 5 * time.Second
+	// GateMaxAge is the longest a spending-limit gate may reuse an answer: none, so every gate fetch is fresh.
+	GateMaxAge = 0
 	maxBody    = 4 << 20
 	fetchTime  = 5 * time.Second
 	keepFor    = 5 * time.Minute
@@ -117,8 +117,9 @@ func (*Client) MarshalText() ([]byte, error) { return []byte(redacted), nil }
 func (*Client) LogValue() slog.Value         { return slog.StringValue(redacted) }
 
 // Usage reads usage for tenant from since. A cached answer younger than maxAge is reused;
-// concurrent identical reads share one request. Errors are never cached, and answers are
-// always keyed by tenant and range.
+// concurrent identical reads with maxAge > 0 share one request. A fresh read (maxAge 0) neither
+// reuses the cache nor joins an older in-flight request, so a gate never sees costs from before it.
+// Errors are never cached, and answers are always keyed by tenant and range.
 func (c *Client) Usage(ctx context.Context, tenant string, since time.Time, maxAge time.Duration) (Usage, error) {
 	if c == nil || c.base == "" || tenant == "" || since.IsZero() {
 		return Usage{}, ErrUnavailable
@@ -132,18 +133,21 @@ func (c *Client) Usage(ctx context.Context, tenant string, since time.Time, maxA
 			c.mu.Unlock()
 			return e.usage, nil
 		}
-	}
-	if f, ok := c.inflight[key]; ok {
-		c.mu.Unlock()
-		select {
-		case <-f.done:
-			return f.usage, f.err
-		case <-ctx.Done():
-			return Usage{}, ctx.Err()
+		if f, ok := c.inflight[key]; ok {
+			c.mu.Unlock()
+			select {
+			case <-f.done:
+				return f.usage, f.err
+			case <-ctx.Done():
+				return Usage{}, ctx.Err()
+			}
 		}
 	}
-	f := &flight{done: make(chan struct{})}
-	c.inflight[key] = f
+	var f *flight
+	if maxAge > 0 {
+		f = &flight{done: make(chan struct{})}
+		c.inflight[key] = f
+	}
 	c.mu.Unlock()
 
 	// Others may be waiting on this read, so the first caller leaving must not end it; the client's timeout still does.
@@ -154,9 +158,13 @@ func (c *Client) Usage(ctx context.Context, tenant string, since time.Time, maxA
 	} else {
 		u = Usage{}
 	}
-	f.usage, f.err = u, err
-	delete(c.inflight, key)
-	close(f.done)
+	if f != nil {
+		f.usage, f.err = u, err
+		if c.inflight[key] == f {
+			delete(c.inflight, key)
+		}
+		close(f.done)
+	}
 	c.pruneLocked(c.now())
 	c.mu.Unlock()
 	return u, err
