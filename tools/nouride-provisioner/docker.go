@@ -455,6 +455,9 @@ func (m *Manager) ImageStatus(ctx context.Context) (ImageStatus, error) {
 		st.Digest = digest
 	}
 	st.LatestDigest, st.LatestCheckedAt = m.registryLatestDigest(ctx, st.PullTarget)
+	if st.Digest == "" { // no local digest means no comparison was made
+		st.LatestCheckedAt = ""
+	}
 	if st.LatestDigest != "" && st.Digest != "" {
 		available := digestPart(st.LatestDigest) != digestPart(st.Digest)
 		st.UpdateAvailable = &available
