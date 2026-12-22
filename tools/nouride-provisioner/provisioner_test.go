@@ -375,7 +375,7 @@ func TestSkillsOnlyPolicyAndProvisionerHardening(t *testing.T) {
 	fr := newFakeRunner()
 	srv, tenantsDir := newTestServer(t, fr, "")
 	agentTOML := string((&Manager{cfg: Config{DefaultModel: "gpt-oss-20b"}}).renderAgentConfig(pol))
-	if !strings.Contains(agentTOML, "enabled = []") || strings.Contains(agentTOML, "memory_read") {
+	if !strings.Contains(agentTOML, `enabled = ["ask_agent", "attachment_read"]`) || strings.Contains(agentTOML, "memory_read") {
 		t.Fatalf("skills-only agent config unexpected:\n%s", agentTOML)
 	}
 
@@ -1459,5 +1459,25 @@ func TestPreflightNeedsEveryGrantedTool(t *testing.T) {
 		if err := validatePreflightOutput([]byte(strings.Replace(good, drop, "", 1))); err == nil {
 			t.Errorf("output without %s passed", drop)
 		}
+	}
+}
+
+func TestUnfinishedImageCheckIsNotARejection(t *testing.T) {
+	fr := newFakeRunner()
+	mgr, _, _ := newManagerForTest(t, fr)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	fr.handlers["image"] = func([]string) (string, string, error) {
+		return "sha256:new222|2026-12-07T10:00:00Z|ghcr.io/nouverse/nouride@sha256:newdigest\n", "", nil
+	}
+	fr.handlers["run"] = func([]string) (string, string, error) {
+		cancel()
+		return "", "", context.Canceled
+	}
+	if _, err := mgr.PullImage(ctx); err == nil || errors.Is(err, ErrImageCheckFailed) {
+		t.Fatalf("err=%v, want a failure that does not blame the image", err)
+	}
+	if lu := mgr.LastUpdate(); lu == nil || lu.Reason != "check_unfinished" || mgr.ActiveImage() != DefaultNourideImage {
+		t.Fatalf("lastUpdate=%+v active=%s", lu, mgr.ActiveImage())
 	}
 }

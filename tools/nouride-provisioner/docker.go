@@ -38,9 +38,9 @@ const (
 	imageStateFile        = ".nouride-image"
 )
 
-// pullCommandBudget leaves two minutes of pullBudget for the inspect, preflight, persist and
+// pullCommandBudget leaves four minutes of pullBudget for the inspect, preflight, persist and
 // activate steps that follow a slow pull.
-const pullCommandBudget = 10 * time.Minute
+const pullCommandBudget = 8 * time.Minute
 
 var (
 	ErrKeyExists        = errors.New("profile already exists")
@@ -205,7 +205,6 @@ type Manager struct {
 	lastUpdate  *ImageLastUpdate
 	upgrading   map[string]string
 	stateMu     sync.Mutex
-	healthWait  time.Duration
 }
 
 // ImageLastUpdate records the outcome of the latest image update attempt.
@@ -502,6 +501,10 @@ func (m *Manager) PullImage(ctx context.Context) (ImageUpdateResult, error) {
 		return ImageUpdateResult{}, errors.New("failed to inspect pulled nouride image")
 	}
 	if err := m.preflight(ctx, imageID); err != nil {
+		if ctx.Err() != nil {
+			m.recordLastUpdate("failed", "check_unfinished")
+			return ImageUpdateResult{}, errors.New("nouride image check ran out of time")
+		}
 		log.Printf("nouride image %s rejected: %v", imageID, err)
 		m.recordLastUpdate("failed", "check_failed")
 		return ImageUpdateResult{}, ErrImageCheckFailed
@@ -1152,11 +1155,7 @@ func (m *Manager) healthy(ctx context.Context, slug string) bool {
 }
 
 func (m *Manager) waitHealthy(ctx context.Context, slug string) error {
-	wait := m.healthWait
-	if wait <= 0 {
-		wait = 45 * time.Second
-	}
-	deadline := time.Now().Add(wait)
+	deadline := time.Now().Add(45 * time.Second)
 	for {
 		if time.Now().After(deadline) || ctx.Err() != nil {
 			return errors.New("nouride container did not become healthy in time")
@@ -1414,9 +1413,9 @@ func renderSoulMD() []byte {
 // [llm.limits] max_tokens_per_turn is daemon-level only in vanilla Nouride (config.toml);
 // agent [llm] max_tokens = 0 inherits it via _O(agent.config.llm.maxTokens, model, llm.limits.maxTokensPerTurn, outputOf(model)).
 func (m *Manager) renderAgentConfig(pol ResolvedPolicy) []byte {
-	tools := pol.NourideTools
-	if len(tools) > 0 {
-		tools = slices.Concat(tools, assistantHandedTools)
+	tools := []string{"ask_agent", "attachment_read"} // all Nouride hands an agent without a tool of its own
+	if len(pol.NourideTools) > 0 {
+		tools = slices.Concat(pol.NourideTools, assistantHandedTools)
 	}
 	return renderPackConfig("Assistant", "🤖", m.cfg.DefaultModel, tools)
 }
