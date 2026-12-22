@@ -479,6 +479,197 @@ function repairTextVariant(src: string): string {
   return out + fixChunk(src.slice(last));
 }
 
+
+// A model sometimes prefixes a statement reference with `$` (`$w.city` where `w = ...` is a statement). OpenUI
+// reads an undeclared `$w` as state and the gate refuses the whole reply. Replace it with the plain statement name
+// outside string literals, unless `$name` is declared as state or used as a reactive form binding.
+const DOLLAR_BINDING_PROPS: Record<string, string[]> = {
+  Callout: ["visible"],
+  Input: ["value"],
+  TextArea: ["value"],
+  Select: ["value"],
+  DatePicker: ["value"],
+  Slider: ["value"],
+  CheckBoxGroup: ["value"],
+  RadioGroup: ["value"],
+  SwitchGroup: ["value"],
+};
+
+function dollarFormBindings(source: string, lib: GateLibrary): Set<string> {
+  const names = new Set(Object.keys(DOLLAR_BINDING_PROPS).filter((name) => name in lib.components));
+  const out = new Set<string>();
+  if (names.size === 0) return out;
+  const order = propertyOrder(lib);
+  for (const call of findCalls(source, names)) {
+    const props = order.get(call.name);
+    if (!props) continue;
+    const reactive = DOLLAR_BINDING_PROPS[call.name] ?? [];
+    for (const [i, seg] of splitTop(source, call.open + 1, call.end).entries()) {
+      const raw = source.slice(seg.start, seg.end);
+      const named = /^([A-Za-z_]\w*)\s*:\s*([\s\S]+)$/.exec(raw);
+      const prop = named ? named[1] : props[i];
+      if (!prop || !reactive.includes(prop)) continue;
+      for (const m of blankedSource(named ? named[2] : raw).matchAll(/\$([A-Za-z_]\w*)/g)) out.add(m[1]);
+    }
+  }
+  return out;
+}
+
+function repairDollarNames(source: string, lib: GateLibrary): string {
+  const statements = new Set(topStatements(source).map((s) => s.name));
+  if (statements.size === 0) return source;
+  const declared = new Set<string>();
+  for (const m of blankedSource(source).matchAll(/(?:^|\n)[ \t]*\$([A-Za-z_]\w*)\s*=/g)) declared.add(m[1]);
+  const bindings = dollarFormBindings(source, lib);
+  const fix = (chunk: string) =>
+    chunk.replace(/\$([A-Za-z_]\w*)/g, (full, name: string) =>
+      statements.has(name) && !declared.has(name) && !bindings.has(name) ? name : full,
+    );
+  let out = "";
+  let last = 0;
+  for (let i = 0; i < source.length; ) {
+    const c = source[i];
+    if (c === '"' || c === "'") {
+      out += fix(source.slice(last, i));
+      const end = skipString(source, i);
+      out += source.slice(i, end + 1);
+      i = end + 1;
+      last = i;
+    } else i++;
+  }
+  return out + fix(source.slice(last));
+}
+
+const STRAY_TYPE_WORDS = new Set(["string", "number", "action", "text", "boolean"]);
+
+function objectField(expr: string, field: string): string | null {
+  const t = expr.trim();
+  if (!t.startsWith("{")) return null;
+  const close = matchBracket(t, 0);
+  if (close !== t.length - 1) return null;
+  for (const seg of splitTop(t, 1, close)) {
+    const m = /^([A-Za-z_]\w*)\s*:\s*([\s\S]+)$/.exec(seg.text);
+    if (m && m[1] === field) return m[2].trim();
+  }
+  return null;
+}
+
+function hasLeftRight(expr: string): boolean {
+  return objectField(expr, "left") !== null && objectField(expr, "right") !== null;
+}
+
+function isTotalRow(expr: string, stmts: Map<string, string>): boolean {
+  const left = objectField(expr, "left");
+  if (left === null) return false;
+  const lit = stringLiteral(resolveExpr(left, stmts));
+  return lit !== null && /^(?:grand\s+)?total\b|^jumlah\b/i.test(lit.trim());
+}
+
+function appendArrayItems(expr: string, extra: string[]): string | null {
+  const t = expr.trim();
+  if (!t.startsWith("[")) return null;
+  const close = matchBracket(t, 0);
+  if (close !== t.length - 1) return null;
+  const inner = t.slice(1, close).trim();
+  return "[" + (inner ? inner + ", " : "") + extra.join(", ") + "]";
+}
+
+function repairEntityLists(source: string, lib: GateLibrary): string {
+  if (!("EntityList" in lib.components)) return source;
+  let src = source;
+  for (let pass = 0; pass < 40; pass++) {
+    let changed = false;
+    for (const call of findCalls(src, new Set(["EntityList"]))) {
+      const segs = splitTop(src, call.open + 1, call.end);
+      if (segs.length <= 1) continue;
+      const args = segs.map((s) => s.text.trim());
+      if (args.some((a) => /^[A-Za-z_]\w*\s*:/.test(a))) continue;
+      const needs = args.length > 4 || args.slice(2).some((a) => stringLiteral(a) !== null);
+      if (!needs) continue;
+      const stmts = new Map(topStatements(src).map((s) => [s.name, rhsOf(s.text)] as const));
+      let rowsExpr = args[0] ?? "[]";
+      const sizeExpr = args[1];
+      let headerExpr: string | undefined;
+      let footerExpr: string | undefined;
+      const headerStrings: string[] = [];
+      const extraObjects: string[] = [];
+      let ok = true;
+      let localChange = false;
+      for (let i = 2; i < args.length; i++) {
+        const arg = args[i]!;
+        const lit = stringLiteral(arg);
+        if (lit !== null) {
+          if (STRAY_TYPE_WORDS.has(lit)) {
+            localChange = true;
+            continue;
+          }
+          if (headerStrings.length < 2) {
+            headerStrings.push(arg);
+            localChange = true;
+            continue;
+          }
+          ok = false;
+          break;
+        }
+        const resolved = resolveExpr(arg, stmts);
+        if (hasLeftRight(resolved)) {
+          if (i === 2 && !headerExpr && headerStrings.length === 0) {
+            headerExpr = arg;
+            continue;
+          }
+          if (i === 3 && !footerExpr && extraObjects.length === 0) {
+            footerExpr = arg;
+            continue;
+          }
+          extraObjects.push(arg);
+          localChange = true;
+          continue;
+        }
+        if (i === 2 && !headerExpr && headerStrings.length === 0) {
+          headerExpr = arg;
+          continue;
+        }
+        if (i === 3 && !footerExpr) {
+          footerExpr = arg;
+          continue;
+        }
+        ok = false;
+        break;
+      }
+      if (!ok || !localChange) continue;
+      if (headerStrings.length > 0) {
+        if (headerStrings.length !== 2 || headerExpr) continue;
+        headerExpr = `{left: ${headerStrings[0]}, right: ${headerStrings[1]}}`;
+      }
+      const extraRows: string[] = [];
+      for (const extra of extraObjects) {
+        if (isTotalRow(resolveExpr(extra, stmts), stmts) && !footerExpr) footerExpr = extra;
+        else extraRows.push(extra);
+      }
+      if (footerExpr && !headerExpr) {
+        extraRows.push(footerExpr);
+        footerExpr = undefined;
+      }
+      if (extraRows.length > 0) {
+        const appended = appendArrayItems(rowsExpr, extraRows);
+        if (appended === null) continue;
+        rowsExpr = appended;
+      }
+      const out = [rowsExpr];
+      if (sizeExpr !== undefined) out.push(sizeExpr);
+      if (headerExpr) out.push(headerExpr);
+      if (footerExpr) out.push(footerExpr);
+      const replacement = "EntityList(" + out.join(", ") + ")";
+      if (replacement === src.slice(call.start, call.end + 1)) continue;
+      src = src.slice(0, call.start) + replacement + src.slice(call.end + 1);
+      changed = true;
+      break;
+    }
+    if (!changed) break;
+  }
+  return src;
+}
+
 const LITERAL = /"(?:[^"\\\n]|\\.)*"/g;
 /** The program with every string literal emptied, so a name inside text is never taken for a reference. */
 const code = (src: string) => src.replace(LITERAL, '""');
@@ -878,6 +1069,7 @@ function collectContent(root: unknown): { all: string[]; byType: Map<string, str
   const byType = new Map<string, string[]>();
   const keyOk = (key: string, type: string) => {
     if (/^action/i.test(key)) return false;
+    if (["k", "op", "field", "n", "type", "refType", "fn"].includes(key)) return false;
     if (key === "value") return VALUE_CONTENT_TYPES.has(type);
     if (STYLE_KEYS.has(key)) return false;
     if (/^src$|Src$/.test(key)) return false;
@@ -1059,6 +1251,7 @@ interface ParseState {
   unresolved: number;
   orphaned: number;
   incomplete: boolean;
+  states: number;
   tableBad: number;
   empties: number;
   redundant: number;
@@ -1083,6 +1276,7 @@ function parseState(source: string, parser: ReturnType<typeof createParser>, pre
       unresolved: 1_000_000,
       orphaned: 1_000_000,
       incomplete: true,
+      states: 1_000_000,
       tableBad: 1_000_000,
       empties: 1_000_000,
       redundant: 1_000_000,
@@ -1099,6 +1293,7 @@ function parseState(source: string, parser: ReturnType<typeof createParser>, pre
     unresolved: Array.isArray(meta.unresolved) ? meta.unresolved.length : 0,
     orphaned: Array.isArray(meta.orphaned) ? meta.orphaned.length : 0,
     incomplete: !!meta.incomplete,
+    states: Object.keys(result.stateDeclarations ?? {}).length,
     tableBad: tableProblems(result.root),
     empties: emptyControlIssues(result.root),
     redundant: redundantIssues(result.root),
@@ -1113,6 +1308,7 @@ function stateBetter(after: ParseState, before: ParseState): boolean {
   if (after.incomplete !== before.incomplete) return !after.incomplete && before.incomplete;
   if (after.unresolved !== before.unresolved) return after.unresolved < before.unresolved;
   if (after.orphaned !== before.orphaned) return after.orphaned < before.orphaned;
+  if (after.states !== before.states) return after.states < before.states;
   if (after.tableBad !== before.tableBad) return after.tableBad < before.tableBad;
   if (after.empties !== before.empties) return after.empties < before.empties;
   if (after.redundant !== before.redundant) return after.redundant < before.redundant;
@@ -1132,13 +1328,36 @@ function stepContentOk(before: ParseState, after: ParseState, allowComponentChan
 }
 
 function selectLastCompleteProgram(source: string, lib: GateLibrary): string {
-  const roots = topStatements(source).filter((s) => s.name === "root");
+  const all = topStatements(source);
+  const roots = all.filter((s) => s.name === "root");
   if (roots.length <= 1) return source;
   const parser = parserFor(lib);
   for (let i = roots.length - 1; i >= 0; i--) {
-    const start = roots[i].rawStart;
+    const root = roots[i];
     const end = i + 1 < roots.length ? roots[i + 1].rawStart : source.length;
-    const candidate = source.slice(start, end).trim();
+    // Latest definition of each name written in this version (before the next root if there is one).
+    const defs = new Map<string, TopStmt>();
+    for (const st of all) {
+      if (st.name === "root" || st.rawStart >= end) continue;
+      defs.set(st.name, st);
+    }
+    // The final root plus the latest statements it reaches, so a version that writes its root last keeps its parts.
+    const chosen = new Map<number, TopStmt>([[root.rawStart, root]]);
+    const queue = [root];
+    const seen = new Set<string>();
+    while (queue.length > 0) {
+      const st = queue.pop()!;
+      for (const m of blankedSource(rhsOf(st.text)).matchAll(/\b([A-Za-z_]\w*)\b/g)) {
+        const name = m[1];
+        if (seen.has(name)) continue;
+        seen.add(name);
+        const def = defs.get(name);
+        if (!def || chosen.has(def.rawStart)) continue;
+        chosen.set(def.rawStart, def);
+        queue.push(def);
+      }
+    }
+    const candidate = [...chosen.values()].sort((a, b) => a.rawStart - b.rawStart).map((s) => s.text).join("\n");
     if (!candidate) continue;
     try {
       const r = parser.parse(candidate);
@@ -1170,7 +1389,10 @@ function recoverUncached(input: string, lib: GateLibrary = openuiChatLibrary): R
   const inputBefore = parse(input);
   const inputVerdict = check(input, false, lib);
   const inputDiagnostics = diagnosticsOf(inputBefore);
-  const inputRecoverable = inputVerdict.ok || /^invalid: (missing-required|null-required)$/.test(inputVerdict.reason);
+  const inputRecoverable =
+    inputVerdict.ok ||
+    /^invalid: (missing-required|null-required)$/.test(inputVerdict.reason) ||
+    inputVerdict.reason === "state is not allowed";
   if (!inputRecoverable) {
     return {
       ok: false,
@@ -1211,7 +1433,10 @@ function recoverUncached(input: string, lib: GateLibrary = openuiChatLibrary): R
   const before = source === input ? inputBefore : parse(source);
   const beforeVerdict = source === input ? inputVerdict : check(source, false, lib);
   const diagnostics = source === input ? inputDiagnostics : diagnosticsOf(before);
-  const recoverable = beforeVerdict.ok || /^invalid: (missing-required|null-required)$/.test(beforeVerdict.reason);
+  const recoverable =
+    beforeVerdict.ok ||
+    /^invalid: (missing-required|null-required)$/.test(beforeVerdict.reason) ||
+    beforeVerdict.reason === "state is not allowed";
   if (!recoverable) {
     return {
       ok: false,
@@ -1265,6 +1490,8 @@ function recoverUncached(input: string, lib: GateLibrary = openuiChatLibrary): R
     };
     apply(() => attachSources(program, lib));
     apply(() => fixNamedArguments(program, lib));
+    apply(() => repairDollarNames(program, lib));
+    apply(() => repairEntityLists(program, lib));
     apply(() => repairTextVariant(program));
     apply(() => repairMissingClosers(program));
     apply(() => recoverForms(program, lib), true);

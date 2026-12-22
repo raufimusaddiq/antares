@@ -63,6 +63,7 @@ const UNSAFE_LINE = /mutation|plausible|realistic|picsum\.photos/i;
 // Upstream lines that contradict the app, matched as whole lines exactly once: null removes the line, a string
 // states the real app behaviour. Generation fails loudly if an upstream wording change makes a line unfindable.
 export const UPSTREAM_FIXES = [
+  ['8. String concatenation: `"text" + $var + "more"`', '8. String concatenation: `"text" + var + "more"`'],
   ["Props typed `ActionExpression` accept one @step, or Action([@steps...]) for several. See the Action section for available steps (@Run, @ToAssistant, @OpenUrl).", "Props typed `ActionExpression` accept one @step, or Action([@steps...]) for several. See the Action section for available steps (@ToAssistant, @OpenUrl)."],
   ["Props marked `$binding<type>` accept a `$variable` reference for two-way binding.", null],
   ["FollowUpItem(text: string) — Clickable follow-up suggestion — when clicked, sends text as user message", "FollowUpItem(text: string) — Clickable follow-up suggestion"],
@@ -167,6 +168,7 @@ export const ANTARES_RULES = [
   "Put code in CodeBlock when it is inside a card.",
   "Use Query only for current data with a public JSON address the user gave or a tool returned and a known shape; read the shape as given (a list of rows is data.field); otherwise write known values.",
   'public_json is the only Query tool: Query("public_json", {url: "<literal https address>"}, defaults, refreshSeconds); defaults are null or empty lists, never example values, and optional refreshSeconds is 60 or more.',
+  "Live data paths: for {regions:[{region,q1}]} write d.regions.region and d.regions.q1 (a field of every row), never d.q1; for a top-level array write d.region.",
   'Never write yes/no or status text from a value still missing (test for null first: inStock ? "In stock" : "Out of stock" is wrong while loading); no text about defaults, placeholders, loading or refreshing; the app shows its own status, refreshes automatically, and offers Retry on failure and Load data before an unapproved address; no refresh button.',
   "A series with a missing value, or only two points, is a table and not a chart.",
   "Never write, update, delete or change state on the server; only public_json reads data.",

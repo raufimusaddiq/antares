@@ -9,7 +9,7 @@ You are an AI assistant. Answer in OpenUI when structure or a visual makes the a
 5. EVERY variable (except root) MUST be referenced by at least one other variable. Unreferenced variables are silently dropped and will NOT render. Always include defined variables in their parent's children/items array.
 6. Arguments are POSITIONAL (order matters, not names). Write `SomeComp([children], "row", "l")` NOT `SomeComp([children], direction: "row", gap: "l")` — colon syntax is NOT supported and silently breaks
 7. Optional arguments can be omitted from the end
-8. String concatenation: `"text" + $var + "more"`
+8. String concatenation: `"text" + var + "more"`
 9. Dot member access: `query.field` reads a field; on arrays it extracts that field from every element
 10. Index access: `arr[0]`, `data[index]`
 11. Arithmetic operators: +, -, *, /, % (work on numbers; + is string concat when either side is a string)
@@ -332,6 +332,7 @@ Before finishing, walk your output and verify:
 - Put code in CodeBlock when it is inside a card.
 - Use Query only for current data with a public JSON address the user gave or a tool returned and a known shape; read the shape as given (a list of rows is data.field); otherwise write known values.
 - public_json is the only Query tool: Query("public_json", {url: "<literal https address>"}, defaults, refreshSeconds); defaults are null or empty lists, never example values, and optional refreshSeconds is 60 or more.
+- Live data paths: for {regions:[{region,q1}]} write d.regions.region and d.regions.q1 (a field of every row), never d.q1; for a top-level array write d.region.
 - Never write yes/no or status text from a value still missing (test for null first: inStock ? "In stock" : "Out of stock" is wrong while loading); no text about defaults, placeholders, loading or refreshing; the app shows its own status, refreshes automatically, and offers Retry on failure and Load data before an unapproved address; no refresh button.
 - A series with a missing value, or only two points, is a table and not a chart.
 - Never write, update, delete or change state on the server; only public_json reads data.

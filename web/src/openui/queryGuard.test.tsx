@@ -52,6 +52,42 @@ describe("live data waits natively instead of rewriting expressions", () => {
     expect(holdUntilLive(source, () => data)).toBe(recover(source).program);
   });
 
+  it("reads fields of every row with d.regions.region and d.regions.q1, and a top-level array with d.region, natively", async () => {
+    const nested = [
+      "root = Card([tbl])",
+      `d = Query("public_json", {url: "${URL_A}"}, null)`,
+      'tbl = Table([Col("Region", d.regions.region), Col("Q1", d.regions.q1)])',
+    ].join("\n");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => live({ regions: [{ region: "North", q1: 12 }, { region: "South", q1: 34 }] })),
+    );
+    const first = renderLive(nested);
+    await waitFor(() => expect(first.container.textContent).toContain("North"));
+    expect(first.container.textContent).toContain("South");
+    expect(first.container.textContent).toContain("12");
+    expect(first.container.textContent).toContain("34");
+    expect(first.container.querySelector(".ou-note")).toBeNull();
+    first.unmount();
+
+    const flat = [
+      "root = Card([tbl])",
+      `d = Query("public_json", {url: "${URL_A}"}, null)`,
+      'tbl = Table([Col("Region", d.region), Col("Q1", d.q1)])',
+    ].join("\n");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => live([{ region: "East", q1: 56 }, { region: "West", q1: 78 }])),
+    );
+    const second = renderLive(flat);
+    await waitFor(() => expect(second.container.textContent).toContain("East"));
+    expect(second.container.textContent).toContain("West");
+    expect(second.container.textContent).toContain("56");
+    expect(second.container.textContent).toContain("78");
+    expect(second.container.querySelector(".ou-note")).toBeNull();
+    second.unmount();
+  });
+
   it("holds only dependent components while loading, then runs original ternary, ||, arithmetic, concatenation, nested refs, charts and tables", async () => {
     const program = [
       'root = Card([staticText, t1, t2, t3, t4, chart, tbl, tabs])',

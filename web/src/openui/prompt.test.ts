@@ -35,6 +35,9 @@ describe("the Visualize instruction", () => {
     expect(prompt).not.toContain("other_tool");
     expect(prompt).toContain("public_json is the only Query tool");
     expect(prompt).toContain("optional refreshSeconds is 60 or more");
+    expect(prompt).toContain("Live data paths: for {regions:[{region,q1}]} write d.regions.region and d.regions.q1 (a field of every row), never d.q1; for a top-level array write d.region.");
+    expect(prompt).toContain('8. String concatenation: `"text" + var + "more"`');
+    expect(prompt).not.toContain('"text" + $var');
     expect(prompt).toContain("Addresses (images, links, APIs) must come from the user or a tool result");
     expect(prompt).toContain("never build or guess one, even of a well-known public API or picture service");
     expect(prompt).toContain("say so in one plain sentence and ask for it (no form)");
