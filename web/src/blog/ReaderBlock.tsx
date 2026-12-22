@@ -5,6 +5,7 @@ import { Component, useMemo, type ReactNode } from "react";
 import { Renderer } from "@openuidev/react-lang";
 import { readerDisplayLibrary } from "../openui/readerLibrary";
 import { check, hasQueryStatements, recover } from "../openui/validate";
+import { withoutLiveData } from "../openui/liveData";
 
 // A block on a published post, drawn for a reader. Readers can sort, expand and hover; they cannot act: there is no
 // reply, no link out and no call to any API. That holds three ways: the library is the read-only one (readerLibrary.ts:
@@ -87,19 +88,15 @@ export default function ReaderBlock({ markup, fallback }: { markup: string; fall
   ) {
     return <Plain text={fallback} />;
   }
-  if (hasQueryStatements(program, readerDisplayLibrary)) {
-    return (
-      <div className="ou-block openui-root">
-        <p className="label ou-query-quiet">Live data is available in the chat.</p>
-      </div>
-    );
-  }
+  const live = hasQueryStatements(program, readerDisplayLibrary);
+  const shown = live ? withoutLiveData(program, readerDisplayLibrary) : program;
   return (
     <Boundary fallback={fallback}>
       <div className="ou-block openui-root">
-        <Renderer.Root response={program} library={readerDisplayLibrary} isStreaming={false} onAction={() => {}}>
+        <Renderer.Root response={shown} library={readerDisplayLibrary} isStreaming={false} onAction={() => {}}>
           <Renderer.Content />
         </Renderer.Root>
+        {live && <p className="label ou-query-quiet">Live data is available in the chat.</p>}
       </div>
     </Boundary>
   );

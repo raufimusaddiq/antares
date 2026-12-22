@@ -2,6 +2,7 @@
 import { openuiChatLibrary } from "@openuidev/react-ui/genui-lib";
 import { blankedSource, findCalls, matchBracket, splitTop, stringLiteral, topStatements, type GateLibrary } from "./validate";
 const DASH = 'TextContent("—")';
+const EMPTY = 'TextContent("")';
 type Path = { query: string; segs: string[]; pos: number; exempt: boolean }; type Chain = { root: string; segs: string[]; start: number; end: number }; type Local = { name: string; start: number; end: number };
 const keyOf = (query: string, segs: string[]) => query + (segs.length ? "." + segs.join(".") : "");
 function queryUrl(rhs: string): string | null {
@@ -55,11 +56,20 @@ function pathOk(data: unknown, segs: string[]): boolean {
     return Object.prototype.hasOwnProperty.call(rec, segs[i]) && visit(rec[segs[i]], i + 1);
   }; return visit(data, 0);
 }
-export function holdUntilLive(source: string, liveData: (url: string) => unknown, lib: GateLibrary = openuiChatLibrary): string {
+type StmtInfo = { name: string; rhs: string; at: number; top: string | null; rawStart: number; lineEnd: number };
+interface Analysis {
+  stmts: StmtInfo[];
+  queries: Map<string, string | null>;
+  comps: Set<string>;
+  children: Set<string>;
+  rootName: string;
+  badSpans(pathBad: (p: Path) => boolean): (name: string) => number[];
+}
+function analyze(source: string, lib: GateLibrary): Analysis {
   const comps = new Set(Object.keys(lib.components)), children = childComponents(lib);
   const stmts = topStatements(source).map((s) => {
     const eq = s.text.indexOf("="), after = s.text.slice(eq + 1), rhs = after.trim();
-    return { name: s.name, rhs, at: s.start + eq + 1 + after.length - after.trimStart().length, top: findCalls(rhs, comps).find((c) => c.start === 0)?.name ?? null };
+    return { name: s.name, rhs, at: s.start + eq + 1 + after.length - after.trimStart().length, top: findCalls(rhs, comps).find((c) => c.start === 0)?.name ?? null, rawStart: s.rawStart, lineEnd: s.lineEnd };
   });
   const byName = new Map(stmts.map((s) => [s.name, s])), names = new Set(byName.keys()), queries = new Map<string, string | null>();
   for (const s of stmts) if (/^Query\s*\(/.test(s.rhs)) queries.set(s.name, queryUrl(s.rhs));
@@ -108,38 +118,61 @@ export function holdUntilLive(source: string, liveData: (url: string) => unknown
     }
     directCache.set(name, out); return out;
   };
-  const pathBad = (p: Path): boolean => { const url = queries.get(p.query), data = url ? liveData(url) : undefined; return data === undefined || (!p.exempt && !pathOk(data, p.segs)); };
-  const badCache = new Map<string, number[]>(), badVisiting = new Set<string>();
-  const badSpans = (name: string): number[] => {
-    const memo = badCache.get(name); if (memo) return memo;
-    if (badVisiting.has(name)) return []; badVisiting.add(name);
-    const spans: number[] = [], d = directOf(name);
-    for (const p of d.paths) if (pathBad(p)) spans.push(p.pos);
-    for (const r of d.refs) if (badSpans(r.name).length) spans.push(r.pos);
-    badVisiting.delete(name);
-    const out = [...new Set(spans)].sort((a, b) => a - b);
-    badCache.set(name, out); return out;
+  const badSpans = (pathBad: (p: Path) => boolean) => {
+    const badCache = new Map<string, number[]>(), badVisiting = new Set<string>();
+    const spansFor = (name: string): number[] => {
+      const memo = badCache.get(name); if (memo) return memo;
+      if (badVisiting.has(name)) return []; badVisiting.add(name);
+      const spans: number[] = [], d = directOf(name);
+      for (const p of d.paths) if (pathBad(p)) spans.push(p.pos);
+      for (const r of d.refs) if (spansFor(r.name).length) spans.push(r.pos);
+      badVisiting.delete(name);
+      const out = [...new Set(spans)].sort((a, b) => a - b);
+      badCache.set(name, out); return out;
+    };
+    return spansFor;
   };
+  return { stmts, queries, comps, children, rootName: lib.root ?? "Card", badSpans };
+}
+function componentEdits(a: Analysis, badSpans: (name: string) => number[], replacement: string): Array<{ start: number; end: number; text: string }> {
   const edits: Array<{ start: number; end: number; text: string }> = [];
-  for (const s of stmts) {
-    if (queries.has(s.name) || !s.top) continue;
-    const childTop = children.has(s.top); if (!childTop && s.name !== "root") continue;
+  for (const s of a.stmts) {
+    if (a.queries.has(s.name) || !s.top) continue;
+    const childTop = a.children.has(s.top); if (!childTop && s.name !== "root") continue;
     const spans = badSpans(s.name); if (!spans.length) continue;
-    const calls = findCalls(s.rhs, comps), selected: Array<{ start: number; end: number }> = [];
+    const calls = findCalls(s.rhs, a.comps), selected: Array<{ start: number; end: number }> = [];
     for (const pos of spans) {
       let best: { start: number; end: number } | null = null;
-      for (const c of calls) if (children.has(c.name) && c.start <= pos && c.end >= pos && (!best || c.end - c.start < best.end - best.start)) best = c;
+      for (const c of calls) if (a.children.has(c.name) && c.start <= pos && c.end >= pos && (!best || c.end - c.start < best.end - best.start)) best = c;
       if (best) selected.push({ start: best.start, end: best.end });
     }
     selected.sort((a, b) => a.start - b.start || b.end - a.end);
     const kept: Array<{ start: number; end: number }> = [];
     for (const c of selected) if (!kept.some((k) => k.start <= c.start && k.end >= c.end)) kept.push(c);
-    if (kept.length) for (const c of kept) edits.push({ start: s.at + c.start, end: s.at + c.end + 1, text: DASH });
-    else if (childTop) edits.push({ start: s.at, end: s.at + s.rhs.length, text: DASH });
-    else edits.push({ start: s.at, end: s.at + s.rhs.length, text: `${lib.root ?? "Card"}([${DASH}])` });
+    if (kept.length) for (const c of kept) edits.push({ start: s.at + c.start, end: s.at + c.end + 1, text: replacement });
+    else if (childTop) edits.push({ start: s.at, end: s.at + s.rhs.length, text: replacement });
+    else edits.push({ start: s.at, end: s.at + s.rhs.length, text: `${a.rootName}([${replacement}])` });
   }
-  if (!edits.length) return source; edits.sort((a, b) => b.start - a.start);
+  return edits;
+}
+function applyEdits(source: string, edits: Array<{ start: number; end: number; text: string }>): string {
+  if (!edits.length) return source;
+  edits.sort((a, b) => b.start - a.start);
   let out = source;
   for (const e of edits) out = out.slice(0, e.start) + e.text + out.slice(e.end);
   return out;
+}
+
+export function holdUntilLive(source: string, liveData: (url: string) => unknown, lib: GateLibrary = openuiChatLibrary): string {
+  const a = analyze(source, lib);
+  const pathBad = (p: Path): boolean => { const url = a.queries.get(p.query), data = url ? liveData(url) : undefined; return data === undefined || (!p.exempt && !pathOk(data, p.segs)); };
+  return applyEdits(source, componentEdits(a, a.badSpans(pathBad), DASH));
+}
+
+/** The program without its queries or any component that depends on them: what an offline copy may show. */
+export function withoutLiveData(source: string, lib: GateLibrary = openuiChatLibrary): string {
+  const a = analyze(source, lib);
+  const edits = componentEdits(a, a.badSpans(() => true), EMPTY);
+  for (const s of a.stmts) if (a.queries.has(s.name)) edits.push({ start: s.rawStart, end: s.lineEnd, text: "" });
+  return applyEdits(source, edits);
 }

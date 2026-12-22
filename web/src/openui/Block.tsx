@@ -10,7 +10,7 @@ import { MediaApprovalContext, readOnlyLibrary, replyLibrary } from "./media";
 import { QueryChrome, useQueryTransport } from "./query";
 import { SourceFallback } from "./Fallback";
 import { check, hasQueryStatements, recover, streamingHasContent } from "./validate";
-import { holdUntilLive } from "./liveData";
+import { holdUntilLive, withoutLiveData } from "./liveData";
 
 // The only module that imports the OpenUI runtime and its component library (native OpenUI: the
 // openuiChatLibrary of @openuidev/react-ui). It is loaded on demand (MessageBody.tsx), so a chat with no
@@ -92,7 +92,10 @@ export default function RichBlock({ source, streaming = false }: { source: strin
   // (validate.ts). Only what could not be repaired is named in the note.
   const recovered = useMemo(() => (streaming ? null : recover(source, openuiChatLibrary)), [source, streaming]);
   const transport = useQueryTransport(replyCtx, streaming ? source : recovered?.program ?? source);
-  const base = useMemo(() => (streaming ? source : recovered!.program), [streaming, source, recovered]);
+  const base = useMemo(() => {
+    const raw = streaming ? source : recovered!.program;
+    return !live && !streaming && hasQueryStatements(raw, openuiChatLibrary) ? withoutLiveData(raw, openuiChatLibrary) : raw;
+  }, [streaming, source, recovered, live]);
   const program = useMemo(() => {
     const liveData = (url: string) => {
       const key = canonicalHttps(url);
@@ -112,16 +115,9 @@ export default function RichBlock({ source, streaming = false }: { source: strin
     });
   }, []);
   const mediaApproval = useMemo(() => ({ approved, approve: approveImage }), [approved, approveImage]);
-  const readOnlyData = !live && !streaming && hasQueryStatements(program, openuiChatLibrary);
+  const readOnlyData = !live && !streaming && hasQueryStatements(recovered?.program ?? source, openuiChatLibrary);
   if (!verdict.ok || recovered?.outcome === "rejected") {
     return <SourceFallback source={source} why={recovered?.reason ?? (verdict.ok ? "no readable content" : verdict.reason)} />;
-  }
-  if (readOnlyData) {
-    return (
-      <div className="ou-block openui-root">
-        <p className="label ou-query-quiet">Live data is available in the chat.</p>
-      </div>
-    );
   }
   if (streaming && !streamingHasContent(program, library)) return null;
   const note = recovered?.outcome === "partial" ? `Partial reply — ${recovered.degraded ?? "part of this reply is missing"}` : "";
@@ -146,6 +142,7 @@ export default function RichBlock({ source, streaming = false }: { source: strin
               <ReplyContent />
             </QueryChrome>
           </Renderer.Root>
+          {readOnlyData && <p className="label ou-query-quiet">Live data is available in the chat.</p>}
           {note && (
             <details className="ou-note">
               <summary>{note}</summary>

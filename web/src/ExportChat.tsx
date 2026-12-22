@@ -2,8 +2,35 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { Turn } from "./chatApi";
 import { fileName, loadAllTurns, saveText, toMarkdown } from "./chatExport";
-import { answerMarkdown } from "./readable";
-import { Markdown } from "./Markdown";
+import { inline, Markdown } from "./Markdown";
+
+type PrintPart = { table: { head: string[]; rows: string[][] } } | { md: string };
+type PrintTurn = Turn & { parts?: PrintPart[] };
+
+function PrintTable({ head, rows }: { head: string[]; rows: string[][] }) {
+  return (
+    <div className="tablewrap" tabIndex={0} role="region" aria-label="Table">
+      <table>
+        <thead>
+          <tr>
+            {head.map((c, j) => (
+              <th key={j}>{inline(c, `pt-h${j}`)}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r, i) => (
+            <tr key={i}>
+              {head.map((_, j) => (
+                <td key={j}>{inline(r[j] ?? "", `pt-${i}-${j}`)}</td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
 
 /**
  * Export the open chat. Markdown downloads a file; PDF uses the browser's own
@@ -12,7 +39,7 @@ import { Markdown } from "./Markdown";
  */
 export function ExportChat({ chatId, title }: { chatId: string; title: string }) {
   const [state, setState] = useState<{ busy: string } | { error: string } | null>(null);
-  const [printing, setPrinting] = useState<Turn[] | null>(null);
+  const [printing, setPrinting] = useState<PrintTurn[] | null>(null);
 
   // The chat that is open right now. ExportChat outlives a chat switch, so a run must compare
   // against this, not against the id its own closure captured.
@@ -46,7 +73,15 @@ export function ExportChat({ chatId, title }: { chatId: string; title: string })
       saveText(fileName(title, "md"), md);
       return;
     }
-    const printable = await Promise.all(r.turns.map(async (t) => (t.role === "assistant" ? { ...t, text: await answerMarkdown(t.text) } : t)));
+    const [{ projectAnswer }, { blockToMarkdown }] = await Promise.all([import("./readable"), import("./shareBlocks")]);
+    const printable = await Promise.all(r.turns.map(async (t): Promise<PrintTurn> => {
+      if (t.role !== "assistant") return t;
+      const blocks = await projectAnswer(t.text);
+      return {
+        ...t,
+        parts: blocks.map((b): PrintPart => (b.kind === "table" ? { table: { head: b.head, rows: b.rows } } : { md: blockToMarkdown(b) })),
+      };
+    }));
     if (open.current !== id) return;
     setState(null);
     setPrinting(printable);
@@ -74,7 +109,15 @@ export function ExportChat({ chatId, title }: { chatId: string; title: string })
             {printing.map((t) => (
               <section key={t.seq} className={`print-turn ${t.role}`}>
                 <h2>{t.role === "user" ? "You" : "Assistant"}</h2>
-                {t.role === "user" ? <p className="plain">{t.text}</p> : <Markdown text={t.text} />}
+                {t.role === "user" ? (
+                  <p className="plain">{t.text}</p>
+                ) : (
+                  <div className="md">
+                    {(t as PrintTurn).parts?.map((part, i) =>
+                      "table" in part ? <PrintTable key={i} head={part.table.head} rows={part.table.rows} /> : <Markdown key={i} text={part.md} />,
+                    )}
+                  </div>
+                )}
               </section>
             ))}
           </div>,

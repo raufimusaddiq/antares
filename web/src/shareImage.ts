@@ -3,7 +3,7 @@
 // rasterised, so the picture holds only the words, the date and the app's name.
 
 import { splitMedia } from "./mediaTags";
-import { grouped } from "./format";
+import { formatNumber } from "./format";
 import { projectAnswer } from "./readable";
 import { CHAT_PALETTE, W, PAD, STORY_H, SANS, MONO, gap, layout, makeKit, spaced, type Ctx, type Unit } from "./cardKit";
 import type { Block, Item, Run } from "./shareBlocks";
@@ -276,11 +276,12 @@ function chipUnits(ctx: Ctx, items: string[], x: number, width: number): Unit[] 
   return rows.map((row) => ({ h: 64, draw: (y) => row.forEach((c) => pill(ctx, x + c.x, y + 6, 50, c.text, font, c.fill, C.ink)) }));
 }
 
-// The light theme's --chart-1..5: the picture is always on paper, whatever the app's theme.
-const SERIES = [C.cobalt, C.mark, "#0f9d63", "#e8590c", "#7b3fe4"];
+// The light theme's --chart-1..5 in styles.css: the picture is always on paper, whatever the app's theme.
+export const SHARE_SERIES = ["#45628f", "#a85470", "#367c6c", "#9f6a2e", "#6f5f93"];
+const SERIES = SHARE_SERIES;
 
 /** Bars to scale, in the order given: one row per label, or with several series a label over a bar per series and a key. */
-function barUnits(ctx: Ctx, unit: string, series: string[], bars: [string, number[]][], x: number, width: number): Unit[] {
+function barUnits(ctx: Ctx, unit: string, category: string, series: string[], bars: [string, number[]][], x: number, width: number): Unit[] {
   const many = series.length > 1;
   const labelW = many ? 0 : Math.round(width * 0.3);
   const track = width - labelW - 150;
@@ -295,17 +296,19 @@ function barUnits(ctx: Ctx, unit: string, series: string[], bars: [string, numbe
       ctx.font = `500 24px ${SANS}`;
       ctx.fillStyle = C.ink;
       if (!many) ctx.fillText(fit(label, labelW - 20), x, y + 36);
-      const w = Math.max(6, (Math.abs(v) / max) * track);
-      ctx.beginPath();
-      ctx.roundRect(x + labelW, y + 8, w, 30, 8);
-      ctx.fillStyle = color;
-      ctx.fill();
-      ctx.lineWidth = 2.5;
-      ctx.strokeStyle = C.ink;
-      ctx.stroke();
+      const w = (Math.abs(v) / max) * track;
+      if (v !== 0 && w > 0) {
+        ctx.beginPath();
+        ctx.roundRect(x + labelW, y + 8, w, 30, Math.min(8, w / 2));
+        ctx.fillStyle = color;
+        ctx.fill();
+        ctx.lineWidth = 2.5;
+        ctx.strokeStyle = C.ink;
+        ctx.stroke();
+      }
       ctx.font = `700 24px ${SANS}`;
       ctx.fillStyle = C.ink;
-      ctx.fillText(grouped(v), x + labelW + w + 14, y + 32);
+      ctx.fillText(formatNumber(v), x + labelW + (v !== 0 ? w : 0) + 14, y + 32);
     },
   });
   // The key: a swatch and a name per series, on as many lines as it needs.
@@ -341,7 +344,7 @@ function barUnits(ctx: Ctx, unit: string, series: string[], bars: [string, numbe
     many ? [...textUnits(ctx, [{ text: label, bold: true }], x, width, 24, 38), ...vs.map((v, i) => bar(label, v, SERIES[i])), gap(8)] : [bar(label, vs[0], SERIES[0])],
   );
   const more = bars.length - shown.length;
-  const note = [unit, more > 0 ? `${more} more in the chat` : ""].filter(Boolean).join(" · ");
+  const note = [category, unit, more > 0 ? `${more} more in the chat` : ""].filter(Boolean).join(" · ");
   const caption = note ? textUnits(ctx, [{ text: note }], x, width, 22, 36, 400, C.ink2) : [];
   if (more > 0 && rows.length > 0) rows[rows.length - 1] = { ...rows[rows.length - 1], cut: true };
   return [...(many ? [key] : []), ...rows, ...caption];
@@ -420,7 +423,7 @@ function blockUnits(ctx: Ctx, b: Block, x: number, width: number): Unit[] {
     case "chips":
       return chipUnits(ctx, b.items, x, width);
     case "bars":
-      return barUnits(ctx, b.unit, b.series, b.bars, x, width);
+      return barUnits(ctx, b.unit, b.category ?? "", b.series, b.bars, x, width);
     case "sources":
       return sourceUnits(ctx, b.items, x, width);
     case "image": {

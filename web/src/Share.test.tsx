@@ -141,12 +141,12 @@ describe("Share", () => {
       'kpi = OverviewCardBlock([k1, k2])',
       'k1 = OverviewCardItem("a", IconText(Icon("tag"), "info", "md", "Normal", "global"), MetricIndicatorInline("Rp 220rb"))',
       'k2 = OverviewCardItem("b", Text("text", "Cheapest"), MetricIndicatorInline("Rp 90rb"))',
-      'chart = HorizontalBarChart(["SAV", "Cloudflare"], [Series("Renewal", [230, 221])], "grouped", "Registrar", "Rp k")',
+      'chart = HorizontalBarChart(["SAV", "Cloudflare"], [Series("Renewal", [230, 221])], "grouped", "Rp k", "Registrar")',
     ].join("\n");
     expect(await answerBlocks(figures)).toEqual([
       { kind: "para", runs: [{ text: "Prices:" }] },
       { kind: "rows", rows: [["Normal", "Rp 220rb (global)"], ["Cheapest", "Rp 90rb"]] },
-      { kind: "bars", unit: "Rp k", series: ["Renewal"], bars: [["SAV", [230]], ["Cloudflare", [221]]] },
+      { kind: "bars", unit: "Rp k", category: "Registrar", series: ["Renewal"], bars: [["SAV", [230]], ["Cloudflare", [221]]] },
     ]);
   }, 30_000); // loads the OpenUI answer parser, slow when the whole suite runs at once
   it("shows exact values for a bar chart with a null point or stackGroups instead of drawing it ungrouped", async () => {

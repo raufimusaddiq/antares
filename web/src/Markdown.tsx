@@ -17,7 +17,26 @@ const MAX_PARSE = 200_000;
 const TABLE_RULE = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
 
 function cells(line: string): string[] {
-  return line.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((c) => c.trim());
+  let s = line.trim();
+  if (s.startsWith("|")) s = s.slice(1);
+  let slashes = 0;
+  for (let i = s.length - 2; i >= 0 && s[i] === "\\"; i--) slashes++;
+  if (s.endsWith("|") && slashes % 2 === 0) s = s.slice(0, -1);
+  const out: string[] = [];
+  let cur = "";
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (ch === "\\" && i + 1 < s.length && (s[i + 1] === "|" || s[i + 1] === "\\")) {
+      cur += s[++i];
+    } else if (ch === "\\") {
+      cur += ch;
+    } else if (ch === "|") {
+      out.push(cur.trim());
+      cur = "";
+    } else cur += ch;
+  }
+  out.push(cur.trim());
+  return out;
 }
 
 export function parseBlocks(src: string): Block[] {
@@ -55,7 +74,10 @@ export function parseBlocks(src: string): Block[] {
       const head = cells(line);
       const rows: string[][] = [];
       i += 2;
-      while (i < lines.length && lines[i].trim() !== "" && lines[i].includes("|")) rows.push(cells(lines[i++]));
+      while (i < lines.length && lines[i].trim() !== "" && lines[i].includes("|")) {
+        const row = cells(lines[i++]);
+        rows.push(Array.from({ length: head.length }, (_, j) => row[j] ?? ""));
+      }
       out.push({ t: "table", head, rows });
       continue;
     }

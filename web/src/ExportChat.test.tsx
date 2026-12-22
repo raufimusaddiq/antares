@@ -78,6 +78,29 @@ describe("ExportChat", () => {
     act(() => void window.dispatchEvent(new Event("afterprint")));
   }, 20_000);
 
+
+  it("prints table blocks directly with escaped cells and equal cell counts", async () => {
+    const program = [
+      'root = Card([t])',
+      't = Table([Col("Service",["A | B","C"]),Col("Days",[1,2]),Col("Units",[6000000,0.000045]),Col("Status",["Yes","No"]),Col("Delivery",["FIFTH A","FIFTH B"])])',
+    ].join("\n");
+    getMessages.mockResolvedValueOnce(page(program));
+    render(<ExportChat chatId="a" title="A" />);
+    fireEvent.click(screen.getByRole("button", { name: "Export PDF" }));
+    await waitFor(() => expect(window.print).toHaveBeenCalledTimes(1));
+    const table = document.body.querySelector(".print-root table") as HTMLTableElement;
+    expect(table).toBeTruthy();
+    const head = [...table.querySelectorAll("thead th")].map((c) => c.textContent);
+    expect(head).toEqual(["Service", "Days", "Units", "Status", "Delivery"]);
+    const rows = [...table.querySelectorAll("tbody tr")].map((r) => [...r.querySelectorAll("td")].map((c) => c.textContent));
+    expect(rows).toEqual([
+      ["A | B", "1", "6.000.000", "Yes", "FIFTH A"],
+      ["C", "2", "0,000045", "No", "FIFTH B"],
+    ]);
+    for (const row of rows) expect(row).toHaveLength(head.length);
+    act(() => void window.dispatchEvent(new Event("afterprint")));
+  }, 20_000);
+
   it("shows a failure, saves nothing and re-enables the buttons", async () => {
     getMessages.mockResolvedValueOnce({ ok: false, code: "NOT_FOUND", status: 404 });
     render(<ExportChat chatId="a" title="A" />);

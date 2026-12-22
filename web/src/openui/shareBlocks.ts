@@ -1,7 +1,8 @@
 import "./zodConfig"; // must stay first: see the file
 import { mdBlocks, type Block, type Item, type Run, type SourceItem } from "../shareBlocks";
-import { grouped } from "../format";
+import { formatNumber } from "../format";
 import { recover, hasQueryStatements } from "./validate";
+import { withoutLiveData } from "./liveData";
 
 // An OpenUI reply as the readable blocks used by Copy, Markdown/PDF export and share pictures. It uses the same
 // checked recovery as the chat renderer, keeps every written value in source order and omits actions and inputs.
@@ -16,9 +17,20 @@ interface Node {
 const isNode = (v: unknown): v is Node => typeof v === "object" && v !== null && (v as Node).type === "element";
 const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 const propsOf = (v: unknown): Record<string, unknown> => (isNode(v) ? (v.props ?? {}) : typeof v === "object" && v !== null ? (v as Record<string, unknown>) : {});
-const prim = (v: unknown): string =>
-  typeof v === "string" ? v.trim() : typeof v === "number" && Number.isFinite(v) ? grouped(v) : typeof v === "boolean" ? String(v) : "";
+const prim = (v: unknown, header = ""): string =>
+  typeof v === "string" ? v.trim() : typeof v === "number" && Number.isFinite(v) ? formatNumber(v, header) : typeof v === "boolean" ? String(v) : "";
 const str = prim;
+const isExprObject = (v: unknown): boolean => {
+  if (typeof v !== "object" || v === null) return false;
+  const o = v as Record<string, unknown>;
+  return typeof o.k === "string" || typeof o.refType === "string";
+};
+function trendText(t: unknown): string {
+  if (!t || typeof t !== "object") return "";
+  const p = t as Record<string, unknown>;
+  if ((p.direction !== "up" && p.direction !== "down") || typeof p.value !== "number" || !Number.isFinite(p.value)) return "";
+  return `${p.direction === "up" ? "+" : "-"}${formatNumber(p.value)}%`;
+}
 const para = (text: string, bold = false): Block[] => (text ? [{ kind: "para", runs: [{ text, bold }] }] : []);
 const muted = (text: string): Block[] => (text ? [{ kind: "para", runs: [{ text }], muted: true }] : []);
 const label = (text: string): Block[] => (text ? [{ kind: "label", text }] : []);
@@ -55,12 +67,12 @@ function mediaLinks(v: unknown): Block[] {
   return [];
 }
 
-function cellText(v: unknown): string {
+function cellText(v: unknown, header = ""): string {
   if (v === null || v === undefined) return "";
   if (typeof v === "string") return v;
-  if (typeof v === "number") return Number.isFinite(v) ? grouped(v) : "";
+  if (typeof v === "number") return Number.isFinite(v) ? formatNumber(v, header) : "";
   if (typeof v === "boolean") return String(v);
-  if (Array.isArray(v)) return v.map(cellText).filter(Boolean).join(", ");
+  if (Array.isArray(v)) return v.map((x) => cellText(x, header)).filter(Boolean).join(", ");
   if (isNode(v)) {
     const p = v.props ?? {};
     const t = String(v.typeName);
@@ -68,13 +80,14 @@ function cellText(v: unknown): string {
     const keys = ["text", "label", "title", "value", "subtitle", "description", "name"];
     for (const k of keys) {
       if (p[k] !== undefined) {
-        const s = cellText(p[k]);
+        const s = cellText(p[k], header);
         if (s) return s;
       }
     }
-    return Object.values(p).map(cellText).filter(Boolean).join(" ");
+    return Object.values(p).map((x) => cellText(x, header)).filter(Boolean).join(" ");
   }
-  if (typeof v === "object") return Object.values(v as Record<string, unknown>).map(cellText).filter(Boolean).join(" ");
+  if (isExprObject(v)) return "";
+  if (typeof v === "object") return Object.values(v as Record<string, unknown>).map((x) => cellText(x, header)).filter(Boolean).join(" ");
   return "";
 }
 
@@ -86,6 +99,19 @@ function inline(text: string): Run[] {
     if (b.kind === "para") return [...lead, ...b.runs];
     if (b.kind === "list") return b.items.flatMap((it, j) => [...(i > 0 || j > 0 ? [{ text: "\n" }] : []), { text: "• " }, ...it.runs]);
     if (b.kind === "heading" || b.kind === "label") return [...lead, { text: b.text, bold: true }];
+    return [];
+  });
+}
+
+function linesOf(v: unknown): string[] {
+  return node(v).flatMap((b) => {
+    if (b.kind === "para") {
+      const text = b.runs.map((r) => r.text).join("").trim();
+      return text ? [text] : [];
+    }
+    if (b.kind === "label" || b.kind === "heading") return b.text.trim() ? [b.text.trim()] : [];
+    if (b.kind === "chips") return b.items.length ? [b.items.join(", ")] : [];
+    if (b.kind === "list") return b.items.map((it) => it.runs.map((r) => r.text).join("").trim()).filter(Boolean);
     return [];
   });
 }
@@ -116,11 +142,15 @@ function seriesOf(p: Record<string, unknown>): SeriesData[] {
 
 function chartTable(t: string, p: Record<string, unknown>): Block[] {
   const labels = list(p.labels).map((l) => (isNode(l) || typeof l === "object" ? cellText(l) : prim(l)));
+  const horizontal = t === "HorizontalBarChart";
   const xLabel = str(p.xLabel);
   const yLabel = str(p.yLabel);
-  const unit = yLabel || str(p.unit);
-  const captionBits = [t, xLabel ? `X: ${xLabel}` : "", yLabel ? `Y: ${yLabel}` : ""].filter(Boolean);
-  const caption = captionBits.join(" — ");
+  const category = horizontal ? yLabel : xLabel;
+  const unit = (horizontal ? xLabel : yLabel) || str(p.unit);
+  const captionBits = horizontal
+    ? [t, unit ? `Unit: ${unit}` : "", category ? `Category: ${category}` : ""]
+    : [t, xLabel ? `X: ${xLabel}` : "", yLabel ? `Y: ${yLabel}` : ""];
+  const caption = captionBits.filter(Boolean).join(" — ");
   if (t === "ScatterChart") {
     const datasets = list(p.datasets).map((d) => propsOf(d));
     const rows: string[][] = [];
@@ -162,7 +192,10 @@ function chartTable(t: string, p: Record<string, unknown>): Block[] {
       return v === null || v === undefined ? "" : prim(v);
     })];
   });
-  return [{ kind: "table", head: [xLabel || "Label", ...names], rows, caption: [t, unit ? `Unit: ${unit}` : "", xLabel && yLabel ? `X: ${xLabel}` : ""].filter(Boolean).join(" — ") }];
+  const seriesCaption = horizontal
+    ? [t, unit ? `Unit: ${unit}` : "", category ? `Category: ${category}` : ""].filter(Boolean).join(" — ")
+    : [t, unit ? `Unit: ${unit}` : "", xLabel && yLabel ? `X: ${xLabel}` : ""].filter(Boolean).join(" — ");
+  return [{ kind: "table", head: [category || "Label", ...names], rows, caption: seriesCaption }];
 }
 
 function chart(t: string, p: Record<string, unknown>): Block[] {
@@ -178,9 +211,13 @@ function chart(t: string, p: Record<string, unknown>): Block[] {
     series.every((s) => s.values.length === labels.length && s.values.every((v) => typeof v === "number" && v >= 0));
   if (drawable) {
     const names = series.map((s, i) => s.name || (series.length > 1 ? `Series ${i + 1}` : ""));
+    const horizontal = t === "HorizontalBarChart";
+    const unit = horizontal ? str(p.xLabel) || str(p.unit) : str(p.yLabel) || str(p.unit);
+    const category = horizontal ? str(p.yLabel) : str(p.xLabel);
     return [{
       kind: "bars",
-      unit: str(p.yLabel) || str(p.unit),
+      unit,
+      ...(category ? { category } : {}),
       series: names,
       bars: labels.map((l, i) => [l, series.map((s) => s.values[i] as number)]),
     }];
@@ -204,7 +241,7 @@ function generic(v: unknown): Block[] {
   if (isNode(v)) return node(v);
   if (v === null || v === undefined) return [];
   if (typeof v === "string" || typeof v === "number") return para(prim(v));
-  if (typeof v !== "object") return [];
+  if (typeof v !== "object" || isExprObject(v)) return [];
   return Object.entries(v as Record<string, unknown>).flatMap(([k, x]) => genericContent(k, x));
 }
 
@@ -258,8 +295,10 @@ function node(v: unknown): Block[] {
     case "Label":
       return para(str(p.text));
     case "MetricIndicatorInline":
-    case "MetricIndicatorWithStrikethrough":
-      return [...para([str(p.value), str(p.subtext)].filter(Boolean).join(" ")), ...muted(str(p.previousValue))];
+    case "MetricIndicatorWithStrikethrough": {
+      const main = [str(p.value), str(p.subtext), trendText(p.trend)].filter(Boolean).join(" ");
+      return [...para(main), ...muted(str(p.previousValue))];
+    }
     case "Callout":
     case "TextCallout":
       return [{ kind: "quote", title: str(p.title), runs: inline(str(p.description)) }];
@@ -295,11 +334,31 @@ function node(v: unknown): Block[] {
     }
     case "Table": {
       const all = list(p.columns).map((c) => propsOf(c));
-      const cols = all.filter((c) => str(c.label) !== "" || list(c.data).some((x) => cellText(x) !== ""));
+      const cols = all.filter((c) => {
+        const label = str(c.label);
+        return label !== "" || list(c.data).some((x) => cellText(x, label) !== "");
+      });
       const n = Math.max(0, ...cols.map((c) => list(c.data).length));
       const head = cols.map((c) => str(c.label));
-      const rows = Array.from({ length: n }, (_, i) => cols.map((c) => cellText(list(c.data)[i])));
+      const rows = Array.from({ length: n }, (_, i) => cols.map((c, j) => cellText(list(c.data)[i], head[j])));
       return cols.length > 0 && (head.some(Boolean) || rows.length > 0) ? [{ kind: "table", head, rows }] : [];
+    }
+    case "EditableTable": {
+      const cols = list(p.columns).map((c) => propsOf(c));
+      if (cols.length === 0) return [];
+      const head = cols.map((c) => str(c.header));
+      const rows = list(p.data).map((row) => {
+        const values = list(propsOf(row).values);
+        return cols.map((c, i) => {
+          let raw = values[i];
+          if (c.type === "select" && typeof raw === "string") {
+            const opt = list(c.options).map((o) => propsOf(o)).find((o) => str(o.value) === raw || str(o.label) === raw);
+            if (opt) raw = str(opt.label) || raw;
+          }
+          return cellText(raw, head[i]);
+        });
+      });
+      return head.some(Boolean) || rows.length > 0 ? [{ kind: "table", head, rows }] : [];
     }
     case "TagBlock":
     case "Tag": {
@@ -346,7 +405,6 @@ function node(v: unknown): Block[] {
     case "SwitchGroup":
     case "Chips":
     case "OptionCards":
-    case "EditableTable":
       return [];
     case "BarChart":
     case "HorizontalBarChart":
@@ -362,11 +420,12 @@ function node(v: unknown): Block[] {
     case "SnippetCardBlock": {
       const rows = list(p.items).map((i): [string, string] => {
         const c = propsOf(i);
-        const top = propsOf(c.top ?? c.lhs);
-        const value = str(propsOf(c.bottom ?? c.rhs).value);
-        const sub = str(top.subtitle);
-        return [str(top.title) || str(top.value), value && sub ? `${value} (${sub})` : value || sub];
-      });
+        const topLines = linesOf(c.top ?? c.lhs);
+        const bottomText = linesOf(c.bottom ?? c.rhs).join(" · ");
+        const topRest = topLines.slice(1).join(" · ");
+        const detail = bottomText && topRest ? `${bottomText} (${topRest})` : bottomText || topRest;
+        return [topLines[0] || "", detail];
+      }).filter(([a, b]) => a !== "" || b !== "");
       return rows.length > 0 ? [{ kind: "rows", rows }] : [];
     }
     default: {
@@ -385,8 +444,14 @@ function node(v: unknown): Block[] {
 export function openuiBlocks(source: string): Block[] {
   const got = recover(source);
   if (!got.ok || !got.root) return [{ kind: "para", runs: [{ text: "This reply could not be displayed." }], muted: true }];
-  const blocks = node(got.root);
-  if (hasQueryStatements(got.program)) {
+  const live = hasQueryStatements(got.program);
+  let root: unknown = got.root;
+  if (live) {
+    const offline = recover(withoutLiveData(got.program));
+    root = offline.ok ? offline.root : null;
+  }
+  const blocks = root ? node(root) : [];
+  if (live) {
     blocks.push({ kind: "para", runs: [{ text: "Live data is available in the chat." }], muted: true });
   }
   if (blocks.length === 0) return [{ kind: "para", runs: [{ text: "This reply could not be displayed." }], muted: true }];

@@ -2,7 +2,7 @@ import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
 import { splitMedia } from "./mediaTags";
-import { grouped } from "./format";
+import { formatNumber } from "./format";
 
 // An answer's Markdown as the blocks the share image draws (#250), and as readable Markdown for whole-reply Copy,
 // export and print. Readable text keeps headings, paragraphs with bold/code/links/images, lists, tables, quotes and
@@ -25,7 +25,7 @@ export type Block =
   | { kind: "code"; text: string; language?: string }
   | { kind: "quote"; title: string; runs: Run[] }
   | { kind: "chips"; items: string[] }
-  | { kind: "bars"; unit: string; series: string[]; bars: [string, number[]][] }
+  | { kind: "bars"; unit: string; category?: string; series: string[]; bars: [string, number[]][] }
   | { kind: "sources"; items: SourceItem[] }
   | { kind: "image"; alt: string; host: string; url?: string }
   | { kind: "media"; label: string }
@@ -149,7 +149,7 @@ function labelText(s: string): string {
 }
 
 function tableCell(s: string): string {
-  return s.replace(/\r?\n/g, "<br>").replace(/\|/g, "\\|");
+  return s.replace(/\\/g, "\\\\").replace(/\r?\n/g, "<br>").replace(/\|/g, "\\|");
 }
 
 function tableMarkdown(head: string[], rows: string[][], caption?: string): string {
@@ -196,8 +196,8 @@ export function blockToMarkdown(b: Block): string {
       return b.items.map((x) => `- ${x}`).join("\n");
     case "bars": {
       const names = b.series.map((s, i) => s || (b.series.length === 1 ? "Value" : `Series ${i + 1}`));
-      const rows = b.bars.map(([label, values]) => [label, ...values.map((v) => grouped(v))]);
-      const caption = b.unit ? `Unit: ${b.unit}` : undefined;
+      const rows = b.bars.map(([label, values]) => [label, ...values.map((v) => formatNumber(v))]);
+      const caption = [b.category ? `Category: ${b.category}` : "", b.unit ? `Unit: ${b.unit}` : ""].filter(Boolean).join(" — ") || undefined;
       return tableMarkdown(["Label", ...names], rows, caption);
     }
     case "sources":
