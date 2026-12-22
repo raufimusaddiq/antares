@@ -324,7 +324,7 @@ export function ModelPicker({
         }
       }}
     >
-      <summary>
+      <summary title={name || undefined}>
         {name ? (
           <>
             <span className="model-prefix">Model: </span>

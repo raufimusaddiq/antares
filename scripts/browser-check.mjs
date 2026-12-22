@@ -2574,6 +2574,77 @@ async function visualFixes(browser) {
   }
   state.templates = []; state.longModel = false;
 
+  // Chosen long model name: the composer keeps it to one line with ellipsis, never wider than the space left beside
+  // the other controls, chevron and Send; the full name stays in the button title and the open menu's Current model.
+  state.emptyList = true; state.models = true; state.longModel = true;
+  try {
+    for (const v of [
+      { name: "390", w: 390, h: 844, big: false, mobile: true },
+      { name: "768", w: 768, h: 1024, big: false, mobile: false },
+      { name: "768-125", w: 768, h: 1024, big: true, mobile: false },
+      { name: "1440", w: 1440, h: 900, big: false, mobile: false },
+    ]) {
+      const { ctx, page, consoleErrors } = await openPage(browser, { viewport: { width: v.w, height: v.h }, deviceScaleFactor: 1, isMobile: v.mobile, hasTouch: v.mobile });
+      try {
+        await page.goto(base + "/");
+        await page.waitForSelector(".chat-home .composer", { timeout: 8000 });
+        await page.waitForFunction(() => /Default/.test(document.querySelector(".composer-bar .model-picker > summary")?.textContent ?? ""), null, { timeout: 5000 }).catch(() => {});
+        if (v.big) { await page.evaluate(() => document.documentElement.setAttribute("data-text", "larger")); await page.waitForTimeout(120); }
+        await page.locator(".model-picker > summary").click();
+        await page.waitForSelector(".model-menu .model-row");
+        await page.locator(".model-row", { hasText: "litellm-reasoning-preview" }).locator('input[type="radio"]').check();
+        await page.keyboard.press("Escape");
+        await page.waitForFunction(() => !document.querySelector(".model-picker").open);
+        await page.waitForTimeout(100);
+        const m = await page.evaluate(() => {
+          const rr = (e) => { const r = e.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, width: r.width, height: r.height }; };
+          const lineCount = (e) => {
+            const w = document.createTreeWalker(e, NodeFilter.SHOW_TEXT);
+            const range = document.createRange();
+            const tops = new Set();
+            for (let n = w.nextNode(); n; n = w.nextNode()) {
+              range.selectNodeContents(n);
+              for (const r of range.getClientRects()) if (r.width > 0.1 && r.height > 0.1) tops.add(Math.round(r.top));
+            }
+            return tops.size;
+          };
+          const summary = document.querySelector(".composer-bar .model-picker > summary");
+          const choice = summary.querySelector(".model-choice");
+          const send = document.querySelector('.composer-bar button[type="submit"]');
+          const comp = document.querySelector(".composer");
+          const cs = getComputedStyle(choice);
+          const after = getComputedStyle(summary, "::after");
+          const bar = [...document.querySelectorAll(".composer-bar button:not([hidden]), .composer-bar summary")].filter((e) => getComputedStyle(e).display !== "none").map(rr);
+          return {
+            summary: rr(summary), choice: rr(choice), send: send ? rr(send) : null, comp: rr(comp), bar,
+            title: summary.getAttribute("title"), text: choice.textContent.trim(),
+            choiceLines: lineCount(choice), whiteSpace: cs.whiteSpace, overflow: cs.overflow, textOverflow: cs.textOverflow,
+            choiceScrollW: choice.scrollWidth, choiceClientW: choice.clientWidth,
+            summaryScrollW: summary.scrollWidth, summaryClientW: summary.clientWidth,
+            afterDisplay: after.display, afterW: parseFloat(after.width) || 0,
+            bodyW: document.documentElement.scrollWidth, vw: innerWidth, vh: innerHeight,
+          };
+        });
+        const wanted = "litellm-reasoning-preview-2026-12-16-with-extended-context";
+        const oneLine = m.choiceLines === 1 && m.whiteSpace === "nowrap" && m.overflow === "hidden" && m.textOverflow === "ellipsis";
+        const clipped = m.choiceScrollW > m.choiceClientW && m.summaryScrollW <= m.summaryClientW + 1;
+        const inside = m.summary.left >= m.comp.left - 1 && m.summary.right <= m.comp.right + 1 && m.send && m.send.right <= m.comp.right + 1 && m.send.left >= m.comp.left - 1;
+        const clearOfSend = m.send && (m.summary.right <= m.send.left + 1 || m.send.right <= m.summary.left + 1);
+        const chevron = v.w <= 640 ? m.afterDisplay === "none" : m.afterDisplay !== "none" && m.afterW > 0;
+        const named = m.title === wanted;
+        check("visual-fixes long model " + v.name + ": one line with ellipsis, fits beside controls, chevron whole, full title", oneLine && clipped && inside && clearOfSend && chevron && named && m.text === wanted && m.bodyW <= m.vw, JSON.stringify(m));
+        await page.screenshot({ path: path.join(outDir, "visual-fixes-long-model-" + v.name + ".png") });
+        await page.locator(".model-picker > summary").click();
+        await page.waitForSelector(".model-menu .model-current");
+        const current = await page.locator(".model-menu .model-current").textContent();
+        check("visual-fixes long model " + v.name + ": open menu Current model keeps the full name", current.includes(wanted), current ?? "");
+        await page.keyboard.press("Escape");
+        await page.waitForFunction(() => !document.querySelector(".model-picker").open);
+        check("visual-fixes long model " + v.name + ": no console errors", consoleErrors.length === 0, consoleErrors.slice(0, 2).join(" | "));
+      } finally { await ctx.close(); }
+    }
+  } finally { state.emptyList = false; state.models = false; state.longModel = false; }
+
   for (const v of [{ name: "320x420-125", w: 320, h: 420, big: true }, { name: "568x320-125", w: 568, h: 320, big: true }]) {
     state.emptyList = false; state.models = true; state.longModel = false; state.budgetReached = true; state.templates = [];
     const { ctx, page, consoleErrors } = await openPage(browser, { viewport: { width: v.w, height: v.h }, deviceScaleFactor: 1, isMobile: true, hasTouch: true });

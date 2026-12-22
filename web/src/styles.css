@@ -518,7 +518,7 @@ p.label { font: 400 0.875rem/1.25rem var(--font-ui); color: var(--ink-2); font-v
 .composer-bar .model-picker > summary { min-height: var(--ctl-md); padding: 0.25rem 0.625rem; border: 1px solid var(--hair); background: var(--canvas); border-radius: var(--r-sm); font-family: var(--font-ui); font-size: var(--fs-small); font-weight: 500; line-height: 1.25; color: var(--ink); max-inline-size: min(19rem, 100%); white-space: normal; overflow-wrap: anywhere; }
 .composer-bar .model-picker > summary:hover { background: var(--rail); border-color: color-mix(in srgb, var(--ink) 25%, var(--hair)); }
 .composer-bar .model-picker > summary .model-prefix { flex: none; white-space: nowrap; overflow-wrap: normal; }
-.composer-bar .model-picker > summary .model-choice { min-width: 0; overflow-wrap: anywhere; }
+.composer-bar .model-picker > summary .model-choice { min-width: 0; overflow-wrap: anywhere; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .composer-bar .model-picker > summary .model-default-short { display: none; }
 @container (max-width: 512px) {
   .composer-bar .model-picker > summary .model-default-short { display: inline; }
@@ -533,7 +533,6 @@ p.label { font: 400 0.875rem/1.25rem var(--font-ui); color: var(--ink-2); font-v
   .composer:has([data-intent]) .model-picker > summary .model-prefix { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; }
   .composer:has([data-intent]) .model-picker > summary .model-default-short { display: inline; }
   .composer:has([data-intent]) .model-picker > summary .model-default-full { display: none; }
-  .composer:has([data-intent]) .model-picker > summary .model-choice { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 }
 .composer textarea { width: 100%; min-width: 0; font: inherit; font-size: var(--fs-body); line-height: 1.5; padding: 0.25rem 0.25rem; color: var(--ink); background: transparent; border: 0; border-radius: 0; resize: vertical; min-height: var(--ctl-md); max-height: 12rem; field-sizing: content; }
 @supports (field-sizing: content) { .composer textarea { resize: none; } }
