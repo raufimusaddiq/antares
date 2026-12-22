@@ -16,8 +16,9 @@ func DefaultLimits() Limits { return quota.DefaultLimits() }
 const maxLimitAccounts = 10000
 
 type accountLimit struct {
-	start                                                        time.Time
-	runs, messages, uploads, artifacts, history, drafts, streams int
+	start                                                                         time.Time
+	runs, messages, uploads, artifacts, history, drafts, streams, images, queries int
+	fetches                                                                       int
 }
 
 // shortcut: counters reset on restart; use shared state before adding replicas.
@@ -38,6 +39,14 @@ const (
 	mediaRead        = "GET /api/media"
 	historyRead      = "GET /api/chats/{chatId}/messages"
 	artifactPreview  = "GET /api/chats/{chatId}/messages/{seq}/artifacts/{n}/preview"
+	replyImage       = "GET /api/reply-image"
+	replyQuery       = "POST /api/reply-query"
+)
+
+const (
+	replyImagesPerMinute  = 120
+	replyQueriesPerMinute = 20
+	replyFetchesAtOnce    = 4
 )
 
 // draftWrite is the shared bucket of the composer-draft and personal-template writes.
@@ -73,7 +82,7 @@ func (a *Auth) limit(route string, next http.Handler) http.Handler {
 		route = "POST /api/chats/{chatId}/messages" // a check is a run: it draws from the same per-minute allowance
 	}
 	switch route {
-	case "POST /api/chats/{chatId}/messages", "POST /api/assets", "GET /api/runs/{runId}/events", artifactDownload, artifactPreview, assetRead, mediaRead, historyRead:
+	case "POST /api/chats/{chatId}/messages", "POST /api/assets", "GET /api/runs/{runId}/events", artifactDownload, artifactPreview, assetRead, mediaRead, historyRead, replyImage, replyQuery:
 	default:
 		if !draftWrites[route] {
 			return next
@@ -99,7 +108,7 @@ func (l *requestLimits) acquire(id, route string, now time.Time) (int, func()) {
 	defer l.mu.Unlock()
 	if !now.Before(l.sweepAt) {
 		for id, b := range l.accounts {
-			if b.streams == 0 && !now.Before(b.start.Add(time.Minute)) {
+			if b.streams == 0 && b.fetches == 0 && !now.Before(b.start.Add(time.Minute)) {
 				delete(l.accounts, id)
 			}
 		}
@@ -114,7 +123,7 @@ func (l *requestLimits) acquire(id, route string, now time.Time) (int, func()) {
 		l.accounts[id] = b
 	}
 	if !now.Before(b.start.Add(time.Minute)) {
-		b.start, b.runs, b.messages, b.uploads, b.artifacts, b.history, b.drafts = now, 0, 0, 0, 0, 0, 0
+		b.start, b.runs, b.messages, b.uploads, b.artifacts, b.history, b.drafts, b.images, b.queries = now, 0, 0, 0, 0, 0, 0, 0, 0
 	}
 	retry := int((b.start.Add(time.Minute).Sub(now) + time.Second - 1) / time.Second)
 	switch route {
@@ -155,6 +164,26 @@ func (l *requestLimits) acquire(id, route string, now time.Time) (int, func()) {
 		}
 		b.streams++
 		return 0, func() { l.mu.Lock(); b.streams--; l.mu.Unlock() }
+	case replyImage:
+		if b.images >= replyImagesPerMinute {
+			return retry, nil
+		}
+		if b.fetches >= replyFetchesAtOnce {
+			return -1, nil
+		}
+		b.images++
+		b.fetches++
+		return 0, func() { l.mu.Lock(); b.fetches--; l.mu.Unlock() }
+	case replyQuery:
+		if b.queries >= replyQueriesPerMinute {
+			return retry, nil
+		}
+		if b.fetches >= replyFetchesAtOnce {
+			return -1, nil
+		}
+		b.queries++
+		b.fetches++
+		return 0, func() { l.mu.Lock(); b.fetches--; l.mu.Unlock() }
 	}
 	return 0, nil
 }

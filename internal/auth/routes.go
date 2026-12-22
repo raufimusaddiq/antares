@@ -116,6 +116,14 @@ var PushRoutes = []Route{
 	{"PUT", "/api/me/notifications"},
 }
 
+// ReplyRoutes are the Visualize reply helpers: a same-origin image proxy and a read-only
+// public-JSON query. Both are behind the Active guard and per-user limits; the POST also
+// has the same-origin CSRF check. Nothing else may be added without the same review.
+var ReplyRoutes = []Route{
+	{"GET", "/api/reply-image"},
+	{"POST", "/api/reply-query"},
+}
+
 // BlogRoutes are the author's blog routes (specs/001-blog-cms-openui-publish/contracts/http-api.md): the same Active
 // guard and same-origin check as the others, and each handler acts on the caller's own posts only. A route whose handler
 // the blog does not provide is not mounted at all.
@@ -236,6 +244,15 @@ func (a *Auth) Register(mux *http.ServeMux) {
 		for _, rt := range PushRoutes {
 			if h, ok := pushHandlers[rt.Method+" "+rt.Path]; ok {
 				mux.Handle(rt.Method+" "+rt.Path, a.Active(a.csrf(rt.Method, h)))
+			}
+		}
+	}
+	if a.reply != nil {
+		replyHandlers := a.reply.Handlers()
+		for _, rt := range ReplyRoutes {
+			if h, ok := replyHandlers[rt.Method+" "+rt.Path]; ok {
+				key := rt.Method + " " + rt.Path
+				mux.Handle(key, a.Active(a.csrf(rt.Method, a.limit(key, h))))
 			}
 		}
 	}
