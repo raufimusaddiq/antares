@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { render, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import RichBlock from "./Block";
-import { ReplyContext } from "./reply";
+import { ReplyContext, toolResultTexts, trustedAddresses } from "./reply";
 import { check, recover } from "./validate";
 
 beforeAll(() => {
@@ -149,6 +149,129 @@ describe("real qwen4 audit replies", () => {
     await waitFor(() => expect(container.textContent).toContain("Bandung"));
     expect(container.querySelector(".ou-note")).toBeNull();
     expect(container.textContent).toContain("Weather forecast");
+  });
+
+  const qwen65 = String.raw`root = Card([head, photo, avail, price])
+head = CardHeader("Table lamp", "Photo + live stock")
+photo = ImageBlock(imgUrl, "Lamp")
+imgUrl = "https://photos.example.com/lamp.png"
+avail = Callout(variant, statusTitle, statusDesc)
+stock = Query("public_json", {url: stockUrl}, null)
+stockUrl = "https://api.example.com/stock.json"
+variant = stock.inStock == null ? "neutral" : (stock.inStock ? "success" : "danger")
+statusTitle = stock.inStock == null ? "" : (stock.inStock ? "In stock" : "Out of stock")
+statusDesc = stock.inStock == null ? "" : (stock.inStock ? "Available now" : "Unavailable")
+price = TextContent(priceText, "large-heavy")
+priceText = stock.price == null ? "" : "Price: " + stock.currency + " " + stock.price`;
+
+  it("qwen4 n=65 inlines a named literal url, renders its photo and dashes until live data", async () => {
+    const got = recover(qwen65);
+    expect(got.ok).toBe(true);
+    expect(got.outcome).toBe("recovered");
+    expect(got.verdict).toEqual({ ok: true });
+    expect(got.program).toContain('stock = Query("public_json", {url: "https://api.example.com/stock.json"}, null)');
+    expect(got.program).not.toContain("stockUrl");
+    expect(check(got.program)).toEqual({ ok: true });
+    let resolve!: (r: Response) => void;
+    const fetchMock = vi.fn(() => new Promise<Response>((r) => (resolve = r)));
+    vi.stubGlobal("fetch", fetchMock);
+    const photo = "https://photos.example.com/lamp.png";
+    const { container } = render(
+      <ReplyContext.Provider
+        value={{
+          reply: null,
+          trusted: trustedAddresses(
+            [{ role: "user", text: "Show stock from https://api.example.com/stock.json" }],
+            toolResultTexts([{ state: "done", summary: "Photo: " + photo }]),
+          ),
+          live: true,
+        }}
+      >
+        <RichBlock source={qwen65} />
+      </ReplyContext.Provider>,
+    );
+    expect(container.querySelector("img")?.getAttribute("src")).toBe(`/api/reply-image?url=${encodeURIComponent(photo)}`);
+    expect(container.textContent).toContain("Table lamp");
+    expect(container.textContent).toContain("—");
+    expect(container.textContent).not.toContain("In stock");
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    resolve(json(200, { data: { inStock: true, price: 12.5, currency: "USD" }, fetchedAt: "2026-12-22T10:00:00Z" }));
+    await waitFor(() => expect(container.textContent).toContain("In stock"));
+    expect(container.textContent).toContain("Available now");
+    expect(container.textContent).toContain("Price: USD 12.5");
+  });
+
+  it("qwen4 n=65 trust sees the inlined address only from the user or a finished tool result", async () => {
+    const url = "https://api.example.com/stock.json";
+    const fetchMock = vi.fn(async () =>
+      json(200, { data: { inStock: true, price: 7, currency: "EUR" }, fetchedAt: "2026-12-22T10:00:00Z" }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const blocked = render(
+      <ReplyContext.Provider
+        value={{
+          reply: null,
+          trusted: trustedAddresses(
+            [{ role: "assistant", text: "Data: " + url }],
+            toolResultTexts([{ state: "failed", summary: url }, { state: "running", summary: url }]),
+          ),
+          live: true,
+        }}
+      >
+        <RichBlock source={qwen65} />
+      </ReplyContext.Provider>,
+    );
+    expect(fetchMock).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Load data" }));
+    await waitFor(() => expect(blocked.container.textContent).toContain("In stock"));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    blocked.unmount();
+
+    const fromUser = render(
+      <ReplyContext.Provider
+        value={{
+          reply: null,
+          trusted: trustedAddresses([{ role: "user", text: "Use " + url }], []),
+          live: true,
+        }}
+      >
+        <RichBlock source={qwen65} />
+      </ReplyContext.Provider>,
+    );
+    await waitFor(() => expect(fromUser.container.textContent).toContain("In stock"));
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    fromUser.unmount();
+
+    const fromTool = render(
+      <ReplyContext.Provider
+        value={{
+          reply: null,
+          trusted: trustedAddresses([], toolResultTexts([{ state: "done", summary: url }])),
+          live: true,
+        }}
+      >
+        <RichBlock source={qwen65} />
+      </ReplyContext.Provider>,
+    );
+    await waitFor(() => expect(fromTool.container.textContent).toContain("In stock"));
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it("qwen4 n=65 keeps dynamic, http and private urls refused", () => {
+    const program = (defs: string, expr: string) =>
+      `root = Card([t])\n${defs}\nq = Query("public_json", {url: ${expr}}, null)\nt = TextContent("x")`;
+    const bad = [
+      program('stockUrl = "https://api.example.com/" + "stock.json"', "stockUrl"),
+      program('stockUrl = "https://api.example.com/stock.json"', "$stockUrl"),
+      program('$stockUrl = "https://api.example.com/stock.json"', "$stockUrl"),
+      program('stockUrl = "http://api.example.com/stock.json"', "stockUrl"),
+      program('stockUrl = "https://10.0.0.5/stock.json"', "stockUrl"),
+      program('stockUrl = "https://localhost/stock.json"', "stockUrl"),
+    ];
+    for (const source of bad) {
+      expect(recover(source).ok, source).toBe(false);
+      expect(check(source).ok, source).toBe(false);
+    }
   });
 
   it("qwen4 n=62 only replaces undeclared, non-binding names and never string literals", () => {

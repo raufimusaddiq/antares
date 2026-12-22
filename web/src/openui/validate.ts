@@ -243,6 +243,60 @@ function queryProblem(statements: readonly any[], partial: boolean): string | nu
   return null;
 }
 
+const PLAIN_LITERAL = /^(?:"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*')$/;
+
+/** A plain quoted string literal and nothing else (no concatenation, reference or call). */
+function plainStringLiteral(text: string): string | null {
+  const t = text.trim();
+  return PLAIN_LITERAL.test(t) ? stringLiteral(t) : null;
+}
+
+/** Inline a Query url that names one top-level plain string literal statement; anything dynamic is left as written. */
+function inlineQueryUrlLiterals(source: string): string {
+  const defs = new Map<string, { text: string; count: number }>();
+  for (const s of topStatements(source)) {
+    const prev = defs.get(s.name);
+    defs.set(s.name, { text: s.text, count: (prev?.count ?? 0) + 1 });
+  }
+  const edits: Array<{ start: number; end: number; text: string }> = [];
+  const inlined = new Set<string>();
+  for (const call of findCalls(source, new Set(["Query"]))) {
+    const args = splitTop(source, call.open + 1, call.end);
+    if (args.length < 2) continue;
+    const obj = args[1]!;
+    if (!obj.text.startsWith("{") || matchBracket(source, obj.start) + 1 !== obj.end) continue;
+    for (const seg of splitTop(source, obj.start + 1, obj.end - 1)) {
+      if (!/^(?:"url"|'url'|url)\s*:/.test(source.slice(seg.start, seg.end))) continue;
+      const rest = source.slice(seg.start, seg.end);
+      const colon = rest.indexOf(":");
+      let at = seg.start + colon + 1;
+      while (at < seg.end && /\s/.test(source[at]!)) at++;
+      const value = source.slice(at, seg.end).trim();
+      if (!/^[A-Za-z_]\w*$/.test(value)) continue;
+      const def = defs.get(value);
+      if (!def || def.count !== 1) continue;
+      const rhs = rhsOf(def.text);
+      if (plainStringLiteral(rhs) === null) continue;
+      edits.push({ start: at, end: seg.end, text: rhs.trim() });
+      inlined.add(value);
+    }
+  }
+  if (edits.length === 0) return source;
+  edits.sort((a, b) => b.start - a.start);
+  let out = source;
+  for (const e of edits) out = out.slice(0, e.start) + e.text + out.slice(e.end);
+  const removals: Array<{ start: number; end: number }> = [];
+  for (const name of inlined) {
+    const uses = blankedSource(out).match(new RegExp(`\\b${name}\\b`, "g"))?.length ?? 0;
+    if (uses !== 1) continue;
+    const st = topStatements(out).find((s) => s.name === name);
+    if (st) removals.push({ start: st.rawStart, end: st.lineEnd });
+  }
+  removals.sort((a, b) => b.start - a.start);
+  for (const rm of removals) out = out.slice(0, rm.start) + out.slice(rm.end);
+  return out;
+}
+
 /** The source-level part of "literal https url": a query argument cannot hide behind a named value. */
 function sourceQueryProblem(source: string): string | null {
   for (const call of findCalls(source, new Set(["Query"]))) {
@@ -1386,9 +1440,22 @@ function recoverUncached(input: string, lib: GateLibrary = openuiChatLibrary): R
       path: e.path,
       statementId: e.statementId,
     }));
-  const inputBefore = parse(input);
-  const inputVerdict = check(input, false, lib);
+  let inputBefore = parse(input);
+  let inputVerdict = check(input, false, lib);
   const inputDiagnostics = diagnosticsOf(inputBefore);
+  let literalized = false;
+  if (!inputVerdict.ok) {
+    const inlined = inlineQueryUrlLiterals(input);
+    if (inlined !== input) {
+      const inlinedVerdict = check(inlined, false, lib);
+      if (inlinedVerdict.ok) {
+        input = inlined;
+        inputBefore = parse(input);
+        inputVerdict = inlinedVerdict;
+        literalized = true;
+      }
+    }
+  }
   const inputRecoverable =
     inputVerdict.ok ||
     /^invalid: (missing-required|null-required)$/.test(inputVerdict.reason) ||
@@ -1401,7 +1468,7 @@ function recoverUncached(input: string, lib: GateLibrary = openuiChatLibrary): R
       diagnostics: inputDiagnostics,
       outcome: "rejected",
       verdict: inputVerdict,
-      reason: inputVerdict.reason,
+      reason: inputVerdict.ok ? "no readable content" : inputVerdict.reason,
       fallback: "",
     };
   }
@@ -1423,7 +1490,7 @@ function recoverUncached(input: string, lib: GateLibrary = openuiChatLibrary): R
       program: input,
       root: inputBefore.root,
       diagnostics: inputDiagnostics,
-      outcome: "clean",
+      outcome: literalized ? "recovered" : "clean",
       verdict: inputVerdict,
       fallback: collectVisible(inputBefore?.root).join("\n"),
     };
@@ -1469,7 +1536,7 @@ function recoverUncached(input: string, lib: GateLibrary = openuiChatLibrary): R
       program: original,
       root: before.root,
       diagnostics,
-      outcome: "clean",
+      outcome: literalized ? "recovered" : "clean",
       verdict: beforeVerdict,
       fallback: fastContent.join("\n"),
     };
@@ -1554,7 +1621,7 @@ function recoverUncached(input: string, lib: GateLibrary = openuiChatLibrary): R
       fallback: "",
     };
   }
-  const outcome: RecoveryOutcome = reason ? "partial" : program !== original ? "recovered" : "clean";
+  const outcome: RecoveryOutcome = reason ? "partial" : program !== original || literalized ? "recovered" : "clean";
   return {
     ok: true,
     program,

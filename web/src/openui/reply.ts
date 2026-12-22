@@ -38,6 +38,18 @@ export function replyLive(v: ReplyContextValue): boolean {
   return typeof v === "function" ? true : v.live !== false;
 }
 
+/** A private, loopback, link-local or otherwise non-public literal host. */
+function privateHost(host: string): boolean {
+  const h = host.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
+  if (h === "localhost" || /\.(?:localhost|local|internal|lan|home|invalid)$/.test(h)) return true;
+  if (h.includes(":")) return h === "::" || h === "::1" || /^(?:f[cd]|fe[89ab])/.test(h) || /^::ffff:(?:127\.|10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)/.test(h);
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h);
+  if (!m) return false;
+  const a = Number(m[1]);
+  const b = Number(m[2]);
+  return a === 0 || a === 10 || a === 127 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127);
+}
+
 /** A canonical absolute https address outside this origin with no user name or password, or null. */
 export function canonicalHttps(raw: unknown): string | null {
   if (typeof raw !== "string" || raw.length > 2048) return null;
@@ -45,6 +57,7 @@ export function canonicalHttps(raw: unknown): string | null {
     const u = new URL(raw.trim());
     if (u.protocol !== "https:") return null;
     if (u.username || u.password) return null;
+    if (privateHost(u.hostname)) return null;
     if (typeof window !== "undefined" && u.origin === window.location.origin) return null;
     return u.href;
   } catch {
