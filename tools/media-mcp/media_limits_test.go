@@ -23,7 +23,16 @@ func newHarnessWithOptions(t *testing.T, upstream http.Handler, opts KenariOptio
 	if err != nil {
 		t.Fatalf("NewStore: %v", err)
 	}
-	up := httptest.NewServer(upstream)
+	// Every video needs a readable model list; a test that has nothing to say about it gets one without its model.
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if mux, ok := upstream.(*http.ServeMux); ok && r.URL.Path == "/models" {
+			if _, pattern := mux.Handler(r); pattern == "" {
+				_, _ = w.Write([]byte(`{"data":[{"id":"another-model"}]}`))
+				return
+			}
+		}
+		upstream.ServeHTTP(w, r)
+	}))
 	t.Cleanup(up.Close)
 	if opts.PollInterval <= 0 {
 		opts.PollInterval = 2 * time.Millisecond

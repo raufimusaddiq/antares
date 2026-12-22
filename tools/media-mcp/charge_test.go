@@ -1,6 +1,7 @@
 package main
 
 import (
+	"io"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -122,5 +123,53 @@ func TestSpendLimitStopsTheJobBeforeTheProvider(t *testing.T) {
 	text, isErr, _ = callTool(t, h.ts.URL, tok, "video_generate", args)
 	if !isErr || !strings.Contains(text, "Rp 5.000") || posts.Load() != before {
 		t.Fatalf("second video: err=%v posts=%d->%d %q", isErr, before, posts.Load(), text)
+	}
+}
+
+// A video whose cost cannot be worked out is never sent: not when the price list cannot be read, and not when the list
+// has a price but no length for the clip. A length the caller gives is then used and priced.
+func TestVideoWithUnknownCostIsNotStarted(t *testing.T) {
+	t.Setenv("MEDIA_MCP_DAILY_IDR", "5000")
+	var posts atomic.Int32
+	var lastBody atomic.Value
+	list := func(w http.ResponseWriter) {}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /models", func(w http.ResponseWriter, r *http.Request) { list(w) })
+	mux.HandleFunc("POST /videos/generations", func(w http.ResponseWriter, r *http.Request) {
+		posts.Add(1)
+		raw, _ := io.ReadAll(r.Body)
+		lastBody.Store(string(raw))
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": map[string]any{"message": "stop here"}})
+	})
+	tok, err := MintTenantToken(testTokenSecret, alice)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const noLengths = `{"data":[{"id":"veo-3.1-lite","video_resolutions":["720p"],"pricing_lines":[{"billable":"output_video","endpoint":"videos","micro_idr":500000000,"unit":"second","variant":"720p"}]}]}`
+	for _, c := range []struct {
+		name  string
+		list  func(http.ResponseWriter)
+		args  map[string]any
+		want  string
+		posts int32
+	}{
+		{"list unreadable", func(w http.ResponseWriter) { w.WriteHeader(http.StatusBadGateway) }, map[string]any{"prompt": "a cat"}, "prices can't be read", 0},
+		{"no length anywhere", func(w http.ResponseWriter) { _, _ = w.Write([]byte(noLengths)) }, map[string]any{"prompt": "a cat"}, "can't be worked out", 0},
+		{"over the limit by the given length", func(w http.ResponseWriter) { _, _ = w.Write([]byte(noLengths)) }, map[string]any{"prompt": "a cat", "duration": 12}, "Rp 5.000", 0},
+		{"given length is used", func(w http.ResponseWriter) { _, _ = w.Write([]byte(noLengths)) }, map[string]any{"prompt": "a cat", "duration": 6}, "", 1},
+	} {
+		posts.Store(0)
+		list = c.list
+		h := newHarnessWithOptions(t, mux, KenariOptions{})
+		text, isErr, _ := callTool(t, h.ts.URL, tok, "video_generate", c.args)
+		if !isErr || !strings.Contains(text, c.want) || posts.Load() != c.posts {
+			t.Errorf("%s: err=%v posts=%d %q", c.name, isErr, posts.Load(), text)
+		}
+		if u := spent(t, h.store, alice); u.Videos != 0 || u.SpentMicroIDR != 0 {
+			t.Errorf("%s: counted %+v", c.name, u)
+		}
+	}
+	if b, _ := lastBody.Load().(string); !strings.Contains(b, `"duration":6`) {
+		t.Errorf("body = %s", b)
 	}
 }
