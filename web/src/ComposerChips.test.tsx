@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 const api = vi.hoisted(() => ({ listChats: vi.fn(), getMessages: vi.fn(), createChat: vi.fn(), sendMessage: vi.fn(), getCapabilities: vi.fn(), getChatModel: vi.fn(), getModels: vi.fn(), getUsage: vi.fn(), putChatModel: vi.fn() }));
 vi.mock("./chatApi", async (orig) => ({ ...(await orig<typeof import("./chatApi")>()), ...api }));
@@ -56,6 +56,28 @@ describe("model and usage beside the composer (#164)", () => {
     expect(toggle.closest("form.composer")).toBeTruthy();
     fireEvent.click(toggle);
     expect(drawer.classList.contains("open")).toBe(true);
+  });
+
+  it("moves focus into Options on manual open and returns to Options on Escape", async () => {
+    render(<Chat email="a@example.test" onSignOut={() => {}} />);
+    fireEvent.click(await screen.findByRole("link", { name: "Talk" }));
+    const toggle = await screen.findByRole("button", { name: "Options" });
+    const drawer = document.getElementById("chat-extras")!;
+    fireEvent.click(toggle);
+    expect(drawer.classList.contains("open")).toBe(true);
+    expect(drawer.contains(document.activeElement)).toBe(true);
+    expect(document.activeElement).not.toBe(toggle);
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    expect(drawer.classList.contains("open")).toBe(false);
+    expect(document.activeElement).toBe(toggle);
+  });
+
+  it("opens Options for a reached limit without stealing focus", async () => {
+    api.getUsage.mockResolvedValue(ok({ ...usage, budget: { limit: 10000, used: 20000, enforced: true, reached: true, basis: "" } }));
+    render(<Chat email="a@example.test" onSignOut={() => {}} />);
+    fireEvent.click(await screen.findByRole("link", { name: "Talk" }));
+    await waitFor(() => expect(document.getElementById("chat-extras")!.classList.contains("open")).toBe(true));
+    expect(document.getElementById("chat-extras")!.contains(document.activeElement)).toBe(false);
   });
 
   it("lets the user pick a model before creating a chat and saves it on first message", async () => {

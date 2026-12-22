@@ -39,12 +39,12 @@ describe("shell markup", () => {
 
   it("shows the starting card as real markup, with the decorative tag hidden from assistive technology", async () => {
     render(<Chat email="a@example.test" onSignOut={() => {}} />);
-    await screen.findByText("Start a conversation below.");
+    await screen.findByText("What can I help you with?");
     const pane = document.querySelector("main.pane")!;
     expect(pane.classList.contains("empty")).toBe(true);
     const hero = pane.querySelector(".hero")!;
     expect(hero.querySelector(".hero-tag")?.getAttribute("aria-hidden")).toBe("true");
-    expect(hero.querySelector("p.hero-text")?.textContent).toBe("Start a conversation below.");
+    expect(hero.querySelector("p.hero-text")).toBeNull();
   });
 
   it("keeps every icon decorative: the buttons are named by their text", async () => {

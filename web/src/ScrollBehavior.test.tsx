@@ -68,6 +68,31 @@ it("holds the reader's position when the viewport shrinks while scrolled up", ()
   expect(screen.getByRole("button", { name: "Jump to latest" })).toBeTruthy();
 });
 
+it("stops auto-follow on an upward scroll inside the 24px tolerance and shows Jump only past it", () => {
+  const { rerender } = render(<VirtualList {...props} footer="First" />);
+  const feed = screen.getByRole("feed");
+  feed.scrollTop = 790;
+  fireEvent.scroll(feed);
+  height = 1210;
+  rerender(<VirtualList {...props} footer="More" />);
+  expect(feed.scrollTop).toBe(790);
+  expect(screen.queryByRole("button", { name: "Jump to latest" })).toBeNull();
+  height = 1230;
+  rerender(<VirtualList {...props} footer="Even more" />);
+  expect(feed.scrollTop).toBe(790);
+  expect(screen.getByRole("button", { name: "Jump to latest" })).toBeTruthy();
+});
+
+it("stops auto-follow when the reader moved up before the scroll event and content grows", () => {
+  const { rerender } = render(<VirtualList {...props} footer="First" />);
+  const feed = screen.getByRole("feed");
+  feed.scrollTop = 790;
+  height = 1210;
+  rerender(<VirtualList {...props} footer="More" />);
+  expect(feed.scrollTop).toBe(790);
+  expect(screen.queryByRole("button", { name: "Jump to latest" })).toBeNull();
+});
+
 it("lets the reader scroll up from the bottom without snapping back", () => {
   render(<VirtualList {...props} footer="Done" />);
   const feed = screen.getByRole("feed");

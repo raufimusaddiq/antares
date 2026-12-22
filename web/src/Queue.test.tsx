@@ -88,6 +88,7 @@ describe("queue a message behind a running reply (#110)", () => {
     await waitFor(() => expect(box().value).toBe(""));
     expect(within(await panel()).getByText("and then this")).toBeTruthy();
     expect(within(await panel()).getByRole("listitem", { name: "Queued message 1 of 1" })).toBeTruthy();
+    expect((await panel()).closest(".log")).toBeTruthy();
     expect(api.sendMessage).not.toHaveBeenCalled();
     expect(api.steerRun).not.toHaveBeenCalled();
     // Send next waits for the reply to end.
@@ -170,6 +171,46 @@ describe("the queue panel", () => {
     fireEvent.click(within(within(await panel()).getByRole("listitem", { name: "Queued message 1 of 2" })).getByRole("button", { name: "Remove" }));
     await waitFor(() => expect(api.removeQueued).toHaveBeenCalledWith("c1", "q1"));
     expect(await within(await panel()).findByRole("listitem", { name: "Queued message 1 of 1" })).toBeTruthy();
+  });
+
+  it("renders an initial queue read failure with a working retry", async () => {
+    api.getQueue.mockResolvedValueOnce(fail("NETWORK", 0)).mockResolvedValue(ok(queued(["waiting"])));
+    await mount(chat());
+    const panel = await screen.findByRole("region", { name: "Queued messages" });
+    expect(within(panel).getByRole("alert").textContent).toMatch(/could not be read/);
+    fireEvent.click(within(panel).getByRole("button", { name: "Retry" }));
+    expect(await within(await screen.findByRole("region", { name: "Queued messages" })).findByText("waiting")).toBeTruthy();
+  });
+
+  it("keeps a refused edit, its text, focus and alert through the queue reload", async () => {
+    api.getQueue.mockResolvedValue(ok(queued(["first"], "USER")));
+    await mount(chat());
+    const item = await within(await panel()).findByRole("listitem", { name: "Queued message 1 of 1" });
+    fireEvent.click(within(item).getByRole("button", { name: "Edit" }));
+    const textarea = within(item).getByRole("textbox");
+    fireEvent.change(textarea, { target: { value: "first, revised" } });
+    api.editQueued.mockResolvedValue(fail("QUEUE_FULL", 409));
+    fireEvent.click(within(item).getByRole("button", { name: "Save" }));
+    expect(await within(item).findByRole("alert")).toBeTruthy();
+    expect((within(item).getByRole("textbox") as HTMLTextAreaElement).value).toBe("first, revised");
+    expect(document.activeElement).toBe(within(item).getByRole("textbox"));
+    expect(within(item).getByRole("button", { name: "Save" })).toBeTruthy();
+  });
+
+  it("shows an unsaved edit for copying when the queued item disappeared, without a send button", async () => {
+    api.getQueue.mockResolvedValue(ok(queued(["first"], "USER")));
+    await mount(chat());
+    const item = await within(await panel()).findByRole("listitem", { name: "Queued message 1 of 1" });
+    fireEvent.click(within(item).getByRole("button", { name: "Edit" }));
+    fireEvent.change(within(item).getByRole("textbox"), { target: { value: "unsaved revision" } });
+    api.editQueued.mockResolvedValue(fail("NOT_FOUND", 404));
+    api.getQueue.mockResolvedValue(ok(queued([])));
+    fireEvent.click(within(item).getByRole("button", { name: "Save" }));
+    const recovered = await screen.findByRole("textbox", { name: "Unsaved edit" });
+    expect((recovered as HTMLTextAreaElement).value).toBe("unsaved revision");
+    expect((recovered as HTMLTextAreaElement).readOnly).toBe(true);
+    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+    expect(api.sendMessage).not.toHaveBeenCalled();
   });
 
   it("names every pause reason in words, and an unknown one through the error vocabulary", () => {

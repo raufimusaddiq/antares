@@ -45,7 +45,7 @@ describe("Recorder", () => {
     await act(async () => fireEvent.click(screen.getByText("Record")));
     act(() => void vi.advanceTimersByTime(3000));
     expect(screen.getByRole("timer").textContent).toContain("0:03");
-    fireEvent.click(screen.getByText("Stop"));
+    fireEvent.click(screen.getByText("Stop recording"));
     expect(screen.getByLabelText("Your recording").getAttribute("src")).toBe("blob:take");
     expect(stopTrack).toHaveBeenCalled();
     fireEvent.click(screen.getByText("Discard"));
@@ -125,7 +125,7 @@ describe("Recorder", () => {
 
   it("states that recordings are not transcribed rather than offering it", () => {
     render(<Recorder />);
-    expect(screen.getByText(/Recordings are not transcribed/)).toBeTruthy();
+    expect(screen.getByText(/Record stays on this device\. Dictate adds text\./)).toBeTruthy();
     expect(screen.queryByRole("button", { name: /transcri/i })).toBeNull();
   });
 });

@@ -207,11 +207,16 @@ describe("transcript and composer markup", () => {
 
   it("shows a failed run with its partial text, a notice and a retry, not as a completed answer", () => {
     const run = play([ev("assistant.delta", { text: "half an ans" }), ev("run.failed", { code: "", status: "FAILED" })]);
-    const html = renderToStaticMarkup(<Transcript {...props} turns={[]} pending={null} run={run} />);
+    const turns = [{ seq: 0, role: "user" as const, text: "question" }];
+    const html = renderToStaticMarkup(<Transcript {...props} turns={turns} pending={null} run={run} />);
     expect(html).toContain("Partial response");
     expect(html).toContain("did not finish");
-    expect(html).toContain("Try again");
+    expect(html).toContain("Resend message");
     expect(html).not.toContain(">Cancel<");
+    const noTurn = renderToStaticMarkup(<Transcript {...props} turns={[]} pending={null} run={run} />);
+    expect(noTurn).not.toContain("Resend message");
+    expect(noTurn).not.toContain("Return to draft");
+    expect(noTurn).not.toContain("Try again");
   });
 
   it("offers Cancel while streaming and Reconnect when disconnected", () => {

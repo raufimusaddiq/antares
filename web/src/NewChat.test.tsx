@@ -13,6 +13,7 @@ const api = vi.hoisted(() => ({
   getRun: vi.fn(),
   cancelRun: vi.fn(),
   getRunPrompts: vi.fn(),
+  getQueue: vi.fn(),
 }));
 const drafts = vi.hoisted(() => ({ listOwnTemplates: vi.fn() }));
 
@@ -56,6 +57,7 @@ beforeEach(() => {
   api.getMessages.mockResolvedValue(page());
   api.getRun.mockResolvedValue({ ok: false, code: "NOT_FOUND" });
   api.getRunPrompts.mockResolvedValue(ok([])); // unmocked, a live run's prompt list hits the real network and fails as a stray alert
+  api.getQueue.mockResolvedValue(ok({ items: [], paused: "", started: null }));
   drafts.listOwnTemplates.mockResolvedValue([]);
 });
 afterEach(() => {
@@ -79,7 +81,7 @@ describe("New chat", () => {
     expect(api.createChat).not.toHaveBeenCalled();
     expect(sidebarItems()).toEqual(["-"]); // the old chat is still there, nothing new is listed or selected
     expect(screen.queryByText("hi there")).toBeNull();
-    expect(screen.getByText("Start a conversation below.")).toBeTruthy();
+    expect(screen.queryByText("Start a conversation below.")).toBeNull();
     expect(document.activeElement?.id).toBe("composer-input");
 
     fireEvent.change(document.getElementById("composer-input")!, { target: { value: "first" } });
@@ -162,7 +164,7 @@ describe("New chat", () => {
     fireEvent.submit(document.querySelector("form.composer")!);
     await waitFor(() => expect(api.deleteChat).toHaveBeenCalledWith("c2"));
     await waitFor(() => expect(sidebarItems()).toEqual(["-"]));
-    expect(screen.getByText("Start a conversation below.")).toBeTruthy();
+    expect(screen.queryByText("Start a conversation below.")).toBeNull();
     expect((document.getElementById("composer-input") as HTMLTextAreaElement).value).toBe("first");
     expect(screen.getByRole("alert").textContent).toBe(describeCode("BUDGET_REACHED"));
 
@@ -231,7 +233,8 @@ describe("SSE refusals", () => {
     act(() => source.onerror?.());
     expect(await screen.findByText("Live updates disconnected. The run is still active. Reconnect to resume updates.")).toBeTruthy();
     expect(api.getRun).toHaveBeenCalledWith("r1");
-    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Resend message" })).toBeNull();
+    expect(document.querySelector(".chat-topbar-status")?.textContent).toBe("Live updates disconnected");
     expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
     expect(api.cancelRun).not.toHaveBeenCalled();
     expect(api.sendMessage).not.toHaveBeenCalled();
@@ -241,13 +244,15 @@ describe("SSE refusals", () => {
   });
 
   it("still reports a confirmed run failure after a stream refusal", async () => {
+    api.getMessages.mockResolvedValue(page(["first question"]));
     api.getRun.mockResolvedValue(ok({ runId: "r1", status: "FAILED" }));
     await mount([chat("c1", { title: "Busy", activeRunId: "r1" })]);
     await waitFor(() => expect(FakeSource.all).toHaveLength(1));
     FakeSource.all[0].readyState = FakeSource.CLOSED;
     act(() => FakeSource.all[0].onerror?.());
     expect(await screen.findByText("This response did not finish: the assistant reported an error.")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Resend message" })).toBeTruthy();
+    expect(document.querySelector(".chat-topbar-status")?.textContent).toBe("Reply failed");
     expect(screen.queryByRole("button", { name: "Reconnect" })).toBeNull();
   });
 });

@@ -36,9 +36,9 @@ afterEach(() => {
 });
 
 describe("edit and regenerate have a working alternative (#166)", () => {
-  it("Ask again writes the question the newest answer replied to into the composer, and sends nothing", async () => {
+  it("Reuse question writes the question the newest answer replied to into the composer, and sends nothing", async () => {
     render(<Chat email="a@example.test" onSignOut={() => {}} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Ask again" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Reuse question" }));
     expect(box().value).toBe("what about Tuesday?");
     expect(document.activeElement).toBe(box());
     expect(api.sendMessage).not.toHaveBeenCalled();

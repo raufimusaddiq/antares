@@ -104,6 +104,24 @@ function runReducer(state: LiveRun | null, a: Action): LiveRun | null {
   }
 }
 
+/** The top bar says what the run is doing; only an idle (or completed) chat is Ready. */
+function topbarStatus(run: LiveRun | null): string {
+  if (!run || run.phase === "completed") return "Ready";
+  switch (run.phase) {
+    case "streaming":
+      return "Replying";
+    case "reconnecting":
+      return "Reconnecting";
+    case "disconnected":
+    case "detached":
+      return "Live updates disconnected";
+    case "failed":
+      return "Reply failed";
+    case "cancelled":
+      return "Reply cancelled";
+  }
+}
+
 /** The read of the next older page of a conversation. */
 type OlderPage = { kind: "idle" } | { kind: "loading" } | { kind: "failed"; message: string };
 
@@ -120,7 +138,7 @@ interface Pending {
 
 // ---- presentational pieces (no hooks: rendered to static markup in tests) -----
 
-export function RunView({ run, onCancel, onRetry, onReconnect }: { run: LiveRun; onCancel: () => void; onRetry: () => void; onReconnect: () => void }) {
+export function RunView({ run, onCancel, onRetry, onReconnect, retryLabel = "" }: { run: LiveRun; onCancel: () => void; onRetry: () => void; onReconnect: () => void; retryLabel?: string }) {
   const notice = runNotice(run);
   const live = run.phase === "streaming" || run.phase === "reconnecting";
   const disconnected = run.phase === "disconnected" || run.phase === "detached";
@@ -153,9 +171,9 @@ export function RunView({ run, onCancel, onRetry, onReconnect }: { run: LiveRun;
           {notice}
         </p>
       )}
-      {(run.phase === "failed" || run.phase === "cancelled") && (
+      {(run.phase === "failed" || run.phase === "cancelled") && retryLabel && (
         <button type="button" className="quiet" onClick={onRetry}>
-          Try again
+          {retryLabel}
         </button>
       )}
     </article>
@@ -302,6 +320,8 @@ export interface TranscriptProps {
   /** The capability answer the turn controls read; null shows them disabled as unknown. */
   /** Bumped when the run's stream reports a prompt opened or closed; the prompts themselves come from the server. */
   promptTick?: number;
+  /** The queue sits after the run inside this scrollable transcript, in its own order. */
+  queue?: ReactNode;
   /** Puts an earlier message's text into the composer as a new message (the alternative to edit and regenerate). */
   onReuse?: (text: string) => void;
   onCancel: () => void;
@@ -328,12 +348,14 @@ export function Transcript(props: TranscriptProps) {
   // An assistant turn with no text and no tool calls has nothing to say: one is left where a step produced nothing,
   // and rendering it put an empty "Assistant" article in the list (and a second heading in the accessibility tree).
   const turns = useMemo(() => props.turns.filter((t) => t.role !== "assistant" || t.text.trim() !== "" || t.tools), [props.turns]);
-  const { pending, run, hasMore = false, loadingMore = false, olderError = "", onLoadMore = never, focusSeq = null, focusNonce = 0, jumpSlot = null, chatId, onReuse } = props;
+  const { pending, run, hasMore = false, loadingMore = false, olderError = "", onLoadMore = never, focusSeq = null, focusNonce = 0, jumpSlot = null, chatId, onReuse, queue } = props;
   // Compact: the controls sit on the newest turn of each role only, not on every message.
   const lastUser = turns.reduce((n, t) => (t.role === "user" ? t.seq : n), -1);
   const lastAssistant = turns.reduce((n, t) => (t.role === "assistant" ? t.seq : n), -1);
-  // "Ask again" reuses the question the newest answer replied to: the newest user turn before it.
+  // "Reuse question" reuses the question the newest answer replied to: the newest user turn before it.
   const askedText = turns.reduce((q, t) => (t.role === "user" && t.seq < lastAssistant ? t.text : q), "");
+  const retry = planRetry(turns);
+  const retryLabel = retry.kind === "send" ? "Resend message" : retry.kind === "redraft" ? "Return to draft" : "";
   // The picture of an answer carries the question just before it (#250), when that question is loaded.
   const [image, setImage] = useState<{ question: string; answer: string; seq: number; turnRef?: string } | null>(null);
   // A reply made of several messages (tool steps, then the answer) gets one picture: of its last message with text.
@@ -372,7 +394,7 @@ export function Transcript(props: TranscriptProps) {
         {chatId && t.role === "assistant" && (
           <TurnControls
             copyText={t.text.trim() ? t.text : undefined}
-            reuse={t.seq === lastAssistant && onReuse && askedText ? { label: "Ask again", onClick: () => onReuse(askedText) } : undefined}
+            reuse={t.seq === lastAssistant && onReuse && askedText ? { label: "Reuse question", onClick: () => onReuse(askedText) } : undefined}
             onImage={answers.has(t.seq) ? () => setImage({ question: questionOf.get(t.seq) ?? "", answer: t.text, seq: t.seq, turnRef: t.ref }) : undefined}
             latest={t.seq === lastAssistant}
           />
@@ -417,7 +439,8 @@ export function Transcript(props: TranscriptProps) {
         </article>
       )}
       {run && !isTerminal(run.phase) && <RunPrompts runId={run.runId} tick={props.promptTick ?? 0} />}
-      {run && <RunView run={run} onCancel={props.onCancel} onRetry={props.onRetry} onReconnect={props.onReconnect} />}
+      {run && <RunView run={run} onCancel={props.onCancel} onRetry={props.onRetry} onReconnect={props.onReconnect} retryLabel={retryLabel} />}
+      {queue}
     </>
   );
   return (
@@ -852,6 +875,33 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
     restoreDialogFocus(target, appRef.current);
   }, [settings]);
   const [moreOpen, setMoreOpen] = useState(false);
+  const extrasRef = useRef<HTMLDivElement>(null);
+  const extrasToggleRef = useRef<HTMLButtonElement>(null);
+  const focusExtrasRef = useRef(false);
+  const toggleExtras = () => {
+    const next = !moreOpen;
+    focusExtrasRef.current = next;
+    setMoreOpen(next);
+  };
+  useEffect(() => {
+    if (!moreOpen || !focusExtrasRef.current) return;
+    focusExtrasRef.current = false;
+    const first = [...(extrasRef.current?.querySelectorAll<HTMLElement>('button:not(:disabled), a[href], summary, input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])') ?? [])].find(isVisible);
+    first?.focus();
+  }, [moreOpen]);
+  useEffect(() => {
+    if (!moreOpen) return;
+    const onEsc = (e: globalThis.KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      const target = e.target as Node | null;
+      if (!extrasRef.current?.contains(target) && target !== extrasToggleRef.current) return;
+      e.preventDefault();
+      setMoreOpen(false);
+      extrasToggleRef.current?.focus();
+    };
+    document.addEventListener("keydown", onEsc);
+    return () => document.removeEventListener("keydown", onEsc);
+  }, [moreOpen]);
   const [jumpSlot, setJumpSlot] = useState<HTMLElement | null>(null);
   useEffect(() => {
     if (!menuOpen) return;
@@ -1828,8 +1878,8 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
             <h1 className="chat-topbar-title">{currentTitle}</h1>
           </div>
           <div className="chat-topbar-actions">
-            <span className="chat-topbar-status" aria-hidden="true">
-              {run !== null && !isTerminal(run.phase) ? "Replying" : "Ready"}
+            <span className="chat-topbar-status" aria-hidden="true" data-phase={run?.phase ?? "idle"}>
+              {topbarStatus(run)}
             </span>
             <button
               type="button"
@@ -1860,7 +1910,6 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
               <AntaresMark size={24} />
             </span>
             <h2 className="hero-title">What can I help you with?</h2>
-            <p className="hero-text">Start a conversation below.</p>
             <ul className="starters" aria-label={ownTemplates.length > 0 ? "Your templates" : "Starter prompts"}>
               {(ownTemplates.length > 0
                 ? ownTemplates.map((t) => ({ id: t.id, name: t.name, body: t.body }))
@@ -1889,6 +1938,7 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
           pending={pending}
           run={run}
           promptTick={promptTick}
+          queue={current !== null ? <QueuePanel chatId={current} busy={busy} tick={queueTick} onSent={onQueueSent} onQueue={(q) => (queueRef.current = q)} /> : undefined}
           hasMore={cursor !== ""}
           loadingMore={loadingOlder}
           olderError={olderError}
@@ -1920,7 +1970,7 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
         />
         </ReplyContext.Provider>
         <span className="jump-slot" ref={setJumpSlot} />
-        <div id="chat-extras" className={moreOpen ? "extras open" : "extras"}>
+        <div id="chat-extras" ref={extrasRef} className={moreOpen ? "extras open" : "extras"}>
           <div className="chat-actions-slot" ref={setActionsSlot} />
           {current !== null && <ExportChat chatId={current} title={chats.find((c) => c.id === current)?.title ?? openTitle.current} />}
           {current !== null && <ShareChat chatId={current} />}
@@ -1976,9 +2026,6 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
             Unsent text is kept on this device until you sign out or your session ends, and text older than 7 days is cleared the next time you open Antares. Your account keeps a copy for your other devices.
           </p>
         </div>
-        {current !== null && (
-          <QueuePanel chatId={current} busy={busy} tick={queueTick} onSent={onQueueSent} onQueue={(q) => (queueRef.current = q)} />
-        )}
         <DraftNotice sync={sync} />
         <Composer
           value={draft}
@@ -1996,7 +2043,7 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
               : { on: draftVisualize, onToggle: toggleQuickVisualize }
           }
           toolsLeft={
-            <button type="button" className="quiet extras-toggle" data-icon="chevron" aria-expanded={moreOpen} aria-controls="chat-extras" onClick={() => setMoreOpen((o) => !o)}>
+            <button ref={extrasToggleRef} type="button" className="quiet extras-toggle" data-icon="chevron" aria-expanded={moreOpen} aria-controls="chat-extras" onClick={toggleExtras}>
               {budgetReached && !moreOpen ? "Options · token limit reached" : "Options"}
             </button>
           }
