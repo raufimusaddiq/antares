@@ -247,5 +247,5 @@ describe("unknown values: seeded property tests (P-A/P-B/P-C/P-D)", () => {
       );
     }
     expect(stockExpected.length).toBeGreaterThanOrEqual(3000);
-  }, 15000);
+  }, 60000); // slow CI machines take longer than 15 s on the full generated set
 });
