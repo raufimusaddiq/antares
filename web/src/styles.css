@@ -447,13 +447,13 @@ button.danger:where(:not(.openui-root *)):hover:not(:disabled) { background: col
 .tablewrap { overflow-x: auto; margin: 0.5rem 0; border: 1px solid var(--hair); border-radius: var(--r-md); background: var(--card); }
 .turn table { width: 100%; border-collapse: collapse; border: 0; }
 .turn th, .turn td { padding: 0.5rem 0.75rem; border: 0; border-bottom: 1px solid var(--hair); text-align: left; white-space: normal; overflow-wrap: anywhere; }
-.turn tr:last-child > :last-child { border-bottom: 0; }
+.turn tr:last-child td { border-bottom: 0; }
 .tablewrap.stacked { overflow-x: hidden; }
 .tablewrap.stacked table, .tablewrap.stacked tbody { display: block; width: 100%; }
 .tablewrap.stacked thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .tablewrap.stacked tr { display: block; }
 .tablewrap.stacked td, .tablewrap.stacked th { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 12px; padding: 8px 12px; align-items: start; text-align: left; white-space: normal; border-bottom: 1px solid var(--hair); overflow-wrap: normal; }
-.tablewrap.stacked tr:last-child > :last-child { border-bottom: 0; }
+.tablewrap.stacked tr:last-child td:not(:last-child) { border-bottom: 1px solid var(--hair); }
 .tablewrap.stacked .cell-label { display: block; font-family: var(--font-ui); font-size: var(--fs-small); font-weight: 600; color: var(--ink-2); }
 .tablewrap.stacked .cell-label, .tablewrap.stacked .cell-label code { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
 .tablewrap.stacked .cell-value { display: block; min-width: 0; overflow-wrap: anywhere; }
