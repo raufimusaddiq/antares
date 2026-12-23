@@ -1,7 +1,6 @@
 package blog
 
 import (
-	"net/netip"
 	"strings"
 	"time"
 
@@ -16,10 +15,6 @@ import (
 // unspecified or shared range. (Names are not resolved here, so a name that points at a private address is not caught:
 // the browser, not Antares, follows the link.)
 func PublicHTTPS(s string) bool { return publicnet.PublicHTTPS(s) }
-
-func publicHost(h string) bool { return publicnet.PublicHost(h) }
-
-func publicIP(ip netip.Addr) bool { return publicnet.PublicAddr(ip) }
 
 // Source is one cited address of a block.
 type Source struct {
