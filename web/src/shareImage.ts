@@ -59,7 +59,7 @@ export function wrap(text: string, width: number, measure: (s: string) => number
 /** An answer as blocks to draw; an OpenUI block goes through the shared checked projection. */
 export const answerBlocks = projectAnswer;
 
-const MAX_H = 5400; // well inside every browser's canvas limit
+const MAX_H = 15000; // 1080 x 15000 = 16.2 Mpx: the tallest canvas every browser accepts, and longer than any saved reply
 const C = CHAT_PALETTE;
 const { drawLine, textUnits, pill, badge, dots } = makeKit(C);
 
