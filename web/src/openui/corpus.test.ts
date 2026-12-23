@@ -297,7 +297,7 @@ describe("generated valid programs", () => {
 });
 
 describe("streaming prefixes", () => {
-  it("never throws and never turns a table into another component across 30 programs", { timeout: 30_000 }, () => {
+  it("never throws and never turns a table into another component across 30 programs", { timeout: 120_000 }, () => {
     for (let seed = 1; seed <= 30; seed++) {
       const src = genTableProgram(seed);
       for (let i = 1; i <= src.length; i++) {

@@ -27,7 +27,7 @@ import { generateCases } from "./unknownGen";
 // - the Markdown code block's fallback language label "text" (an authored language is kept).
 // Brace-enclosed markdown links are compared by their visible label; the URL is still in the Markdown file.
 
-const EVAL_DIR = "/home/ubuntu/.local/share/opencode/files/docs/openui-audit-20261222/eval";
+const EVAL_DIR = process.env.OPENUI_EVAL_DIR;
 
 type Case = { label: string; program: string };
 
@@ -41,9 +41,9 @@ function corpus(): Case[] {
   return rows.map((program, i) => ({ label: "corpus " + i, program }));
 }
 
-/** The saved evaluation replies, when the audit's directory is on this machine; absent in CI. */
+/** The saved evaluation replies, when OPENUI_EVAL_DIR points at one on this machine; unset in CI. */
 function evaluated(): Case[] {
-  if (!existsSync(EVAL_DIR)) return [];
+  if (!EVAL_DIR || !existsSync(EVAL_DIR)) return [];
   return readdirSync(EVAL_DIR)
     .filter((name) => /^ok-.+\.json$/.test(name))
     .sort()

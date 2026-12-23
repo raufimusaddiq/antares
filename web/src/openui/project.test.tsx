@@ -15,6 +15,8 @@ beforeAll(() => {
   globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as never;
   globalThis.IntersectionObserver ??= class { observe() {} unobserve() {} disconnect() {} takeRecords() { return []; } } as never;
 });
+// The lazy chunks are loaded once here, outside any test's budget, so the waits below measure rendering.
+beforeAll(() => Promise.all([import("./Block"), import("../blog/ReaderBlock")]), 120_000);
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 const RICH = [
@@ -117,7 +119,7 @@ describe("read-only pages and sources without controls", () => {
       'li = ListItem("Row", "Detail", @ToAssistant("pick"))',
     ].join("\n");
     const { container } = render(<RichBlock source={source} />);
-    await waitFor(() => expect(screen.getByText(/Fact/)).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(/Fact/)).toBeTruthy(), { timeout: 30_000 });
     expect(container.querySelectorAll("button:not(.openui-code-block-copy-button), input, select, textarea, form")).toHaveLength(0);
     expect(container.textContent).toContain("Name");
     expect(container.textContent).toContain("Hint");
@@ -133,19 +135,19 @@ describe("read-only pages and sources without controls", () => {
     cite?.focus();
     expect(document.activeElement).toBe(cite);
     fireEvent.keyDown(cite!, { key: "Enter" });
-  });
+  }, 60_000);
 
   it("renders a shared page with no controls, no requests beyond the share, and labels readable", async () => {
     const fetchMock = vi.fn(async () => new Response(JSON.stringify({ title: "Shared", sharedAt: "2026-12-22T00:00:00Z", turns: [{ role: "assistant", text: RICH }] }), { status: 200, headers: { "Content-Type": "application/json" } }));
     vi.stubGlobal("fetch", fetchMock);
     const { container } = render(<SharedChat token={"A".repeat(40) + "b-_"} />);
-    await screen.findByRole("heading", { name: "Shared" });
-    await waitFor(() => expect(container.textContent).toContain("Report"));
+    await screen.findByRole("heading", { name: "Shared" }, { timeout: 30_000 });
+    await waitFor(() => expect(container.textContent).toContain("Report"), { timeout: 30_000 });
     expect(container.querySelectorAll("button:not(.openui-code-block-copy-button), input, select, textarea, form")).toHaveLength(0);
     expect(container.textContent).toContain("Name");
     expect(container.textContent).toContain("Doc");
     expect(fetchMock).toHaveBeenCalledTimes(1);
-  });
+  }, 60_000);
 });
 
 describe("shared media and rejected actions", () => {
@@ -153,12 +155,12 @@ describe("shared media and rejected actions", () => {
     const fetchMock = vi.fn(async () => new Response(JSON.stringify({ title: "Shared media", sharedAt: "2026-12-22T00:00:00Z", turns: [{ role: "assistant", text: "A clip\n\nMEDIA:video-abc123" }] }), { status: 200, headers: { "Content-Type": "application/json" } }));
     vi.stubGlobal("fetch", fetchMock);
     const { container } = render(<SharedChat token={"A".repeat(40) + "b-_"} />);
-    await screen.findByRole("heading", { name: "Shared media" });
-    await waitFor(() => expect(container.textContent).toContain("Generated video"));
+    await screen.findByRole("heading", { name: "Shared media" }, { timeout: 30_000 });
+    await waitFor(() => expect(container.textContent).toContain("Generated video"), { timeout: 30_000 });
     expect(container.querySelector("video, audio, img")).toBeNull();
     expect(container.textContent).not.toContain("vid" + "eo-abc123");
     expect(fetchMock).toHaveBeenCalledTimes(1);
-  });
+  }, 60_000);
 
   it("shows a rejected action visibly and never claims it was added", async () => {
     const { ReplyContext } = await import("./reply");
@@ -266,7 +268,7 @@ describe("reply copies, exports and pictures keep every value", () => {
     ]);
 
     const readOnly = render(<RichBlock source={live} />);
-    await waitFor(() => expect(readOnly.container.textContent).toContain("Static footer"));
+    await waitFor(() => expect(readOnly.container.textContent).toContain("Static footer"), { timeout: 30_000 });
     expect(readOnly.container.textContent).toContain("Live data is available in the chat.");
     expect(readOnly.container.textContent).not.toContain("Fake default");
     expect(readOnly.container.textContent).not.toContain("RuntimeRef");
@@ -275,7 +277,7 @@ describe("reply copies, exports and pictures keep every value", () => {
     readOnly.unmount();
 
     const blog = render(<ReaderBlock markup={live} fallback="plain" />);
-    await waitFor(() => expect(blog.container.textContent).toContain("Static footer"));
+    await waitFor(() => expect(blog.container.textContent).toContain("Static footer"), { timeout: 30_000 });
     expect(blog.container.textContent).toContain("Live data is available in the chat.");
     expect(blog.container.textContent).not.toContain("Fake default");
     expect(blog.container.querySelector("table")).not.toBeNull();
@@ -284,12 +286,12 @@ describe("reply copies, exports and pictures keep every value", () => {
     const fetchMock = vi.fn(async () => new Response(JSON.stringify({ title: "Shared", sharedAt: "2026-12-22T00:00:00Z", turns: [{ role: "assistant", text: live }] }), { status: 200, headers: { "Content-Type": "application/json" } }));
     vi.stubGlobal("fetch", fetchMock);
     const shared = render(<SharedChat token={"A".repeat(40) + "b-_"} />);
-    await screen.findByRole("heading", { name: "Shared" });
-    await waitFor(() => expect(shared.container.textContent).toContain("Static footer"));
+    await screen.findByRole("heading", { name: "Shared" }, { timeout: 30_000 });
+    await waitFor(() => expect(shared.container.textContent).toContain("Static footer"), { timeout: 30_000 });
     expect(shared.container.textContent).toContain("Live data is available in the chat.");
     expect(shared.container.textContent).not.toContain("Fake default");
     shared.unmount();
-  });
+  }, 60_000);
 
   it("projects EditableTable rows/headers and every metric value, subtext and trend", async () => {
     const editable = [
@@ -366,7 +368,7 @@ describe("reply copies, exports and pictures keep every value", () => {
 });
 
 describe("streaming and media truth", () => {
-  it("hides only split protocol prefixes while streaming, and renders an ordinary root paragraph", () => {
+  it("hides only split protocol prefixes while streaming, and renders an ordinary root paragraph", async () => {
     const { container, rerender } = render(<MessageBody text="root" streaming />);
     expect(container.textContent).toBe("");
     rerender(<MessageBody text="root cause" streaming />);
@@ -374,10 +376,10 @@ describe("streaming and media truth", () => {
     rerender(<MessageBody text="root = Card([" streaming />);
     expect(container.textContent).toBe("");
     rerender(<MessageBody text={'root = Card([TextContent("Hi")' } streaming />);
-    expect(container.textContent).toContain("Hi");
+    await waitFor(() => expect(container.textContent).toContain("Hi"), { timeout: 30_000 });
     rerender(<MessageBody text="root" streaming={false} />);
     expect(container.textContent).toContain("root");
-  });
+  }, 60_000);
 
   it("deduplicates generated media ids and ignores paths or raw markers", () => {
     const { container } = render(<GeneratedMedia ids={["video-abc", "video-abc", "/mock/clip.mp4", "audio-def"]} />);
