@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { formatNumber } from "./format";
 import { renderShareImage } from "./shareImage";
 
@@ -54,6 +54,9 @@ afterEach(() => {
 
 const chart = (value: number) =>
   'root = Card([c])\nc = BarChart(["Case A","Case B","Case C"], [Series("n",[' + value + ",1000000000000,0])], \"grouped\", \"Period\", \"USD\")";
+
+// Load the lazy OpenUI modules once here, outside any test's time budget.
+beforeAll(() => Promise.all([import("./readable"), import("./openui/shareBlocks")]), 120_000);
 
 describe("share picture single series name", () => {
   const one = 'root = Card([c])\nc = BarChart(["Mon","Tue","Wed"], [Series("Refunds",[1,2,5])])';
