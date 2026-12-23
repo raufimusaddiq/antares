@@ -1,0 +1,409 @@
+{
+  "cases": [
+    {
+      "url": "https://example.org/a?b=c#d",
+      "fetch": true,
+      "canonical": "https://example.org/a?b=c#d"
+    },
+    {
+      "url": "https://sub.example.co.id/path",
+      "fetch": true,
+      "canonical": "https://sub.example.co.id/path"
+    },
+    {
+      "url": "https://example.org:443/",
+      "fetch": true,
+      "canonical": "https://example.org/"
+    },
+    {
+      "url": "https://EXAMPLE.org:443/Path",
+      "fetch": true,
+      "canonical": "https://example.org/Path"
+    },
+    {
+      "url": "HTTPS://example.org/A",
+      "fetch": true,
+      "canonical": "https://example.org/A"
+    },
+    {
+      "url": "https://example.org",
+      "fetch": true,
+      "canonical": "https://example.org/"
+    },
+    {
+      "url": "https://example.org:443/a/../b?x=1#f",
+      "fetch": true,
+      "canonical": "https://example.org/b?x=1#f"
+    },
+    {
+      "url": "https://example.org./",
+      "fetch": true,
+      "canonical": "https://example.org./"
+    },
+    {
+      "url": "https://example.org/a%20b",
+      "fetch": true,
+      "canonical": "https://example.org/a%20b"
+    },
+    {
+      "url": "https://bücher.example/",
+      "fetch": true,
+      "canonical": "https://xn--bcher-kva.example/"
+    },
+    {
+      "url": "https://[2606:4700:4700:0:0:0:0:1111]/",
+      "fetch": true,
+      "canonical": "https://[2606:4700:4700::1111]/"
+    },
+    {
+      "url": "https://8.8.8.8/",
+      "fetch": true,
+      "canonical": "https://8.8.8.8/"
+    },
+    {
+      "url": "https://100.128.0.1/",
+      "fetch": true,
+      "canonical": "https://100.128.0.1/"
+    },
+    {
+      "url": "http://example.org/",
+      "fetch": false,
+      "canonical": null
+    },
+    {
+      "url": "javascript:alert(1)",
+      "fetch": false,
+      "canonical": null
+    },
+    {
+      "url": "data:text/html,x",
+      "fetch": false,
+      "canonical": null
+    },
+    {
+      "url": "file:///etc/passwd",
+      "fetch": false,
+      "canonical": null
+    },
+    {
+      "url": "",
+      "fetch": false,
+      "canonical": null
+    },
+    {
+      "url": " https://example.org/",
+      "fetch": false,
+      "canonical": null
+    },
+    {
+      "url": "https://example.org/ ",
+      "fetch": false,
+      "canonical": null
+    },
+    {
+      "url": "https://example.org/\t",
+      "fetch": false,
+      "canonical": null
+    },
+    {
+      "url": "https://exa\tmple.org/",
+      "fetch": false,
+      "canonical": null
+    },
+    {
+      "url": "https://example.org/\n",
+      "fetch": false,
+      "canonical": null
+    },
+    {
+      "url": "https://example.org/%zz",
+      "fetch": false,
+      "canonical": null
+    },
+    {
+      "url": "//example.org/",
+      "fetch": false,
+      "canonical": null
+    },
+    {
+      "url": "https:///path",
+      "fetch": false,
+      "canonical": null
+    },
+    {
+      "url": "https://",
+      "fetch": false,
+      "canonical": null
+    },
+    {
+      "url": "https://example.org:8443/",
+      "fetch": false,
+      "canonical": null
+    },
+    {
+      "url": "https://example.org:80/",
+      "fetch": false,
+      "canonical": null
+    },
+    {
+      "url": "https://example.org:0443/",
+      "fetch": false,
+      "canonical": null
+    },
+    {
+      "url": "https://user:pw@example.org/",
+      "fetch": false,
+      "canonical": null
+    },
+    {
+      "url": "https://user@example.org/",
+      "fetch": false,
+      "canonical": null
+    },
+    {
+      "url": "https://@example.org/",
+      "fetch": false,
+      "canonical": null
+    },
+    {
+      "url": "https://example.org:/",
+      "fetch": true,
+      "canonical": "https://example.org/"
+    },
+    {
+      "url": "https://localhost/",
+      "fetch": false,
+      "canonical": null
+    },
+    {
+      "url": "https://app.localhost/",
+      "fetch": false,
+      "canonical": null
+    },
+    {
+      "url": "https://intranet/",
+      "fetch": false,
+      "canonical": null
+    },
+    {
+      "url": "https://printer.local/",
+      "fetch": false,
+      "canonical": null
+    },
+    {
+      "url": "https://svc.internal/",
+      "fetch": false,
+      "canonical": null
+    },
+    {
+      "url": "https://box.lan/",
+      "fetch": false,
+      "canonical": null
+    },
+    {
+      "url": "https://box.home/",
+      "fetch": false,
+      "canonical": null
+    },
+    {
+      "url": "https://box.invalid/",
+      "fetch": false,
+      "canonical": null
+    },
+    {
+      "url": "https://127.0.0.1/",
+      "fetch": false,
+      "canonical": null
+    },
+    {
+      "url": "https://10.0.0.5/",
+      "fetch": false,
+      "canonical": null
+    },
+    {
+      "url": "https://192.168.1.1/",
+      "fetch": false,
+      "canonical": null
+    },
+    {
+      "url": "https://172.16.0.1/",
+      "fetch": false,
+      "canonical": null
+    },
+    {
+      "url": "https://172.31.255.255/",
+      "fetch": false,
+      "canonical": null
+    },
+    {
+      "url": "https://169.254.169.254/latest",
+      "fetch": false,
+      "canonical": null
+    },
+    {
+      "url": "https://100.64.0.1/",
+      "fetch": false,
+      "canonical": null
+    },
+    {
+      "url": "https://0.0.0.0/",
+      "fetch": false,
+      "canonical": null
+    },
+    {
+      "url": "https://192.0.0.1/",
+      "fetch": false,
+      "canonical": null
+    },
+    {
+      "url": "https://192.0.2.1/",
+      "fetch": false,
+      "canonical": null
+    },
+    {
+      "url": "https://192.88.99.1/",
+      "fetch": false,
+      "canonical": null
+    },
+    {
+      "url": "https://198.18.0.1/",
+      "fetch": false,
+      "canonical": null
+    },
+    {
+      "url": "https://198.19.255.254/",
+      "fetch": false,
+      "canonical": null
+    },
+    {
+      "url": "https://198.51.100.1/",
+      "fetch": false,
+      "canonical": null
+    },
+    {
+      "url": "https://203.0.113.1/",
+      "fetch": false,
+      "canonical": null
+    },
+    {
+      "url": "https://224.0.0.1/",
+      "fetch": false,
+      "canonical": null
+    },
+    {
+      "url": "https://240.0.0.1/",
+      "fetch": false,
+      "canonical": null
+    },
+    {
+      "url": "https://255.255.255.255/",
+      "fetch": false,
+      "canonical": null
+    },
+    {
+      "url": "https://2130706433/",
+      "fetch": false,
+      "canonical": null
+    },
+    {
+      "url": "https://0x7f.0.0.1/",
+      "fetch": false,
+      "canonical": null
+    },
+    {
+      "url": "https://0177.0.0.1/",
+      "fetch": false,
+      "canonical": null
+    },
+    {
+      "url": "https://192.168.1.1./",
+      "fetch": false,
+      "canonical": null
+    },
+    {
+      "url": "https://[::1]/",
+      "fetch": false,
+      "canonical": null
+    },
+    {
+      "url": "https://[::]/",
+      "fetch": false,
+      "canonical": null
+    },
+    {
+      "url": "https://[fe80::1]/",
+      "fetch": false,
+      "canonical": null
+    },
+    {
+      "url": "https://[fc00::1]/",
+      "fetch": false,
+      "canonical": null
+    },
+    {
+      "url": "https://[fd00::1]/",
+      "fetch": false,
+      "canonical": null
+    },
+    {
+      "url": "https://[ff02::1]/",
+      "fetch": false,
+      "canonical": null
+    },
+    {
+      "url": "https://[64:ff9b::1]/",
+      "fetch": false,
+      "canonical": null
+    },
+    {
+      "url": "https://[64:ff9b:1::1]/",
+      "fetch": false,
+      "canonical": null
+    },
+    {
+      "url": "https://[100::1]/",
+      "fetch": false,
+      "canonical": null
+    },
+    {
+      "url": "https://[2001::1]/",
+      "fetch": false,
+      "canonical": null
+    },
+    {
+      "url": "https://[2001:db8::1]/",
+      "fetch": false,
+      "canonical": null
+    },
+    {
+      "url": "https://[2002::1]/",
+      "fetch": false,
+      "canonical": null
+    },
+    {
+      "url": "https://[::ffff:127.0.0.1]/",
+      "fetch": false,
+      "canonical": null
+    },
+    {
+      "url": "https://[::ffff:10.0.0.1]/",
+      "fetch": false,
+      "canonical": null
+    },
+    {
+      "url": "https://[::ffff:100.64.0.1]/",
+      "fetch": false,
+      "canonical": null
+    },
+    {
+      "url": "https://example.org/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "fetch": true,
+      "canonical": "https://example.org/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "url": "https://example.org/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "fetch": false,
+      "canonical": null
+    }
+  ]
+}

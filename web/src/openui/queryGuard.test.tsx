@@ -447,6 +447,36 @@ describe("live data waits natively instead of rewriting expressions", () => {
     expect(container.textContent).not.toContain("—");
   });
 
+  it("sends a real request on Retry after a failed refresh and never labels stale data live", async () => {
+    let calls = 0;
+    const fetchMock = vi.fn(async () => {
+      calls++;
+      if (calls === 1) return live({ title: "Fresh" });
+      if (calls <= 3) return json(502, { error: { code: "QUERY_FAILED" } });
+      return live({ title: "After retry" });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const rawA = "HTTPS://API.example.com:443/stock.json";
+    const program = [
+      "root = Card([a, b])",
+      `qa = Query("public_json", {url: "${URL_A}"}, null)`,
+      `qb = Query("public_json", {url: "${rawA}"}, null)`,
+      "a = TextContent(qa.title)",
+      "b = TextContent(qb.title)",
+    ].join("\n");
+    const { container } = renderLive(program);
+    await waitFor(() => expect(container.textContent).toContain("Fresh"));
+    await waitFor(() => expect(container.textContent).toContain("Could not refresh live data."));
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(container.textContent).toContain("Could not refresh live data."));
+    expect(container.textContent).not.toContain("Loading live data");
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(4));
+    await waitFor(() => expect(container.textContent).toContain("After retry"));
+  });
+
   it("returns cached data at once for a refresh within 10 s and really refreshes after that", async () => {
     vi.useFakeTimers();
     let calls = 0;

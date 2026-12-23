@@ -19,6 +19,7 @@ import { canonicalHttps } from "./reply";
 // final: it is shown as its source at once.
 
 export const MAX_NODES = 600;
+export const MAX_VALUES = 10_000; // live/default data values (scalars included); 200 rows x 20 fields is ~4,200
 export const MAX_DEPTH = 12;
 export const MAX_STATEMENTS = 300;
 export const MAX_ARRAY = 200;
@@ -46,21 +47,20 @@ function urlOk(url: string, partial: boolean): boolean {
 }
 
 function imageUrlOk(url: string, partial: boolean): boolean {
-  const raw = url.trim();
-  if (raw === "") return true; // Image's optional src may be absent/empty
-  const lower = raw.toLowerCase();
+  if (url === "") return true; // Image's optional src may be absent/empty
   if (partial) {
+    const lower = url.toLowerCase();
     if ("https://".startsWith(lower)) return true;
     if (!lower.startsWith("https://")) return false;
     try {
-      const u = new URL(raw);
+      const u = new URL(url);
       if (u.username || u.password || u.origin === window.location.origin) return false;
     } catch {
       // still arriving
     }
     return true;
   }
-  return canonicalHttps(raw) !== null;
+  return canonicalHttps(url) !== null;
 }
 
 export function proxyImageUrl(raw: string): string {
@@ -162,7 +162,7 @@ function queryUrlOk(raw: string, partial: boolean): boolean {
 
 function astDataProblem(node: Ast | null | undefined, partial: boolean, depth = 0, count = { n: 0 }): string | null {
   if (!node || typeof node !== "object") return null;
-  if (++count.n > MAX_NODES) return "too many components";
+  if (++count.n > MAX_VALUES) return "too many values";
   if (depth > MAX_DEPTH) return "nested too deeply";
   switch (node.k) {
     case "Str": {
@@ -1036,11 +1036,12 @@ export function hasQueryStatements(source: string, lib: GateLibrary = openuiChat
 export function sanitizeQueryData(data: unknown): unknown {
   let count = 0;
   const walk = (v: unknown, depth: number): unknown => {
-    if (++count > MAX_NODES) throw new Error("Live data is too large");
+    if (++count > MAX_VALUES) throw new Error("Live data has too many values");
     if (depth > MAX_DEPTH) throw new Error("Live data is nested too deeply");
     if (typeof v === "string") {
       if (v.length > MAX_TEXT) throw new Error("Live data text is too long");
-      if (/^(?:javascript|data|vbscript|file):\S/i.test(v.trim())) throw new Error("Live data was refused");
+      // A dangerous-looking prefix in plain text is just text; every sink (Markdown link/image, picture,
+      // source, action) validates its own URL before using it. Only Markdown links/images are checked here.
       const bad = markdownProblem(v, false);
       if (bad) throw new Error("Live data was refused");
       return v;
@@ -1054,7 +1055,10 @@ export function sanitizeQueryData(data: unknown): unknown {
       const entries = Object.entries(v as Record<string, unknown>);
       if (entries.length > MAX_ARRAY) throw new Error("Live data list is too long");
       const out: Record<string, unknown> = {};
-      for (const [k, val] of entries) out[k] = walk(val, depth + 1);
+      for (const [k, val] of entries) {
+        // Define every key as an own data property: a JSON "__proto__" key must not change the prototype.
+        Object.defineProperty(out, k, { value: walk(val, depth + 1), writable: true, enumerable: true, configurable: true });
+      }
       return out;
     }
     return null;

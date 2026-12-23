@@ -8,7 +8,7 @@ import remarkGfm from "remark-gfm";
 import { formatNumber } from "../format";
 import { canonicalHttps, isTrustedAddress, replyLive, ReplyContext, type ReplyContextValue } from "./reply";
 import { choices, editableDisplay, propsOf as inertPropsOf, tableShape, text as inertText } from "./inert";
-import { cleanReply } from "./actions";
+import { cleanReply, outsideUrl } from "./actions";
 import { proxyImageUrl } from "./validate";
 
 export interface MediaApproval {
@@ -312,7 +312,7 @@ function PictureSlot({
   if (live) {
     return (
       <div ref={liveRef} className="ou-media-live" tabIndex={-1} onErrorCapture={onFail}>
-        <img className={large ? "openui-image-text-large__image" : "openui-image-text__image"} src={proxyImageUrl(d.raw!)} alt={alt} />
+        <img className={large ? "openui-image-text-large__image" : "openui-image-text__image"} src={proxyImageUrl(d.url!)} alt={alt} />
       </div>
     );
   }
@@ -381,7 +381,7 @@ function MediaNode({
   if (d.mode === "unavailable" || failed) return <MediaUnavailable d={d} reserve={reserve} />;
   return (
     <div ref={liveRef} className="ou-media-live" tabIndex={-1} onErrorCapture={() => setFailedKey(d.key)}>
-      {render(proxyImageUrl(d.raw!), d.alt)}
+      {render(proxyImageUrl(d.url!), d.alt)}
     </div>
   );
 }
@@ -400,21 +400,15 @@ function MarkdownImage({ src, alt }: { src?: unknown; alt?: unknown }) {
 
 function SafeLink({ href, children }: { href?: unknown; children?: ReactNode }) {
   // Links from model text passed the gate; this also covers links that came from live data.
-  if (typeof href === "string") {
-    try {
-      const u = new URL(href);
-      if ((u.protocol === "http:" || u.protocol === "https:") && !u.username && !u.password && u.origin !== window.location.origin) {
-        const label = Array.isArray(children) ? children.join("") : String(children ?? "");
-        const citation = /^\[\d+\]$/.test(label);
-        return (
-          <a href={u.href} target="_blank" rel="noopener noreferrer" className={citation ? "ou-markdown-link ou-citation-link" : "ou-markdown-link"}>
-            {children}
-          </a>
-        );
-      }
-    } catch {
-      // refused link: show its words only
-    }
+  const url = outsideUrl(href);
+  if (url) {
+    const label = Array.isArray(children) ? children.join("") : String(children ?? "");
+    const citation = /^\[\d+\]$/.test(label);
+    return (
+      <a href={url} target="_blank" rel="noopener noreferrer" className={citation ? "ou-markdown-link ou-citation-link" : "ou-markdown-link"}>
+        {children}
+      </a>
+    );
   }
   return <span>{children}</span>;
 }
@@ -672,7 +666,7 @@ function ReplyImageGallery({ props }: any) {
     const src = t.getAttribute("src");
     if (!src) return;
     const found = decisions.findIndex(
-      (d, i) => d.mode === "image" && !failed.has(keyOf(i, d)) && proxyImageUrl(d.raw!) === src,
+      (d, i) => d.mode === "image" && !failed.has(keyOf(i, d)) && proxyImageUrl(d.url!) === src,
     );
     if (found < 0) return;
     setFailed((prev) => new Set(prev).add(keyOf(found, decisions[found])));
@@ -688,7 +682,7 @@ function ReplyImageGallery({ props }: any) {
         <div ref={galleryRef} className="ou-media-live" tabIndex={-1} onErrorCapture={onGalleryError}>
           <NativeImageGallery
             images={live.map(({ d, i }) => ({
-              src: proxyImageUrl(d.raw!),
+              src: proxyImageUrl(d.url!),
               alt: typeof images[i]?.alt === "string" ? (images[i].alt as string) : undefined,
               details: typeof images[i]?.details === "string" ? (images[i].details as string) : undefined,
             }))}
@@ -734,7 +728,7 @@ function ReplyListBlock({ props, renderNode, bindSource, statementId }: any) {
     if (!image || typeof image !== "object") return item;
     const d = mediaDecision(image.src, image.alt ?? item?.props?.title, env);
     if (d.mode === "image") {
-      const proxy = proxyImageUrl(d.raw!);
+      const proxy = proxyImageUrl(d.url!);
       if (failed.has(proxy)) return { ...item, props: { ...item.props, image: undefined } };
       return { ...item, props: { ...item.props, image: { ...image, src: proxy } } };
     }
@@ -775,7 +769,7 @@ function backgroundDef(name: string, field: "bgImageSrc", readOnly = false) {
       if (image == null) return item;
       const d = mediaDecision(image, item?.props?.bgImageAlt ?? item?.props?.title, env);
       if (d.mode === "image") {
-        const proxy = proxyImageUrl(d.raw!);
+        const proxy = proxyImageUrl(d.url!);
         if (failed.has(proxy)) return { ...item, props: { ...item.props, [field]: undefined } };
         live.push(proxy);
         return { ...item, props: { ...item.props, [field]: proxy } };

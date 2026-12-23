@@ -165,7 +165,7 @@ export function useQueryTransport(reply: ReplyContextValue, source = ""): QueryT
         return cached.data;
       }
       put(key, raw, "loading");
-      const r = await queryReply(raw, ctl.signal);
+      const r = await queryReply(key, ctl.signal);
       if (disposedRef.current) throw new Error("cancelled");
       if (!r.ok) {
         marked = true;
@@ -196,7 +196,13 @@ export function useQueryTransport(reply: ReplyContextValue, source = ""): QueryT
       put(key, raw, "live", r.value.fetchedAt, data);
       return data;
     } catch (err) {
-      if (!marked && !disposedRef.current && !ctl.signal.aborted) put(key, raw, "error");
+      // A failed refresh must not leave stale data available to the refresh floor: Retry has to make a real
+      // request, and stale data must never be labelled live again. Successful loads keep their floor.
+      if (!disposedRef.current && !ctl.signal.aborted) {
+        cacheRef.current.delete(key);
+        lastOkRef.current.delete(key);
+        if (!marked) put(key, raw, "error");
+      }
       throw err;
     } finally {
       controllersRef.current.delete(ctl);
