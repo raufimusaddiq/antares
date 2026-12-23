@@ -30,10 +30,19 @@ export type Sinks = { reply?: ((text: string) => void) | null; open?: ((url: str
 // eslint-disable-next-line no-control-regex
 const UNSAFE = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u202A-\u202E\u2066-\u2069]/g;
 
+// True when a value still carries an unresolved marker: a symbol, or its text.
+function unresolved(value: unknown, seen = new Set<unknown>()): boolean {
+  if (typeof value === "symbol") return true;
+  if (typeof value === "string") return value.includes("Symbol(openui-");
+  if (!value || typeof value !== "object" || seen.has(value)) return false;
+  seen.add(value);
+  return Object.values(value).some((item) => unresolved(item, seen));
+}
+
 // Sanitisation point for model-supplied action text: the only function that turns
 // an untrusted payload into the string a handler receives.
 export function cleanReply(payload: unknown): string | null {
-  if (typeof payload !== "string") return null;
+  if (typeof payload !== "string" || unresolved(payload)) return null;
   const t = payload.replace(UNSAFE, "").trim();
   return t === "" || t.length > MAX_REPLY ? null : t;
 }
@@ -55,6 +64,7 @@ const obj = (v: unknown): Record<string, unknown> | null => (typeof v === "objec
 
 /** The follow-up text of an OpenUI @ToAssistant event: its message, then any form values as JSON. */
 export function followUpText(event: unknown): string | null {
+  if (unresolved(event)) return null;
   const e = obj(event);
   if (!e) return null;
   const params = obj(e.params) ?? {};
@@ -84,6 +94,7 @@ export function outsideUrl(raw: unknown): string | null {
 }
 
 export function safeUrl(event: unknown): string | null {
+  if (unresolved(event)) return null;
   return outsideUrl(obj(obj(event)?.params)?.url);
 }
 
@@ -110,5 +121,6 @@ export const ALLOWED_ACTIONS: readonly string[] = Object.keys(ACTIONS);
 
 export function runAction(name: unknown, payload: unknown, sinks: Sinks): Verdict {
   if (typeof name !== "string" || !Object.hasOwn(ACTIONS, name)) return { ok: false, reason: "action not allowed" };
+  if (unresolved(payload)) return { ok: false, reason: "invalid payload" };
   return ACTIONS[name].run(payload, sinks);
 }

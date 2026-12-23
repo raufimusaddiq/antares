@@ -257,8 +257,9 @@ describe("unknown live values through the real parser and evaluator", () => {
       ].join("\n"),
       { q: {} },
     );
-    expect(required.props.children.slice(0, 3).map((c: any) => c.typeName)).toEqual(["TextContent", "TextContent", "TextContent"]);
-    expect(required.props.children.slice(0, 3).map((c: any) => c.props.text)).toEqual(["—", "—", "—"]);
+    expect(required.props.children.slice(0, 3).map((c: any) => c.typeName)).toEqual(["TextContent", "TextContent", "Button"]);
+    expect(required.props.children.slice(0, 2).map((c: any) => c.props.text)).toEqual(["—", "—"]);
+    expect(required.props.children[2].props.action).toEqual({ steps: [], unavailable: true });
     expect(textOf(required.props.children[3])).toBe("—");
     const content = required.props.children[4].props.sections[0].props.content;
     expect(content[0].typeName).toBe("TextContent");

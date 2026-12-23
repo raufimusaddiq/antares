@@ -2,6 +2,8 @@ import { createContext, createElement, useContext, useEffect, useLayoutEffect, u
 import { createLibrary, defineComponent, useIsStreaming } from "@openuidev/react-lang";
 import { openuiChatLibrary } from "@openuidev/react-ui/genui-lib";
 import { MarkDownRenderer as OpenUIMarkDownRenderer } from "@openuidev/react-ui/MarkDownRenderer";
+import { Button as OpenUIButton } from "@openuidev/react-ui/Button";
+import { IconButton as OpenUIIconButton } from "@openuidev/react-ui/IconButton";
 import remarkGfm from "remark-gfm";
 import { formatNumber } from "../format";
 import { canonicalHttps, isTrustedAddress, replyLive, ReplyContext, type ReplyContextValue } from "./reply";
@@ -1338,7 +1340,41 @@ function ReplyEntityList(ctx: any) {
   });
 }
 
+const actionUnavailable = (action: unknown): boolean =>
+  !!action && typeof action === "object" && (action as { unavailable?: unknown }).unavailable === true;
+
+const BUTTON_VARIANTS: Record<string, string> = { primary: "primary", secondary: "secondary", ghost: "tertiary", tertiary: "tertiary" };
+
+/** A Button whose action still depends on unknown data stays visible, with the native disabled state. */
+function ReplyButton(ctx: any) {
+  const p = ctx.props ?? {};
+  if (!actionUnavailable(p.action)) return createElement(chatDefs.Button.component, ctx);
+  return createElement(OpenUIButton, {
+    variant: (BUTTON_VARIANTS[p.variant] ?? "primary") as "primary" | "secondary" | "tertiary",
+    size: p.size ?? "medium",
+    buttonType: p.type,
+    disabled: true,
+  }, p.label);
+}
+
+/** An IconButton whose action still depends on unknown data stays visible, with the native disabled state. */
+function ReplyIconButton(ctx: any) {
+  const p = ctx.props ?? {};
+  if (!actionUnavailable(p.action)) return createElement(chatDefs.IconButton.component, ctx);
+  const icon = p.icon?.props?.name ? createElement(chatDefs.Icon.component, { props: p.icon.props }) : null;
+  return createElement(OpenUIIconButton, {
+    icon,
+    variant: p.variant ?? "secondary",
+    size: p.size ?? "medium",
+    shape: p.shape ?? "square",
+    disabled: true,
+    "aria-label": p.name,
+  });
+}
+
 const OVERRIDES: Record<string, (ctx: any) => ReactNode> = {
+  Button: ReplyButton,
+  IconButton: ReplyIconButton,
   Slice: (ctx: any) => <ReplySlice props={ctx.props} />,
   Table: ReplyTable,
   EntityList: ReplyEntityList,
