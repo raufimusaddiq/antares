@@ -1040,7 +1040,8 @@ export function sanitizeQueryData(data: unknown): unknown {
     if (depth > MAX_DEPTH) throw new Error("Live data is nested too deeply");
     if (typeof v === "string") {
       if (v.length > MAX_TEXT) throw new Error("Live data text is too long");
-      if (/^(?:javascript|data|vbscript|file):\S/i.test(v.trim())) throw new Error("Live data was refused");
+      // A dangerous-looking prefix in plain text is just text; every sink (Markdown link/image, picture,
+      // source, action) validates its own URL before using it. Only Markdown links/images are checked here.
       const bad = markdownProblem(v, false);
       if (bad) throw new Error("Live data was refused");
       return v;
