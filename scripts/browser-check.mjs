@@ -3229,7 +3229,7 @@ async function ouWaitGroup(page, group) {
   }, 20000);
 }
 
-async function openuiGallery(browser) {
+async function openuiGallery(relaunch) {
   fs.mkdirSync(OU_SHOTS, { recursive: true });
   const ouReps = new Map();
   for (const g of OU_GROUPS) for (const c of g.cases) {
@@ -3258,6 +3258,9 @@ async function openuiGallery(browser) {
   let measuredCases = 0;
   const wantedConfigs = (process.env.OU_CONFIGS || "").split(",").filter(Boolean);
   for (const cfg of configs.filter((c) => wantedConfigs.length === 0 || wantedConfigs.includes(c.name))) {
+    // A fresh browser per configuration: the previous configuration's page, DOM and raster memory are given back
+    // instead of piling up over all ten configurations (which grew past 2 GB on a 7.6 GB host).
+    const browser = await relaunch();
     const { ctx, page, consoleErrors, external } = await openPage(browser, {
       viewport: { width: cfg.w, height: cfg.h }, colorScheme: cfg.scheme,
       ...(cfg.touch ? { deviceScaleFactor: 2, isMobile: true, hasTouch: true } : {}),
@@ -3384,32 +3387,38 @@ async function openuiGallery(browser) {
     }
     report.configs.push({ config: cfg, groups: groupsOut });
     await ctx.close();
-  }
-  if (process.env.OU_NO_SHOTS !== "1") {
-    const groups = ["Content", "Charts", "Cards", "Interactive", "Media"];
-    const sctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
-    const sp = await sctx.newPage();
-    for (const cfg of configs) {
-      for (const group of groups) {
-        const items = [...ouReps.values()].filter((r) => ouGroupFor(r.component) === group && ouShotManifest[cfg.name]?.[r.component]).sort((a, b) => a.component.localeCompare(b.component));
-        if (items.length === 0) continue;
-        const figures = items.map((r) => {
-          const data = fs.readFileSync(path.join(OU_SHOTS, ouShotManifest[cfg.name][r.component])).toString("base64");
-          return '<figure><figcaption>' + r.component + ' · ' + r.kind + '</figcaption><img src="data:image/png;base64,' + data + '"></figure>';
-        }).join("");
-        const html = '<!doctype html><meta charset="utf-8"><title>' + group + ' ' + cfg.name + '</title><style>body{margin:0;padding:20px;background:#f4f2ed;font:14px system-ui,sans-serif;color:#222}h1{font-size:18px;margin:0 0 14px}.sheet{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;align-items:start}figure{margin:0;padding:10px;background:#fff;border:1px solid #ddd;border-radius:8px;break-inside:avoid}figcaption{font:600 12px/1.4 system-ui;color:#555;margin-bottom:6px}img{display:block;width:100%;height:auto}</style><h1>OpenUI gallery · ' + group + ' · ' + cfg.name + '</h1><div class="sheet">' + figures + '</div>';
-        await sp.setContent(html, { waitUntil: "load" });
-        await sp.evaluate(async () => { await Promise.all([...document.images].map((i) => i.decode().catch(() => {}))); });
-        await sp.screenshot({ path: path.join(OU_SHOTS, 'contact-' + group + '-' + cfg.name + '.png'), fullPage: true });
-      }
-    }
-    await sctx.close();
+    if (process.env.OU_NO_SHOTS !== "1") await contactSheets(browser, cfg, ouReps, ouShotManifest);
   }
   fs.writeFileSync(path.join(outDir, "openui-gallery-report.json"), JSON.stringify(report, null, 1));
   const expectedCases = (OU_GALLERY.filter((c) => c.safe).length + OU_EXTRA.filter((c) => c.safe).length) * configs.length;
   check("openui-gallery measured every gallery case across " + configs.length + " configurations", measuredCases === expectedCases, measuredCases + "/" + expectedCases + " case-config measurements");
 }
 
+/** One contact sheet per component group, each in a fresh page that loads the saved pictures from disk (no base64 in memory). */
+async function contactSheets(browser, cfg, ouReps, ouShotManifest) {
+  const groups = ["Content", "Charts", "Cards", "Interactive", "Media"];
+  const sctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  try {
+    for (const group of groups) {
+      const items = [...ouReps.values()].filter((r) => ouGroupFor(r.component) === group && ouShotManifest[cfg.name]?.[r.component]).sort((a, b) => a.component.localeCompare(b.component));
+      if (items.length === 0) continue;
+      const figures = items.map((r) => '<figure><figcaption>' + r.component + ' · ' + r.kind + '</figcaption><img src="' + ouShotManifest[cfg.name][r.component].split(path.sep).join("/") + '"></figure>').join("");
+      const html = '<!doctype html><meta charset="utf-8"><title>' + group + ' ' + cfg.name + '</title><style>body{margin:0;padding:20px;background:#f4f2ed;font:14px system-ui,sans-serif;color:#222}h1{font-size:18px;margin:0 0 14px}.sheet{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;align-items:start}figure{margin:0;padding:10px;background:#fff;border:1px solid #ddd;border-radius:8px;break-inside:avoid}figcaption{font:600 12px/1.4 system-ui;color:#555;margin-bottom:6px}img{display:block;width:100%;height:auto}</style><h1>OpenUI gallery · ' + group + ' · ' + cfg.name + '</h1><div class="sheet">' + figures + '</div>';
+      const sheet = path.join(OU_SHOTS, "contact-" + group + "-" + cfg.name + ".html");
+      fs.writeFileSync(sheet, html);
+      const sp = await sctx.newPage();
+      try {
+        await sp.goto("file://" + sheet, { waitUntil: "load" });
+        await sp.evaluate(async () => { await Promise.all([...document.images].map((i) => i.decode().catch(() => {}))); });
+        await sp.screenshot({ path: path.join(OU_SHOTS, "contact-" + group + "-" + cfg.name + ".png"), fullPage: true });
+      } finally {
+        await sp.close();
+      }
+    }
+  } finally {
+    await sctx.close();
+  }
+}
 
 async function openuiInteract(browser) {
   const { ctx, page, consoleErrors, external } = await openPage(browser, { viewport: { width: 1280, height: 900 }, colorScheme: "light" });
@@ -4776,7 +4785,8 @@ async function visualNice(browser) {
   }
 }
 
-const browser = await chromium.launch({ executablePath: process.env.CHROME || undefined });
+const launchBrowser = () => chromium.launch({ executablePath: process.env.CHROME || undefined });
+let browser = await launchBrowser();
 console.log(`# ${await browser.version()} (Chromium), bundle ${fs.readdirSync(path.join(dist, "assets")).filter((f) => /^(index|Block)-.*\.js$/.test(f)).join(", ")}`);
 const only = process.env.ONLY;
 try {
@@ -4809,13 +4819,17 @@ try {
   if (!only || only === "editor-toolbar") await editorToolbar(browser);
   if (!only || only === "ai-editor") await aiEditor(browser);
   if (only === "openui-gallery") {
-    if (process.env.OU_SKIP_MEASURE !== "1") await openuiGallery(browser);
+    if (process.env.OU_SKIP_MEASURE !== "1") await openuiGallery(async () => {
+      if (browser.isConnected()) await browser.close();
+      browser = await launchBrowser();
+      return browser;
+    });
     if (process.env.OU_SKIP_INTERACT !== "1") await openuiInteract(browser);
     if (process.env.OU_SKIP_STREAM !== "1") await openuiStreaming(browser);
   }
   if (!only || only === "blog-editor" || only === "share-preview") await shareSettings(browser);
 } finally {
-  await browser.close();
+  if (browser.isConnected()) await browser.close();
   server.close();
 }
 console.log(`\n${results.filter((r) => r.ok).length}/${results.length} checks passed; screenshots in ${outDir}`);

@@ -197,7 +197,6 @@ function scalarExprPool(A: string, type: Slot["type"]): ScalarExpr[] {
 
 function rowSelectExprs(slot: Slot): ScalarExpr[] {
   const out: ScalarExpr[] = [];
-  const A = slot.get;
   if (slot.arr) {
     out.push(
       { expr: `@First(${slot.arr})`, tag: "sel:FirstArr" },
@@ -249,7 +248,6 @@ function rowSelectExprs(slot: Slot): ScalarExpr[] {
   }
   if (slot.type !== "string") out.push({ expr: `"Name: " + q.label`, tag: "sel:otherField" });
   else out.push({ expr: `q.amount + 1`, tag: "sel:otherNum" });
-  void A;
   return out;
 }
 
@@ -668,10 +666,6 @@ function buildCase(seed: number, index: number): GeneratedCase {
     nullCheck: !!draft.nullCheck,
     returns: draft.returns ?? "scalar",
   };
-}
-
-export function generateCase(seed: number, index: number): GeneratedCase {
-  return buildCase(seed, index);
 }
 
 export function generateCases(): GeneratedCase[] {
