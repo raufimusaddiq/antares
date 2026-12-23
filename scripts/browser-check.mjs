@@ -1244,7 +1244,13 @@ async function blogPages(browser, which, onlyViews) {
           if (state.log.length !== asked) editorProblems.push(`hovering made ${state.log.length - asked} request(s): ${JSON.stringify(state.log.slice(asked))}`);
         }
       }
-      await page.screenshot({ path: path.join(outDir, `${which}-${name}-${label}-${scheme}.png`), fullPage: true });
+      // Chromium cannot capture an arbitrarily tall page in one picture: the "publish too long" post is 26,000 words.
+      // Cap the evidence picture at 6,000 CSS px (12,000 device px on a phone) instead of failing the whole run.
+      const pageHeight = await page.evaluate(() => document.documentElement.scrollHeight);
+      await page.screenshot({
+        path: path.join(outDir, `${which}-${name}-${label}-${scheme}.png`),
+        ...(pageHeight > 6000 ? { clip: { x: 0, y: 0, width: w, height: 6000 } } : { fullPage: true }),
+      });
       const csp = await page.evaluate(() => window.__csp.length);
       // Signed out means the page never asks who it is: the app shell (which calls /api/me and the chat APIs) is not mounted.
       // Spec 003: the one thing a public page asks is who is reading (a single GET /api/me, answered 401 for a visitor, which the browser logs as an error).
