@@ -1055,7 +1055,10 @@ export function sanitizeQueryData(data: unknown): unknown {
       const entries = Object.entries(v as Record<string, unknown>);
       if (entries.length > MAX_ARRAY) throw new Error("Live data list is too long");
       const out: Record<string, unknown> = {};
-      for (const [k, val] of entries) out[k] = walk(val, depth + 1);
+      for (const [k, val] of entries) {
+        // Define every key as an own data property: a JSON "__proto__" key must not change the prototype.
+        Object.defineProperty(out, k, { value: walk(val, depth + 1), writable: true, enumerable: true, configurable: true });
+      }
       return out;
     }
     return null;
