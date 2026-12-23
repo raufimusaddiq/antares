@@ -94,13 +94,23 @@ function labelUnits(ctx: Ctx, text: string, x: number, width: number): Unit[] {
   }));
 }
 
-function listUnits(ctx: Ctx, ordered: boolean, items: Item[], x: number, width: number): Unit[] {
+function listUnits(ctx: Ctx, ordered: boolean, items: Item[], x: number, width: number, start = 1): Unit[] {
   const out: Unit[] = [];
-  let n = 0;
+  const counters: number[] = [];
   for (const item of items) {
     const indent = 52 + item.depth * 44;
-    const num = item.depth === 0 ? ++n : 0;
-    const lines = textUnits(ctx, item.runs, x + indent, width - indent, 30, 46);
+    const itemOrdered = item.ordered ?? ordered;
+    let num = 0;
+    if (itemOrdered) {
+      if (item.number !== undefined) num = item.number;
+      else {
+        const base = item.depth === 0 ? start : 1;
+        num = counters[item.depth] === undefined ? base : counters[item.depth] + 1;
+      }
+      counters[item.depth] = num;
+    }
+    const runs: Run[] = item.checked === undefined ? item.runs : [{ text: item.checked ? "[x] " : "[ ] " }, ...item.runs];
+    const lines = textUnits(ctx, runs, x + indent, width - indent, 30, 46);
     if (lines.length === 0) continue;
     const first = lines[0];
     const cx = x + indent - 30;
@@ -108,7 +118,7 @@ function listUnits(ctx: Ctx, ordered: boolean, items: Item[], x: number, width: 
       h: first.h,
       draw: (y) => {
         const cy = y + 23;
-        if (ordered && num) {
+        if (itemOrdered && num) {
           ctx.beginPath();
           ctx.arc(cx, cy, 17, 0, Math.PI * 2);
           ctx.fillStyle = C.cobalt;
@@ -348,9 +358,7 @@ function barUnits(ctx: Ctx, unit: string, category: string, series: string[], ba
       ctx.font = `500 24px ${SANS}`;
       ctx.fillStyle = C.ink;
       if (!many) {
-        labelLines.forEach((line, li) =>
-          ctx.fillText(line, x, y + 36 + (li - (labelLines.length - 1) / 2) * 24),
-        );
+        labelLines.forEach((line, li) => ctx.fillText(line, x, y + 36 + li * 24));
       }
       const w = (Math.abs(v) / max) * track;
       if (v !== 0 && w > 0) {
@@ -479,13 +487,15 @@ function blockUnits(ctx: Ctx, b: Block, x: number, width: number): Unit[] {
     case "para":
       return b.muted ? textUnits(ctx, b.runs, x, width, 26, 40, 400, C.ink2) : textUnits(ctx, b.runs, x, width, 30, 46);
     case "list":
-      return listUnits(ctx, b.ordered, b.items, x, width);
+      return listUnits(ctx, b.ordered, b.items, x, width, b.start ?? 1);
     case "rows":
       return gridUnits(ctx, null, b.rows, x, width, true);
     case "table": {
+      const head = b.displayHead ?? b.head;
+      const rows = b.displayRows ?? b.rows;
       const cap = b.caption ? textUnits(ctx, [{ text: b.caption, bold: true }], x, width, 22, 36, 400, C.ink2) : [];
-      const cols = Math.max(b.head.length, ...b.rows.map((r) => r.length), 0);
-      const body = cols > 4 ? wideTableUnits(ctx, b.head, b.rows, x, width) : gridUnits(ctx, b.head, b.rows, x, width, false);
+      const cols = Math.max(head.length, ...rows.map((r) => r.length), 0);
+      const body = cols > 4 ? wideTableUnits(ctx, head, rows, x, width) : gridUnits(ctx, head, rows, x, width, false);
       return [...cap, ...(cap.length && body.length ? [gap(10)] : []), ...body];
     }
     case "code": {

@@ -121,7 +121,7 @@ describe("Share", () => {
   it("draws an answer by its shape: headings, lists, rows, code, tags", async () => {
     expect(await answerBlocks("## Plan\n- **Day 1** see `map`\n  - nested\n\n```\nls\n```")).toEqual([
       { kind: "heading", level: 2, text: "Plan" },
-      { kind: "list", ordered: false, items: [{ runs: [{ text: "Day 1", bold: true }, { text: " see " }, { text: "map", code: true }], depth: 0 }, { runs: [{ text: "nested" }], depth: 1 }] },
+      { kind: "list", ordered: false, items: [{ runs: [{ text: "Day 1", bold: true }, { text: " see " }, { text: "map", code: true }], depth: 0 }, { runs: [{ text: "nested" }], depth: 1, ordered: false }] },
       { kind: "code", text: "ls" },
     ]);
     const program = [

@@ -1,5 +1,5 @@
 import "./zodConfig"; // must stay first: see the file
-import { mdBlocks, type Block, type Item, type Run, type SourceItem } from "../shareBlocks";
+import { blocksToRuns, mdBlocks, type Block, type Item, type Run, type SourceItem } from "../shareBlocks";
 import { formatNumber } from "../format";
 import { choices, editableDisplay, propText, tableShape } from "./inert";
 import { createQueryManager, createStore, evaluateRoot } from "@openuidev/lang-core";
@@ -97,15 +97,7 @@ function cellText(v: unknown, header = ""): string {
 }
 
 function inline(text: string): Run[] {
-  const blocks = mdBlocks(text);
-  if (blocks.some((b) => !["para", "list", "heading", "label"].includes(b.kind))) return [{ text: text.trim() }];
-  return blocks.flatMap((b, i): Run[] => {
-    const lead = i > 0 ? [{ text: "\n" }] : [];
-    if (b.kind === "para") return [...lead, ...b.runs];
-    if (b.kind === "list") return b.items.flatMap((it, j) => [...(i > 0 || j > 0 ? [{ text: "\n" }] : []), { text: "• " }, ...it.runs]);
-    if (b.kind === "heading" || b.kind === "label") return [...lead, { text: b.text, bold: true }];
-    return [];
-  });
+  return blocksToRuns(mdBlocks(text));
 }
 
 function linesOf(v: unknown): string[] {
@@ -120,7 +112,7 @@ function linesOf(v: unknown): string[] {
     } else if (b.kind === "chips") {
       if (b.items.length) lines.push(b.items.join(", "));
     } else if (b.kind === "list") {
-      lines.push(...b.items.map((it) => it.runs.map((r) => r.text).join("").trim()).filter(Boolean));
+      lines.push(...b.items.map((it) => ((it.checked === true ? "[x] " : it.checked === false ? "[ ] " : "") + it.runs.map((r) => r.text).join("")).trim()).filter(Boolean));
     } else if (b.kind === "image") {
       const label = [b.alt, b.host].filter(Boolean).join(" — ");
       if (label) images.push(label);

@@ -108,4 +108,35 @@ describe("R6 share picture bar labels", () => {
     expect(call!.x + call!.width).toBeLessThanOrEqual(1080);
     expect(call!.y).toBeGreaterThan(category!.y + 20);
   });
+
+  it("starts 1, 2, 3 and 6 line labels at the top of their own row without overlap", async () => {
+    // Each word is 15 characters (~209 px at the fake 24px font), so each word wraps onto its own line.
+    const word = (row: number, i: number) => `L${row}${i}` + "x".repeat(12);
+    const labels = [
+      word(1, 0),
+      [0, 1].map((i) => word(2, i)).join(" "),
+      [0, 1, 2].map((i) => word(3, i)).join(" "),
+      [0, 1, 2, 3, 4, 5].map((i) => word(4, i)).join(" "),
+    ];
+    const program = 'root = Card([c])\nc = HorizontalBarChart(' + JSON.stringify(labels) + ', [Series("Parcels",[10,20,30,40])])';
+    const { calls } = fakeCanvas();
+    expect(await renderShareImage("Show chart", program, new Date("2026-12-22T14:00:00Z"))).not.toBeNull();
+    const values = calls.filter((c) => ["10", "20", "30", "40"].includes(c.text) && c.x > 300).sort((a, b) => a.y - b.y);
+    expect(values.map((c) => c.text)).toEqual(["10", "20", "30", "40"]);
+    labels.forEach((label, row) => {
+      const words = label.split(" ");
+      const lines = calls.filter((c) => words.includes(c.text)).sort((a, b) => a.y - b.y);
+      expect(lines.map((c) => c.text)).toEqual(words);
+      const rowTop = values[row].y - 32;
+      const rowHeight = Math.max(54, 16 + words.length * 24);
+      expect(lines[0].y).toBe(rowTop + 36);
+      expect(values[row].y).toBe(rowTop + 32);
+      lines.forEach((c, i) => {
+        expect(c.y).toBe(rowTop + 36 + i * 24);
+        expect(c.y - 24).toBeGreaterThanOrEqual(rowTop);
+        expect(c.y).toBeLessThanOrEqual(rowTop + rowHeight);
+      });
+      if (row > 0) expect(rowTop).toBeGreaterThanOrEqual(values[row - 1].y - 32 + Math.max(54, 16 + labels[row - 1].split(" ").length * 24));
+    });
+  });
 });

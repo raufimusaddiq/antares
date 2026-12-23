@@ -9,7 +9,7 @@ import { formatNumber } from "./format";
 // code; OpenUI programs are turned into the same blocks by openui/shareBlocks.ts.
 
 export type Run = { text: string; bold?: boolean; code?: boolean; link?: boolean; strike?: boolean; href?: string; image?: string };
-export type Item = { runs: Run[]; depth: number };
+export type Item = { runs: Run[]; depth: number; ordered?: boolean; number?: number; checked?: boolean };
 export interface SourceItem {
   title: string;
   sourceName: string;
@@ -19,9 +19,9 @@ export type Block =
   | { kind: "heading"; level: 1 | 2 | 3 | 4 | 5 | 6; text: string }
   | { kind: "label"; text: string }
   | { kind: "para"; runs: Run[]; muted?: boolean }
-  | { kind: "list"; ordered: boolean; items: Item[] }
+  | { kind: "list"; ordered: boolean; start?: number; items: Item[] }
   | { kind: "rows"; rows: [string, string][] }
-  | { kind: "table"; head: string[]; rows: string[][]; caption?: string }
+  | { kind: "table"; head: string[]; rows: string[][]; caption?: string; markdown?: boolean; displayHead?: string[]; displayRows?: string[][] }
   | { kind: "code"; text: string; language?: string }
   | { kind: "quote"; title: string; runs: Run[] }
   | { kind: "chips"; items: string[] }
@@ -40,7 +40,9 @@ interface MdNode {
   lang?: string;
   url?: string;
   identifier?: string;
+  label?: string;
   alt?: string;
+  checked?: boolean | null;
   children?: MdNode[];
 }
 
@@ -89,6 +91,8 @@ function runs(nodes: MdNode[] = [], style: Omit<Run, "text"> = {}, defs: Record<
         const url = defs[(n.identifier ?? "").toLowerCase()];
         return [{ text: imageAlt(n), ...style, ...(url ? { image: url } : {}) }];
       }
+      case "footnoteReference":
+        return [{ text: `[^${n.label ?? n.identifier ?? ""}]`, ...style }];
       default:
         return n.children ? runs(n.children, style, defs) : n.value ? [{ text: n.value, ...style }] : [];
     }
@@ -102,15 +106,25 @@ const flat = (n: MdNode) =>
     .trim();
 const blank = (rs: Run[]) => rs.every((r) => r.text.trim() === "");
 
-function items(list: MdNode, depth: number, defs: Record<string, string>): Item[] {
+function items(list: MdNode, depth: number, defs: Record<string, string>, top = true): Item[] {
+  const ordered = !!list.ordered;
+  let number = list.start ?? 1;
   return (list.children ?? []).flatMap((li) => {
     const own: Run[] = [];
     const nested: Item[] = [];
     for (const c of li.children ?? []) {
-      if (c.type === "list") nested.push(...items(c, depth + 1, defs));
+      if (c.type === "list") nested.push(...items(c, depth + 1, defs, false));
       else own.push(...(own.length > 0 ? [{ text: " " }] : []), ...(c.type === "code" ? [{ text: c.value ?? "", code: true }] : runs(c.children, {}, defs)));
     }
-    return blank(own) ? nested : [{ runs: own, depth }, ...nested];
+    const item: Item = {
+      runs: own,
+      depth,
+      ...(top ? {} : { ordered }),
+      ...(ordered ? { number } : {}),
+      ...(typeof li.checked === "boolean" ? { checked: li.checked } : {}),
+    };
+    number++;
+    return blank(own) ? nested : [item, ...nested];
   });
 }
 
@@ -124,19 +138,31 @@ function blocks(nodes: MdNode[] = [], defs: Record<string, string> = {}): Block[
         const r = n.type === "html" ? [{ text: n.value ?? "" }] : runs(n.children, {}, defs);
         return blank(r) ? [] : [{ kind: "para", runs: r }];
       }
+      case "footnoteDefinition": {
+        const r = runs(n.children, {}, defs);
+        if (blank(r)) return [];
+        return [{ kind: "para", runs: [{ text: `[^${n.label ?? n.identifier ?? ""}]: ` }, ...r] }];
+      }
       case "list": {
         const its = items(n, 0, defs);
         // A bare marker ("5." or "-") parses as a list with an empty item; the chat still shows the marker itself.
         if (its.length === 0) return [{ kind: "para", runs: [{ text: n.ordered ? `${n.start ?? 1}.` : "-" }] }];
-        return [{ kind: "list", ordered: !!n.ordered, items: its }];
+        return [{ kind: "list", ordered: !!n.ordered, ...(n.ordered ? { start: n.start ?? 1 } : {}), items: its }];
       }
       case "code":
-        return [{ kind: "code", text: n.value ?? "", language: n.lang || undefined }];
+        return [{ kind: "code", text: n.value ?? "", ...(n.lang ? { language: n.lang } : {}) }];
       case "blockquote":
-        return [{ kind: "quote", title: "", runs: (n.children ?? []).flatMap((c, i) => [...(i > 0 ? [{ text: "\n" }] : []), ...runs(c.children, {}, defs)]) }];
+        return [{ kind: "quote", title: "", runs: blocksToRuns(blocks(n.children ?? [], defs)) }];
       case "table": {
-        const [head, ...rest] = (n.children ?? []).map((row) => (row.children ?? []).map(flat));
-        return head ? [{ kind: "table", head, rows: rest }] : [];
+        const [head, ...rest] = (n.children ?? []).map((row) => (row.children ?? []).map((cell) => ({ md: runsMarkdown(runs(cell.children, {}, defs)), plain: flat(cell) })));
+        return head ? [{
+          kind: "table",
+          head: head.map((c) => c.md),
+          rows: rest.map((row) => row.map((c) => c.md)),
+          displayHead: head.map((c) => c.plain),
+          displayRows: rest.map((row) => row.map((c) => c.plain)),
+          markdown: true,
+        }] : [];
       }
       case "thematicBreak":
         return [{ kind: "rule" }];
@@ -176,6 +202,78 @@ function runsMarkdown(rs: Run[]): string {
   return rs.map(runMarkdown).join("");
 }
 
+function listNumber(item: Item, ordered: boolean, counters: number[], start = 1): number | undefined {
+  if (!ordered) return undefined;
+  let n = item.number;
+  if (n === undefined) {
+    const base = item.depth === 0 ? start : 1;
+    n = counters[item.depth] === undefined ? base : counters[item.depth] + 1;
+  }
+  counters[item.depth] = n;
+  return n;
+}
+
+function listMarker(item: Item, blockOrdered: boolean, counters: number[], start = 1): string {
+  const n = listNumber(item, item.ordered ?? blockOrdered, counters, start);
+  return n === undefined ? "- " : `${n}. `;
+}
+
+function tickText(item: Item): string {
+  return item.checked === true ? "[x] " : item.checked === false ? "[ ] " : "";
+}
+
+function listLines(b: Extract<Block, { kind: "list" }>, indent = "  "): Run[] {
+  const counters: number[] = [];
+  return b.items.flatMap((item, i) => [
+    ...(i > 0 ? [{ text: "\n" }] : []),
+    { text: indent.repeat(item.depth) + listMarker(item, b.ordered, counters, b.start) + tickText(item) },
+    ...item.runs,
+  ]);
+}
+
+/** Blocks as plain runs with line breaks, keeping list markers and task ticks. */
+export function blocksToRuns(bs: Block[]): Run[] {
+  const out: Run[] = [];
+  const add = (rs: Run[]) => {
+    if (rs.length === 0) return;
+    if (out.length > 0) out.push({ text: "\n" });
+    out.push(...rs);
+  };
+  for (const b of bs) {
+    switch (b.kind) {
+      case "para":
+        add(b.runs);
+        break;
+      case "label":
+      case "heading":
+        add([{ text: b.text, bold: true }]);
+        break;
+      case "list":
+        add(listLines(b));
+        break;
+      case "code":
+        b.text.split("\n").forEach((line) => add([{ text: line, code: true }]));
+        break;
+      case "quote":
+        add(b.runs);
+        break;
+      case "table":
+        [b.head, ...b.rows].forEach((row) => add([{ text: row.join(" | ") }]));
+        break;
+      case "rows":
+        b.rows.forEach(([k, v]) => add([{ text: `${k}: ${v}` }]));
+        break;
+      case "chips":
+        add([{ text: b.items.join(", ") }]);
+        break;
+      default:
+        add([{ text: blockToMarkdown(b) }]);
+        break;
+    }
+  }
+  return out;
+}
+
 function labelText(s: string): string {
   return s.replace(/[\[\]]/g, "\$&");
 }
@@ -193,8 +291,8 @@ function tableMarkdown(head: string[], rows: string[][], caption?: string): stri
 }
 
 /** A table block's shape, also for a bar chart's drawn bars: printed as an accessible table with its caption. */
-export function blockToTable(b: Block): { head: string[]; rows: string[][]; caption?: string } | null {
-  if (b.kind === "table") return { head: b.head, rows: b.rows, ...(b.caption ? { caption: b.caption } : {}) };
+export function blockToTable(b: Block): { head: string[]; rows: string[][]; caption?: string; markdown?: boolean } | null {
+  if (b.kind === "table") return { head: b.head, rows: b.rows, ...(b.caption ? { caption: b.caption } : {}), ...(b.markdown ? { markdown: true } : {}) };
   if (b.kind === "bars") {
     const names = b.series.map((s, i) => s || (b.series.length === 1 ? "Value" : `Series ${i + 1}`));
     const rows = b.bars.map(([label, values]) => [label, ...values.map((v) => formatNumber(v))]);
@@ -218,12 +316,7 @@ export function blockToMarkdown(b: Block): string {
       return b.items
         .map((item) => {
           const indent = "  ".repeat(item.depth);
-          let marker = "- ";
-          if (b.ordered) {
-            counters[item.depth] = (counters[item.depth] ?? 0) + 1;
-            counters.length = item.depth + 1;
-            marker = `${counters[item.depth]}. `;
-          }
+          const marker = listMarker(item, b.ordered, counters, b.start) + tickText(item);
           return indent + marker + runsMarkdown(item.runs);
         })
         .join("\n");
