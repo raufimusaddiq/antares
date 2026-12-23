@@ -156,7 +156,20 @@ function seriesOf(p: Record<string, unknown>): SeriesData[] {
   return [];
 }
 
+const CHART_NAMES: Record<string, string> = {
+  LineChart: "Line chart",
+  AreaChart: "Area chart",
+  BarChart: "Bar chart",
+  HorizontalBarChart: "Bar chart",
+  RadarChart: "Radar chart",
+  PieChart: "Pie chart",
+  RadialChart: "Radial chart",
+  SingleStackedBarChart: "Stacked bar",
+  ScatterChart: "Scatter chart",
+};
+
 function chartTable(t: string, p: Record<string, unknown>): Block[] {
+  const name = CHART_NAMES[t] ?? "Chart";
   const labels = list(p.labels).map((l) => (isNode(l) || typeof l === "object" ? cellText(l) : prim(l)));
   const horizontal = t === "HorizontalBarChart";
   const xLabel = str(p.xLabel);
@@ -164,8 +177,8 @@ function chartTable(t: string, p: Record<string, unknown>): Block[] {
   const category = horizontal ? yLabel : xLabel;
   const unit = (horizontal ? xLabel : yLabel) || str(p.unit);
   const captionBits = horizontal
-    ? [t, unit ? `Unit: ${unit}` : "", category ? `Category: ${category}` : ""]
-    : [t, xLabel ? `X: ${xLabel}` : "", yLabel ? `Y: ${yLabel}` : ""];
+    ? [name, unit ? `Unit: ${unit}` : "", category ? `Category: ${category}` : ""]
+    : [name, xLabel ? `X: ${xLabel}` : "", yLabel ? `Y: ${yLabel}` : ""];
   const caption = captionBits.filter(Boolean).join(" — ");
   if (t === "ScatterChart") {
     const datasets = list(p.datasets).map((d) => propsOf(d));
@@ -192,7 +205,7 @@ function chartTable(t: string, p: Record<string, unknown>): Block[] {
       values = list(p.labels).map((l) => propsOf(l).value);
     }
     const rows = labels2.map((l, i) => [l, cellText(values[i])]);
-    return [{ kind: "table", head: ["Label", values.length > 0 ? "Value" : "Value"], rows, caption }];
+    return [{ kind: "table", head: ["Label", "Value"], rows, caption }];
   }
   const series = seriesOf(p);
   const names = series.map((s, i) => s.name || `Series ${i + 1}`);
@@ -209,8 +222,8 @@ function chartTable(t: string, p: Record<string, unknown>): Block[] {
     })];
   });
   const seriesCaption = horizontal
-    ? [t, unit ? `Unit: ${unit}` : "", category ? `Category: ${category}` : ""].filter(Boolean).join(" — ")
-    : [t, unit ? `Unit: ${unit}` : "", xLabel && yLabel ? `X: ${xLabel}` : ""].filter(Boolean).join(" — ");
+    ? [name, unit ? `Unit: ${unit}` : "", category ? `Category: ${category}` : ""].filter(Boolean).join(" — ")
+    : [name, unit ? `Unit: ${unit}` : "", xLabel && yLabel ? `X: ${xLabel}` : ""].filter(Boolean).join(" — ");
   return [{ kind: "table", head: [category || "Label", ...names], rows, caption: seriesCaption }];
 }
 

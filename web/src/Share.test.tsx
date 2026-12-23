@@ -152,11 +152,11 @@ describe("Share", () => {
   it("shows exact values for a bar chart with a null point or stackGroups instead of drawing it ungrouped", async () => {
     const gap = 'root = Card([chart])\nchart = BarChart(["A", "B"], [Series("S", [1, null])])';
     expect(await answerBlocks(gap)).toEqual([
-      { kind: "table", head: ["Label", "S"], rows: [["A", "1"], ["B", ""]], caption: "BarChart" },
+      { kind: "table", head: ["Label", "S"], rows: [["A", "1"], ["B", ""]], caption: "Bar chart" },
     ]);
     const stacked = 'root = Card([chart])\nchart = BarChart(["A", "B"], [Series("S", [1, 2])], "grouped", "X", "Y", 200, {S: "g"})';
     expect(await answerBlocks(stacked)).toEqual([
-      { kind: "table", head: ["X", "S"], rows: [["A", "1"], ["B", "2"]], caption: "BarChart — Unit: Y — X: X" },
+      { kind: "table", head: ["X", "S"], rows: [["A", "1"], ["B", "2"]], caption: "Bar chart — Unit: Y — X: X" },
     ]);
   }, 30_000);
 });

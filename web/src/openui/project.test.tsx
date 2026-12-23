@@ -92,7 +92,7 @@ describe("one readable projection for copy, export and share", () => {
     expect(md).not.toContain("Fake default");
     expect(md).not.toContain("root = Card");
     const blocks = await answerBlocks('root = Card([c])\nc = BarChart(["A", "B"], [Series("S", [-3, 0])])');
-    expect(blocks).toEqual([{ kind: "table", head: ["Label", "S"], rows: [["A", "-3"], ["B", "0"]], caption: "BarChart" }]);
+    expect(blocks).toEqual([{ kind: "table", head: ["Label", "S"], rows: [["A", "-3"], ["B", "0"]], caption: "Bar chart" }]);
   });
 
   it("includes sources and every column of a wide table in the share blocks", async () => {
@@ -206,7 +206,7 @@ describe("reply copies, exports and pictures keep every value", () => {
     ]);
     const signed = 'root = Card([c])\nc = HorizontalBarChart(["A","B"], [Series("S",[-2,3])], "grouped", "USD", "Region")';
     expect(await answerBlocks(signed)).toEqual([
-      { kind: "table", head: ["Region", "S"], rows: [["A", "-2"], ["B", "3"]], caption: "HorizontalBarChart — Unit: USD — Category: Region" },
+      { kind: "table", head: ["Region", "S"], rows: [["A", "-2"], ["B", "3"]], caption: "Bar chart — Unit: USD — Category: Region" },
     ]);
   });
 

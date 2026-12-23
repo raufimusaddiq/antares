@@ -165,8 +165,15 @@ describe("R4 inert labels, descriptions and missing metadata", () => {
       .filter(Boolean);
     expect(typical).toHaveLength(84);
     const failures: string[] = [];
+    const componentNames = [...new Set(gallery.map((c) => c.component))];
     for (const fixture of typical) {
       const md = await answerMarkdown(fixture.program);
+      for (const name of componentNames) {
+        const word = new RegExp("\b" + name + "\b");
+        if (!word.test(md)) continue;
+        const visible = ["Label", "Value", "Series", "X", "Y", "Z", ...fixture.expectText, ...fixture.expectValues.map(String)];
+        if (!visible.some((text) => word.test(text))) failures.push(fixture.component + ": printed component name " + name);
+      }
       const placeholders = new Set<string>();
       const walk = (v: unknown): void => {
         if (Array.isArray(v)) return v.forEach(walk);
