@@ -19,6 +19,7 @@ import { canonicalHttps } from "./reply";
 // final: it is shown as its source at once.
 
 export const MAX_NODES = 600;
+export const MAX_VALUES = 10_000; // live/default data values (scalars included); 200 rows x 20 fields is ~4,200
 export const MAX_DEPTH = 12;
 export const MAX_STATEMENTS = 300;
 export const MAX_ARRAY = 200;
@@ -162,7 +163,7 @@ function queryUrlOk(raw: string, partial: boolean): boolean {
 
 function astDataProblem(node: Ast | null | undefined, partial: boolean, depth = 0, count = { n: 0 }): string | null {
   if (!node || typeof node !== "object") return null;
-  if (++count.n > MAX_NODES) return "too many components";
+  if (++count.n > MAX_VALUES) return "too many values";
   if (depth > MAX_DEPTH) return "nested too deeply";
   switch (node.k) {
     case "Str": {
@@ -1036,7 +1037,7 @@ export function hasQueryStatements(source: string, lib: GateLibrary = openuiChat
 export function sanitizeQueryData(data: unknown): unknown {
   let count = 0;
   const walk = (v: unknown, depth: number): unknown => {
-    if (++count > MAX_NODES) throw new Error("Live data is too large");
+    if (++count > MAX_VALUES) throw new Error("Live data has too many values");
     if (depth > MAX_DEPTH) throw new Error("Live data is nested too deeply");
     if (typeof v === "string") {
       if (v.length > MAX_TEXT) throw new Error("Live data text is too long");
