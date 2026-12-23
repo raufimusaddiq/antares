@@ -80,14 +80,17 @@ export function useQueryTransport(reply: ReplyContextValue, source = ""): QueryT
   const visibilityRef = useRef(new Set<() => void>());
 
   useEffect(
-    () => () => {
-      disposedRef.current = true;
-      for (const c of controllersRef.current) c.abort();
-      controllersRef.current.clear();
-      for (const list of pendingRef.current.values()) for (const p of list) p.reject(new Error("cancelled"));
-      pendingRef.current.clear();
-      for (const cancel of visibilityRef.current) cancel();
-      visibilityRef.current.clear();
+    () => {
+      disposedRef.current = false;
+      return () => {
+        disposedRef.current = true;
+        for (const c of controllersRef.current) c.abort();
+        controllersRef.current.clear();
+        for (const list of pendingRef.current.values()) for (const p of list) p.reject(new Error("cancelled"));
+        pendingRef.current.clear();
+        for (const cancel of visibilityRef.current) cancel();
+        visibilityRef.current.clear();
+      };
     },
     [],
   );

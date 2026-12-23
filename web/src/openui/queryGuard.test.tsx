@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { StrictMode } from "react";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import RichBlock from "./Block";
 import { ReplyContext } from "./reply";
@@ -536,6 +537,23 @@ describe("live data waits natively instead of rewriting expressions", () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(container.textContent).toContain("Second");
+  });
+
+  it("renders live data under StrictMode after its mount cleanup", async () => {
+    const program = [
+      "root = Card([t])",
+      `q = Query("public_json", {url: "${URL_A}"}, null)`,
+      "t = TextContent(q.title)",
+    ].join("\n");
+    vi.stubGlobal("fetch", vi.fn(async () => live({ title: "Live in StrictMode" })));
+    const { container } = render(
+      <StrictMode>
+        <ReplyContext.Provider value={{ reply: null, trusted: [URL_A], live: true }}>
+          <RichBlock source={program} />
+        </ReplyContext.Provider>
+      </StrictMode>,
+    );
+    await waitFor(() => expect(container.textContent).toContain("Live in StrictMode"));
   });
 
   it("does not refetch or lose fetched data or an independent form field when the program changes", async () => {

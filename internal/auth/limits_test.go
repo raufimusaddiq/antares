@@ -152,22 +152,60 @@ func TestSSEQuotaSurvivesCounterExpiry(t *testing.T) {
 	limits.SSEConnections = 1
 	l := newRequestLimits(limits)
 	now := time.Unix(100, 0)
-	if retry, release := l.acquire(context.Background(), "a", "GET /api/runs/{runId}/events", now); retry != 0 {
+	clock := func() time.Time { return now }
+	if retry, release := l.acquire(context.Background(), "a", "GET /api/runs/{runId}/events", clock); retry != 0 {
 		t.Fatalf("first stream denied: %d", retry)
 	} else {
 		now = now.Add(2 * time.Minute)
-		if retry, _ := l.acquire(context.Background(), "b", "POST /api/assets", now); retry != 0 {
+		if retry, _ := l.acquire(context.Background(), "b", "POST /api/assets", clock); retry != 0 {
 			t.Fatal("B denied")
 		}
-		if retry, _ := l.acquire(context.Background(), "a", "GET /api/runs/{runId}/events", now); retry != -1 {
+		if retry, _ := l.acquire(context.Background(), "a", "GET /api/runs/{runId}/events", clock); retry != -1 {
 			t.Fatalf("active stream expired: retry %d", retry)
 		}
 		release()
 	}
-	if retry, release := l.acquire(context.Background(), "a", "GET /api/runs/{runId}/events", now); retry != 0 {
+	if retry, release := l.acquire(context.Background(), "a", "GET /api/runs/{runId}/events", clock); retry != 0 {
 		t.Fatal("released slot still occupied")
 	} else {
 		release()
+	}
+}
+
+func TestReplyQueryWaitUsesInjectedClock(t *testing.T) {
+	l := newRequestLimits(DefaultLimits())
+	now := time.Unix(100, 0)
+	clock := func() time.Time { return now }
+	var releases []func()
+	for i := range replyQueriesAtOnce {
+		retry, release := l.acquire(context.Background(), "a", replyQuery, clock)
+		if retry != 0 {
+			t.Fatalf("slot %d denied: %d", i, retry)
+		}
+		releases = append(releases, release)
+	}
+	defer releases[1]()
+	done := make(chan int, 1)
+	go func() {
+		retry, release := l.acquire(context.Background(), "a", replyQuery, clock)
+		if release != nil {
+			release()
+		}
+		done <- retry
+	}()
+	select {
+	case retry := <-done:
+		t.Fatalf("wait used the real clock instead of the injected one: retry %d", retry)
+	case <-time.After(50 * time.Millisecond):
+	}
+	releases[0]()
+	select {
+	case retry := <-done:
+		if retry != 0 {
+			t.Fatalf("waiter was not admitted after release: retry %d", retry)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("waiter did not finish")
 	}
 }
 

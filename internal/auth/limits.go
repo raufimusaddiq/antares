@@ -111,7 +111,7 @@ func (a *Auth) limit(route string, next http.Handler) http.Handler {
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		u, _ := UserFrom(r.Context())
-		retry, release := a.limits.acquire(r.Context(), u.ID, route, a.now())
+		retry, release := a.limits.acquire(r.Context(), u.ID, route, a.now)
 		if retry != 0 {
 			WriteRateLimited(w, "Account request limit reached; retry later", retry)
 			return
@@ -123,11 +123,12 @@ func (a *Auth) limit(route string, next http.Handler) http.Handler {
 	})
 }
 
-func (l *requestLimits) acquire(ctx context.Context, id, route string, now time.Time) (int, func()) {
+func (l *requestLimits) acquire(ctx context.Context, id, route string, clock func() time.Time) (int, func()) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	var deadline time.Time
 	for {
+		now := clock()
 		if !now.Before(l.sweepAt) {
 			for id, b := range l.accounts {
 				if b.streams == 0 && b.imageFetches == 0 && b.queryFetches == 0 && b.waiting == 0 && !now.Before(b.start.Add(time.Minute)) {
@@ -206,9 +207,9 @@ func (l *requestLimits) acquire(ctx context.Context, id, route string, now time.
 				return 1, nil
 			}
 			if deadline.IsZero() {
-				deadline = time.Now().Add(replyWaitTimeout)
+				deadline = now.Add(replyWaitTimeout)
 			}
-			remaining := time.Until(deadline)
+			remaining := deadline.Sub(now)
 			if remaining <= 0 || ctx.Err() != nil {
 				return 1, nil
 			}
