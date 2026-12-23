@@ -165,7 +165,7 @@ export function useQueryTransport(reply: ReplyContextValue, source = ""): QueryT
         return cached.data;
       }
       put(key, raw, "loading");
-      const r = await queryReply(raw, ctl.signal);
+      const r = await queryReply(key, ctl.signal);
       if (disposedRef.current) throw new Error("cancelled");
       if (!r.ok) {
         marked = true;

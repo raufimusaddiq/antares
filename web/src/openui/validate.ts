@@ -47,21 +47,20 @@ function urlOk(url: string, partial: boolean): boolean {
 }
 
 function imageUrlOk(url: string, partial: boolean): boolean {
-  const raw = url.trim();
-  if (raw === "") return true; // Image's optional src may be absent/empty
-  const lower = raw.toLowerCase();
+  if (url === "") return true; // Image's optional src may be absent/empty
   if (partial) {
+    const lower = url.toLowerCase();
     if ("https://".startsWith(lower)) return true;
     if (!lower.startsWith("https://")) return false;
     try {
-      const u = new URL(raw);
+      const u = new URL(url);
       if (u.username || u.password || u.origin === window.location.origin) return false;
     } catch {
       // still arriving
     }
     return true;
   }
-  return canonicalHttps(raw) !== null;
+  return canonicalHttps(url) !== null;
 }
 
 export function proxyImageUrl(raw: string): string {
