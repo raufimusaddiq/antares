@@ -74,6 +74,13 @@ describe("Markdown in a real DOM", () => {
     expect(host.textContent).toContain("<img src=x onerror=alert(1)>");
     expect(host.textContent).toContain("<u>two</u>");
   });
+
+  it("keeps the start number of an ordered list", () => {
+    const host = document.createElement("div");
+    host.innerHTML = md("3. three\n4. four");
+    expect(host.querySelector("ol")?.getAttribute("start")).toBe("3");
+    expect([...host.querySelectorAll("li")].map((li) => li.textContent)).toEqual(["three", "four"]);
+  });
 });
 
 describe("wide Markdown tables stack into labelled rows", () => {

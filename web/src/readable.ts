@@ -6,7 +6,7 @@ import type { Block } from "./shareBlocks";
 // OpenUI block or media marker stays byte for byte as written; anything rich goes through the checked OpenUI
 // recovery and the same block projection as the picture, so raw openui-lang never reaches a reader.
 
-function needsProjection(text: string): boolean {
+export function needsProjection(text: string): boolean {
   if (splitMedia(text).ids.length > 0) return true;
   return splitSegments(text).some((s) => s.kind !== "md");
 }
