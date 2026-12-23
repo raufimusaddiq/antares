@@ -111,6 +111,13 @@ describe("Share", () => {
     expect(cut.lines[1].endsWith("…")).toBe(true);
   });
 
+  it("keeps a bare list marker as the words the chat shows", async () => {
+    // The chat draws "1." and "-" alone as a paragraph, not a list, so the copies say the same.
+    expect(await answerBlocks("1.")).toEqual([{ kind: "para", runs: [{ text: "1." }] }]);
+    expect(await answerBlocks("- ")).toEqual([{ kind: "para", runs: [{ text: "-" }] }]);
+    expect(await answerBlocks("- one")).toEqual([{ kind: "list", ordered: false, items: [{ runs: [{ text: "one" }], depth: 0 }] }]);
+  });
+
   it("draws an answer by its shape: headings, lists, rows, code, tags", async () => {
     expect(await answerBlocks("## Plan\n- **Day 1** see `map`\n  - nested\n\n```\nls\n```")).toEqual([
       { kind: "heading", level: 2, text: "Plan" },

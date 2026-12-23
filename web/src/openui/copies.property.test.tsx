@@ -5,7 +5,7 @@ import { gunzipSync } from "node:zlib";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render } from "@testing-library/react";
 import { answerMarkdown, projectAnswer } from "../readable";
-import { blockToMarkdown, blocksToMarkdown, type Block } from "../shareBlocks";
+import { blockToMarkdown, blockToTable, blocksToMarkdown, type Block } from "../shareBlocks";
 import { renderShareImage } from "../shareImage";
 import { formatNumber } from "../format";
 import { PrintTable } from "../ExportChat";
@@ -18,14 +18,13 @@ import { generateCases } from "./unknownGen";
 
 // Every reply the app can show, checked against the three readable forms it can be given in: Copy and the Markdown
 // download, the printed (PDF) copy, and the words drawn on the share picture. The one rule is the owner's: whatever the
-// chat shows, the copies say too. Interface chrome is not the reply and is the whole exemption list:
-// - buttons and the pager inside them, list/follow-up action labels and the "Related Queries" heading;
-// - form placeholders and slider control values (the form's authored label is kept);
-// - derived chart percentages ("55.0%" in a pie/stacked legend) and the "X-Axis:"/"Y-Axis:" prefix around an axis
+// chat shows, the copies say too. The whole exemption list, and nothing else, is interface chrome:
+// - action buttons and the pager inside them, list/follow-up action labels and the "Related Queries" heading;
+// - form control placeholders and slider control values (the form's authored label is kept);
+// - derived chart percentages ("55.0%" in a pie/radial/stacked legend) and the "X-Axis:"/"Y-Axis:" prefix around an axis
 //   name (the name itself is checked, as is every chart label, series name and value);
-// - query loading gates and the screen-reader-only chart table;
-// - the Markdown code block's fallback language label "text" (an authored language is kept);
-// - a picture taller than the canvas ceiling, which is marked "SHORTENED TO FIT" on the picture itself.
+// - query loading gates, media Load controls, the raw Source note and the screen-reader-only chart table;
+// - the Markdown code block's fallback language label "text" (an authored language is kept).
 // Brace-enclosed markdown links are compared by their visible label; the URL is still in the Markdown file.
 
 const EVAL_DIR = "/home/ubuntu/.local/share/opencode/files/docs/openui-audit-20261222/eval";
@@ -81,9 +80,24 @@ function generated(): Case[] {
   return out;
 }
 
-const CHROME = ".sr, svg, details, button, [aria-hidden='true'], input, textarea, select, option, dialog, .ou-query-states, .ou-query-state, .ou-query-fetched, .openui-follow-up-block, .openui-list-item-action, .openui-slider-wrapper, .openui-chart-legend-item-percentage";
-const FORM_PLACEHOLDERS = new Set(["Select a date", "Select a range", "Select an option"]);
-const EXEMPT = new Set(["*"]);
+// Only interface chrome is skipped; authored labels in buttons (tabs, accordions, sections, chips, option cards) and
+// every authored percentage are read as reply text.
+const CHROME = [
+  ".sr", // the screen-reader-only chart table; chartText checks the chart's labels, series, axes and values
+  "svg text[class$='-y-tick']", // a chart's auto-scaled value axis (0, 2, 4 …); every plotted value is checked instead
+  "[aria-hidden='true']",
+  ".ou-note", // raw source reveal and partial-reply notes
+  ".ou-media-gate", // a picture's Load control and host until it is loaded
+  ".ou-query-states, .ou-query-state, .ou-query-fetched", // query loading gates
+  ".openui-follow-up-block", // follow-up actions and their heading
+  ".openui-list-item-action", // a list row's action
+  ".openui-button-base, .codehead button", // action buttons, including a chart legend's Show more and Copy
+  ".openui-slider-wrapper, .openui-slider-block__controls", // slider handle and value (the authored label stays)
+  ".openui-select-trigger:not(.openui-editable-table-select-trigger)", // form select placeholder/value (editable cells are data)
+  ".openui-date-picker-renderer-floating-input-container", // date picker placeholder
+  ".openui-chart-legend-item-percentage, .openui-stacked-legend__item-value", // derived chart percentages
+  "input, textarea, select, option, dialog",
+].join(", ");
 
 /** Text the chat shows: the reply's own words, without interface chrome. */
 function visibleText(root: Element): string[] {
@@ -94,6 +108,8 @@ function visibleText(root: Element): string[] {
       if (!parent) return NodeFilter.FILTER_REJECT;
       if (parent.closest(CHROME)) return NodeFilter.FILTER_REJECT;
       if (parent.classList.contains("openui-chart-legend-axis-label")) return NodeFilter.FILTER_REJECT;
+      // A table's pager count ("1 / 5") is chrome: the copies carry every row, not a page position.
+      if (parent.tagName === "SPAN" && !parent.className && /^\d+ \/ \d+$/.test((parent.textContent ?? "").trim())) return NodeFilter.FILTER_REJECT;
       if (parent.closest(".codehead") && (node.textContent ?? "").trim() === "text") return NodeFilter.FILTER_REJECT;
       return (node.textContent ?? "").trim() ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT;
     },
@@ -124,12 +140,12 @@ function unwrapLinks(text: string): string {
     .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1");
 }
 
-/** The tokens a reply must carry everywhere: at least one letter or digit, not a form placeholder, not a derived
- *  percentage. A token cut short with an ellipsis keeps only the part that was shown. */
+/** The tokens a reply must carry everywhere: at least one letter or digit. A token cut short with an ellipsis
+ *  in the chat keeps only the part that was shown. */
 function tokens(lines: string[]): string[] {
   return [...new Set(lines)]
     .map((t) => t.replace(/\s+/g, " ").replace(/…$/, "").trim())
-    .filter((t) => /[\p{L}\p{N}]/u.test(t) && !EXEMPT.has(t) && !FORM_PLACEHOLDERS.has(t) && !/%$/.test(t.replace(/\)$/, "")));
+    .filter((t) => /[\p{L}\p{N}]/u.test(t));
 }
 
 function renderReply(text: string) {
@@ -252,13 +268,10 @@ describe("every visible value reaches the copies, the print and the picture", ()
         <div className="print-root">
           {batch.map((c, i) => (
             <section key={i} className="print-turn assistant">
-              {c.blocks.map((b, j) =>
-                b.kind === "table" ? (
-                  <PrintTable key={j} head={b.head} rows={b.rows} caption={b.caption} />
-                ) : (
-                  <Markdown key={j} text={blockToMarkdown(b)} />
-                ),
-              )}
+              {c.blocks.map((b, j) => {
+                const table = blockToTable(b);
+                return table ? <PrintTable key={j} head={table.head} rows={table.rows} caption={table.caption} /> : <Markdown key={j} text={blockToMarkdown(b)} />;
+              })}
             </section>
           ))}
         </div>,
@@ -282,14 +295,11 @@ describe("every visible value reaches the copies, the print and the picture", ()
       const drawn = await renderShareImage("Show reply", c.program, new Date("2026-12-22T00:00:00Z"));
       expect(drawn, c.label).not.toBeNull();
       if (!drawn) continue;
+      expect(drawn.cut, c.label + " shortens its picture instead of drawing every value").toBe(false);
       const pictured = norm(calls.join("\n"));
-      if (drawn.cut) {
-        expect(calls.join(" "), c.label + " says its picture was shortened").toContain("SHORTENED TO FIT");
-      } else {
-        for (const token of tokens(c.lines)) {
-          const n = norm(token);
-          if (n && !pictured.includes(n)) failures.push(c.label + ": picture lacks " + JSON.stringify(token));
-        }
+      for (const token of tokens(c.lines)) {
+        const n = norm(token);
+        if (n && !pictured.includes(n)) failures.push(c.label + ": picture lacks " + JSON.stringify(token));
       }
       vi.restoreAllMocks();
       stubCanvasContext();
@@ -297,4 +307,25 @@ describe("every visible value reaches the copies, the print and the picture", ()
 
     expect(failures).toEqual([]);
   }, 3_600_000);
+
+  it("reads authored labels and percentages as reply text, and skips only chrome", async () => {
+    const programs = [
+      'root = Card([t])\nt = Tabs([a, b])\na = TabItem("a", "Overview 42", [TextContent("A")])\nb = TabItem("b", "Costs", [TextContent("B")])',
+      'root = Card([a])\na = Accordion([x])\nx = AccordionItem("x", "How does it expire?", [TextContent("Soon")])',
+      'root = Card([c])\nc = Chips("tools", "single", [ChipItem("f", "Figma")])',
+      'root = Card([t])\nt = Table([Col("Share", ["50%", "25%"])])',
+      'root = Card([p])\np = PieChart(["A", "B"], [45, 55])',
+      'root = Card([f])\nf = Form("x", Buttons([Button("Go", @ToAssistant("Go"))]), [FormControl("Plan", Select("plan", [SelectItem("a", "A")], "Select an option"))])',
+    ];
+    const seen: string[][] = [];
+    for (const program of programs) {
+      const view = renderReply(program);
+      await act(async () => {});
+      seen.push(visibleText(view.container));
+      cleanup();
+    }
+    const all = seen.flat();
+    for (const authored of ["Overview 42", "Costs", "How does it expire?", "Figma", "50%", "25%"]) expect(all).toContain(authored);
+    for (const chrome of ["45.0", "%", "Select an option", "Go"]) expect(all).not.toContain(chrome);
+  });
 });
