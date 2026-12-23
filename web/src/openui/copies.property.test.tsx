@@ -306,7 +306,7 @@ describe("every visible value reaches the copies, the print and the picture", ()
     }
 
     expect(failures).toEqual([]);
-  }, 3_600_000);
+  }, 600_000);
 
   it("reads authored labels and percentages as reply text, and skips only chrome", async () => {
     const programs = [
