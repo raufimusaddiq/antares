@@ -7,6 +7,9 @@ import { purgeDrafts } from "./drafts";
 import type { AttachmentRef } from "./MediaPreview";
 import { grouped } from "./format";
 
+/** Server default for a new chat (internal/store/chats.go creates chats with Visualize on). */
+export const DEFAULT_VISUALIZE = true;
+
 export interface ChatSummary {
   id: string;
   title: string;
@@ -233,6 +236,22 @@ function parseTools(v: unknown): ToolNote[] {
     if (o && str(o.name) !== "") out.push({ name: str(o.name), detail: str(o.detail) });
   }
   return out;
+}
+
+export interface ReplyQueryResult {
+  data: unknown;
+  fetchedAt: string;
+}
+
+function parseReplyQuery(v: unknown): ReplyQueryResult | null {
+  const o = obj(v);
+  if (!o || !Object.hasOwn(o, "data") || typeof o.fetchedAt !== "string" || o.fetchedAt === "") return null;
+  return { data: o.data, fetchedAt: o.fetchedAt };
+}
+
+/** POST /api/reply-query: the only read-only tool, public_json for a literal https url. */
+export function queryReply(url: string, signal?: AbortSignal) {
+  return call("POST", "/api/reply-query", parseReplyQuery, { tool: "public_json", args: { url } }, undefined, signal);
 }
 
 export function parseHistory(v: unknown): HistoryPage | null {

@@ -17,7 +17,7 @@ function stripOpenUITelemetry(): Plugin {
       ["function isRuntimeTelemetryEnabled(env) {", "function isRuntimeTelemetryEnabled(env) { return false;"],
       ["function getPostHogConfig(env) {", "function getPostHogConfig(env) { return void 0;"],
     ],
-    "lang-core/dist/index.mjs": [
+    "lang-core/dist/validation-": [
       ["function recordSystemPromptGeneration(spec, inputShape) {", "function recordSystemPromptGeneration(spec, inputShape) { return;"],
       ["function prepareParserParseTelemetry() {", "function prepareParserParseTelemetry() { return void 0;"],
       ["async function postCapture(event, properties, runtime) {", "async function postCapture(event, properties, runtime) { return;"],
@@ -49,19 +49,22 @@ function stripOpenUITelemetry(): Plugin {
 // Each rewrite must match exactly once or the build fails, so a library upgrade cannot silently bring the
 // third-party request back.
 function stripThirdPartyFavicons(): Plugin {
-  const rewrites: [string, string][] = [
-    ["return `https://www.google.com/s2/favicons?sz=128&domain=${new URL(url).hostname}`;", 'return "";'],
-  ];
+  const urlReturn = 'return `https://www.google.com/s2/favicons?sz=128&domain=${new URL(url).hostname}`;';
+  const toolIcon = 'src: `https://www.google.com/s2/favicons?domain=${source.host}&sz=64`';
   return {
     name: "strip-third-party-favicons",
     enforce: "pre",
     transform(code, id) {
       const path = id.replace(/\\/g, "/");
-      if (!path.includes("react-ui/dist/genui-lib/index.mjs")) return null;
+      const genui = path.includes("react-ui/dist/genui-lib/index.mjs");
+      const root = path.endsWith("react-ui/dist/index.mjs");
+      if (!genui && !root) return null;
       let out = code;
-      for (const [from, to] of rewrites) {
-        if (out.split(from).length !== 2) this.error(`strip-third-party-favicons: expected exactly one "${from}" in ${path}; the library changed, review its favicon requests again`);
-        out = out.replace(from, to);
+      if (out.split(urlReturn).length !== 2) this.error(`strip-third-party-favicons: expected exactly one favicon URL function in ${path}; the library changed, review its favicon requests again`);
+      out = out.replace(urlReturn, 'return "";');
+      if (root) {
+        if (out.split(toolIcon).length !== 2) this.error(`strip-third-party-favicons: expected exactly one tool favicon icon in ${path}; the library changed, review its favicon requests again`);
+        out = out.replace(toolIcon, 'src: ""');
       }
       return { code: out, map: null };
     },
@@ -130,29 +133,155 @@ function loadKatexOnlyForMath(): Plugin {
   };
 }
 
+// Radix Select and react-remove-scroll inject inline <style> elements into the DOM (a viewport rule and a
+// body scroll lock). The strict style-src 'self' refuses them, logging a CSP violation every time a select opens.
+// The two rules live in styles.css instead; the build removes the injected elements.
+function stripOpenUIInlineStyles(): Plugin {
+  const selectStyle = /\/\* @__PURE__ \*\/ jsx\(\s*"style",\s*\{\s*dangerouslySetInnerHTML:\s*\{\s*__html: `\[data-radix-select-viewport\][^`]*`\s*\},\s*nonce\s*\}\s*\),/;
+  const scrollStyle = "return React.createElement(Style, { styles: getStyles(gap, !noRelative, gapMode, !noImportant ? '!important' : '') });";
+  return {
+    name: "strip-openui-inline-styles",
+    enforce: "pre",
+    transform(code, id) {
+      const p = id.replace(/\\/g, "/");
+      if (p.includes("@radix-ui/react-select/dist/index.mjs")) {
+        if (!selectStyle.test(code)) this.error("strip-openui-inline-styles: Radix Select style tag changed; review it");
+        return { code: code.replace(selectStyle, ""), map: null };
+      }
+      if (p.includes("@openuidev/react-ui/dist/genui-lib/index.mjs")) {
+        const dateInput = [
+          '		className: clsx("openui-date-picker-renderer-floating-input-container", {',
+          '			"openui-date-picker-renderer-floating-input-container-open": isOpen,',
+          '			"openui-date-picker-renderer-floating-input-container-not-open": !isOpen,',
+          '			"openui-date-picker-renderer-floating-input-container-has-no-selected-date": !hasSelectedDate',
+          '		}),',
+          '		onClick: (e) => {',
+          '			e.stopPropagation();',
+          '			setIsOpen(!isOpen);',
+          '		},',
+        ].join("\n");
+        const dateFixed = [
+          '		role: "button",',
+          '		tabIndex: 0,',
+          '		"aria-haspopup": "dialog",',
+          '		"aria-expanded": isOpen,',
+          '		className: clsx("openui-date-picker-renderer-floating-input-container", {',
+          '			"openui-date-picker-renderer-floating-input-container-open": isOpen,',
+          '			"openui-date-picker-renderer-floating-input-container-not-open": !isOpen,',
+          '			"openui-date-picker-renderer-floating-input-container-has-no-selected-date": !hasSelectedDate',
+          '		}),',
+          '		onClick: (e) => {',
+          '			e.stopPropagation();',
+          '			setIsOpen(!isOpen);',
+          '		},',
+          '		onKeyDown: (e) => {',
+          '			if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setIsOpen(!isOpen); }',
+          '		},',
+        ].join("\n");
+        if (!code.includes(dateInput)) this.error("strip-openui-inline-styles: DatePicker trigger changed; review it");
+        let out = code.replace(dateInput, dateFixed);
+        const openEffect = `		if (!isOpen) return;
+		const handleInteraction = (e) => {`;
+        const openFixed = `		if (!isOpen) return;
+		const focusTimer = setTimeout(() => { const day = menuRef.current?.querySelector('button[aria-selected="true"], td button:not([disabled])'); day?.focus(); }, 0);
+		const onEscape = (e) => { if (e.key === "Escape") setIsOpen(false); };
+		document.addEventListener("keydown", onEscape);
+		const handleInteraction = (e) => {`;
+        const cleanup = `		return () => {
+			document.body.removeEventListener("mousedown", handleInteraction);`;
+        const cleanupFixed = `		return () => {
+			clearTimeout(focusTimer);
+			document.removeEventListener("keydown", onEscape);
+			document.body.removeEventListener("mousedown", handleInteraction);`;
+        if (!out.includes(openEffect) || !out.includes(cleanup)) this.error("strip-openui-inline-styles: DatePicker effect changed; review it");
+        out = out.replace(openEffect, openFixed).replace(cleanup, cleanupFixed);
+        return { code: out, map: null };
+      }
+      if (p.includes("@openuidev/lang-core/dist/validation-") && p.endsWith(".mjs")) {
+        const from = `	if (typeof value === "object" && value !== null && !Array.isArray(value) && Object.keys(value).length === 0) return true;`;
+        const to = `	if (value instanceof Date) return false;
+` + from;
+        if (!code.includes(from)) this.error("strip-openui-inline-styles: validation isEmpty changed; review it");
+        return { code: code.replace(from, to), map: null };
+      }
+      if (p.includes("@radix-ui/react-roving-focus/dist/index.mjs")) {
+        const from = `      tabStopId,
+      children,
+      ...itemProps
+    } = props;`;
+        const to = `      tabStopId,
+      children,
+      asChild,
+      ...itemProps
+    } = props;`;
+        const from2 = `          Primitive.span,
+          {`;
+        const to2 = `          asChild ? Slot : Primitive.span,
+          {`;
+        if (!code.includes(from) || !code.includes(from2)) this.error("strip-openui-inline-styles: roving focus item changed; review it");
+        let out = 'import { Slot } from "@radix-ui/react-slot";\n' + code.replace(from, to).replace(from2, to2);
+        return { code: out, map: null };
+      }
+      if (p.includes("react-remove-scroll-bar/dist/es2015/component.js")) {
+        if (code.split(scrollStyle).length !== 2) this.error("strip-openui-inline-styles: RemoveScrollBar changed; review it");
+        return { code: code.replace(scrollStyle, "return null;"), map: null };
+      }
+      return null;
+    },
+  };
+}
+
 // @openuidev/react-ui's CodeBlock imports react-syntax-highlighter statically, so the whole Prism
 // grammar set (~1 MB) rode inside the chunk every rich reply loads, code or not. The build swaps in
 // src/openui/LazyPrism (a lazy chunk fetched when code first shows) and the two theme objects the
 // library uses, instead of the package index that bundles every theme. Each rewrite must match exactly
 // once or the build fails, so a library upgrade cannot silently bring the static import back.
 function lazyCodeHighlighter(): Plugin {
-  const rewrites: [string, string][] = [
-    ['import { oneLight, vscDarkPlus } from "react-syntax-highlighter/dist/cjs/styles/prism/index.js";',
-      'import oneLight from "react-syntax-highlighter/dist/esm/styles/prism/one-light.js";\nimport vscDarkPlus from "react-syntax-highlighter/dist/esm/styles/prism/vsc-dark-plus.js";'],
-    ['import { Prism } from "react-syntax-highlighter";', 'import { LazyPrism as Prism } from "antares-lazy-prism";'],
-  ];
+  const themes = 'import oneLight from "react-syntax-highlighter/dist/esm/styles/prism/one-light.js";\nimport vscDarkPlus from "react-syntax-highlighter/dist/esm/styles/prism/vsc-dark-plus.js";';
+  const rewritesFor = (path: string): [string, string][] => {
+    if (path.includes("react-ui/dist/genui-lib/index.mjs")) return [
+      ['import { oneLight, vscDarkPlus } from "react-syntax-highlighter/dist/cjs/styles/prism/index.js";', themes],
+      ['import { Prism } from "react-syntax-highlighter";', 'import { LazyPrism as Prism } from "antares-lazy-prism";'],
+    ];
+    if (path.endsWith("react-ui/dist/components/MarkDownRenderer/MarkDownRenderer.js")) return [
+      ['import { oneLight, vscDarkPlus } from "react-syntax-highlighter/dist/cjs/styles/prism";', themes],
+    ];
+    if (path.endsWith("react-ui/dist/components/CodeBlock/CodeBlock.js")) return [
+      ['import { Prism as SyntaxHighlighter } from "react-syntax-highlighter";', 'import { LazyPrism as SyntaxHighlighter } from "antares-lazy-prism";'],
+      ['import { vscDarkPlus } from "react-syntax-highlighter/dist/cjs/styles/prism";', 'import vscDarkPlus from "react-syntax-highlighter/dist/esm/styles/prism/vsc-dark-plus.js";'],
+    ];
+    return [];
+  };
   return {
     name: "lazy-code-highlighter",
     enforce: "pre",
     transform(code, id) {
       const path = id.replace(/\\/g, "/");
-      if (!path.includes("react-ui/dist/genui-lib/index.mjs")) return null;
+      const rewrites = rewritesFor(path);
+      if (rewrites.length === 0) return null;
       let out = code;
       for (const [from, to] of rewrites) {
         if (out.split(from).length !== 2) this.error(`lazy-code-highlighter: expected exactly one "${from}" in ${path}; the library changed, review its code highlighting again`);
         out = out.replace(from, () => to);
       }
       return { code: out, map: null };
+    },
+  };
+}
+
+// The radar's auto-wrapped category labels break words in half on a phone because the square chart eats the
+// whole container, leaving no label width. Reserve side room below 480px so words stay whole (the svg already
+// paints labels outside its square); wider screens keep their sizing.
+function reserveRadarLabelWidth(): Plugin {
+  const from = "const chartSize = Math.max(minChartSize, Math.min(maxChartSize, containerWidth || 300, availableHeight));";
+  const to = "const __cw = containerWidth || 300;\n\tconst chartSize = Math.max(minChartSize, Math.min(maxChartSize, __cw < 480 ? __cw * 0.58 : __cw, availableHeight));";
+  return {
+    name: "reserve-radar-label-width",
+    enforce: "pre",
+    transform(code, id) {
+      if (!id.replace(/\\/g, "/").includes("react-ui/dist/genui-lib/index.mjs")) return null;
+      if (code.split(from).length !== 2) this.error("reserve-radar-label-width: the radar chart sizing changed; review it");
+      return { code: code.replace(from, () => to), map: null };
     },
   };
 }
@@ -171,6 +300,7 @@ function lucideIconChunk(): Plugin {
     enforce: "pre",
     resolveId(id) {
       if (id.endsWith("lucide-react/dynamicIconImports.mjs")) return ICON_MAP;
+      if (id.replace(/\\/g, "/").endsWith("lucideDynamicImports.mjs")) return ICON_MAP;
       if (id === ICON_ALL) return ICON_ALL;
       return null;
     },
@@ -194,7 +324,7 @@ function lucideIconChunk(): Plugin {
 // The bundle is built into the directory the Go binary embeds (internal/webui),
 // so `go build` needs no Node. Production never runs Node: this is build-time only.
 export default defineConfig({
-  plugins: [react(), stripOpenUITelemetry(), stripThirdPartyFavicons(), labelSourceCarousel(), loadKatexOnlyForMath(), lazyCodeHighlighter(), lucideIconChunk()],
+  plugins: [react(), stripOpenUITelemetry(), stripOpenUIInlineStyles(), stripThirdPartyFavicons(), labelSourceCarousel(), loadKatexOnlyForMath(), lazyCodeHighlighter(), reserveRadarLabelWidth(), lucideIconChunk()],
   resolve: { alias: { "antares-lazy-prism": fileURLToPath(new URL("./src/openui/LazyPrism.tsx", import.meta.url)) } },
   build: {
     outDir: "../internal/webui/dist",

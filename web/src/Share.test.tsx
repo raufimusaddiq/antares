@@ -111,10 +111,17 @@ describe("Share", () => {
     expect(cut.lines[1].endsWith("…")).toBe(true);
   });
 
+  it("keeps a bare list marker as the words the chat shows", async () => {
+    // The chat draws "1." and "-" alone as a paragraph, not a list, so the copies say the same.
+    expect(await answerBlocks("1.")).toEqual([{ kind: "para", runs: [{ text: "1." }] }]);
+    expect(await answerBlocks("- ")).toEqual([{ kind: "para", runs: [{ text: "-" }] }]);
+    expect(await answerBlocks("- one")).toEqual([{ kind: "list", ordered: false, items: [{ runs: [{ text: "one" }], depth: 0 }] }]);
+  });
+
   it("draws an answer by its shape: headings, lists, rows, code, tags", async () => {
     expect(await answerBlocks("## Plan\n- **Day 1** see `map`\n  - nested\n\n```\nls\n```")).toEqual([
       { kind: "heading", level: 2, text: "Plan" },
-      { kind: "list", ordered: false, items: [{ runs: [{ text: "Day 1", bold: true }, { text: " see " }, { text: "map", code: true }], depth: 0 }, { runs: [{ text: "nested" }], depth: 1 }] },
+      { kind: "list", ordered: false, items: [{ runs: [{ text: "Day 1", bold: true }, { text: " see " }, { text: "map", code: true }], depth: 0 }, { runs: [{ text: "nested" }], depth: 1, ordered: false }] },
       { kind: "code", text: "ls" },
     ]);
     const program = [
@@ -141,12 +148,22 @@ describe("Share", () => {
       'kpi = OverviewCardBlock([k1, k2])',
       'k1 = OverviewCardItem("a", IconText(Icon("tag"), "info", "md", "Normal", "global"), MetricIndicatorInline("Rp 220rb"))',
       'k2 = OverviewCardItem("b", Text("text", "Cheapest"), MetricIndicatorInline("Rp 90rb"))',
-      'chart = HorizontalBarChart(["SAV", "Cloudflare"], [Series("Renewal", [230, 221])], "grouped", "Registrar", "Rp k")',
+      'chart = HorizontalBarChart(["SAV", "Cloudflare"], [Series("Renewal", [230, 221])], "grouped", "Rp k", "Registrar")',
     ].join("\n");
     expect(await answerBlocks(figures)).toEqual([
       { kind: "para", runs: [{ text: "Prices:" }] },
       { kind: "rows", rows: [["Normal", "Rp 220rb (global)"], ["Cheapest", "Rp 90rb"]] },
-      { kind: "bars", unit: "Rp k", series: ["Renewal"], bars: [["SAV", [230]], ["Cloudflare", [221]]] },
+      { kind: "bars", unit: "Rp k", category: "Registrar", series: ["Renewal"], bars: [["SAV", [230]], ["Cloudflare", [221]]] },
     ]);
   }, 30_000); // loads the OpenUI answer parser, slow when the whole suite runs at once
+  it("shows exact values for a bar chart with a null point or stackGroups instead of drawing it ungrouped", async () => {
+    const gap = 'root = Card([chart])\nchart = BarChart(["A", "B"], [Series("S", [1, null])])';
+    expect(await answerBlocks(gap)).toEqual([
+      { kind: "table", head: ["Label", "S"], rows: [["A", "1"], ["B", ""]], caption: "Bar chart" },
+    ]);
+    const stacked = 'root = Card([chart])\nchart = BarChart(["A", "B"], [Series("S", [1, 2])], "grouped", "X", "Y", 200, {S: "g"})';
+    expect(await answerBlocks(stacked)).toEqual([
+      { kind: "table", head: ["X", "S"], rows: [["A", "1"], ["B", "2"]], caption: "Bar chart — Unit: Y — X: X" },
+    ]);
+  }, 30_000);
 });

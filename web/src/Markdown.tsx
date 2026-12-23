@@ -10,14 +10,33 @@ type Block =
   | { t: "h"; level: number; text: string }
   | { t: "code"; text: string; lang: string }
   | { t: "table"; head: string[]; rows: string[][] }
-  | { t: "ul" | "ol"; items: string[] }
+  | { t: "ul" | "ol"; items: string[]; start?: number }
   | { t: "quote"; text: string };
 
 const MAX_PARSE = 200_000;
 const TABLE_RULE = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
 
 function cells(line: string): string[] {
-  return line.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((c) => c.trim());
+  let s = line.trim();
+  if (s.startsWith("|")) s = s.slice(1);
+  let slashes = 0;
+  for (let i = s.length - 2; i >= 0 && s[i] === "\\"; i--) slashes++;
+  if (s.endsWith("|") && slashes % 2 === 0) s = s.slice(0, -1);
+  const out: string[] = [];
+  let cur = "";
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (ch === "\\" && i + 1 < s.length && (s[i + 1] === "|" || s[i + 1] === "\\")) {
+      cur += s[++i];
+    } else if (ch === "\\") {
+      cur += ch;
+    } else if (ch === "|") {
+      out.push(cur.trim());
+      cur = "";
+    } else cur += ch;
+  }
+  out.push(cur.trim());
+  return out;
 }
 
 export function parseBlocks(src: string): Block[] {
@@ -55,17 +74,25 @@ export function parseBlocks(src: string): Block[] {
       const head = cells(line);
       const rows: string[][] = [];
       i += 2;
-      while (i < lines.length && lines[i].trim() !== "" && lines[i].includes("|")) rows.push(cells(lines[i++]));
+      while (i < lines.length && lines[i].trim() !== "" && lines[i].includes("|")) {
+        const row = cells(lines[i++]);
+        rows.push(Array.from({ length: head.length }, (_, j) => row[j] ?? ""));
+      }
       out.push({ t: "table", head, rows });
       continue;
     }
     const ul = /^\s*[-*+]\s+/;
     const ol = /^\s*\d+[.)]\s+/;
     if (ul.test(line) || ol.test(line)) {
-      const re = ul.test(line) ? ul : ol;
+      const ordered = ol.test(line);
+      const re = ordered ? ol : ul;
       const items: string[] = [];
-      while (i < lines.length && re.test(lines[i])) items.push(lines[i++].replace(re, ""));
-      out.push({ t: re === ul ? "ul" : "ol", items });
+      let start: number | undefined;
+      while (i < lines.length && re.test(lines[i])) {
+        if (ordered && start === undefined) start = Number(/^\s*(\d+)/.exec(lines[i])?.[1] ?? 1);
+        items.push(lines[i++].replace(re, ""));
+      }
+      out.push(ordered ? { t: "ol", items, ...(start !== undefined && start !== 1 ? { start } : {}) } : { t: "ul", items });
       continue;
     }
     const para: string[] = [];
@@ -169,7 +196,7 @@ function same(a: Block, b: Block): boolean {
       return b.t === "table" && sameList(a.head, b.head) && a.rows.length === b.rows.length && a.rows.every((r, i) => sameList(r, b.rows[i]));
     case "ul":
     case "ol":
-      return b.t === a.t && sameList(a.items, b.items);
+      return b.t === a.t && sameList(a.items, b.items) && (a.t !== "ol" || (b.t === "ol" && a.start === b.start));
     case "h":
       return b.t === "h" && a.level === b.level && a.text === b.text;
     default:
@@ -272,14 +299,8 @@ function renderBlock(b: Block, k: string): ReactNode {
       return <blockquote>{lines(b.text, k)}</blockquote>;
     case "ul":
     case "ol": {
-      const Tag = b.t;
-      return (
-        <Tag>
-          {b.items.map((it, j) => (
-            <li key={j}>{inline(it, `${k}-${j}`)}</li>
-          ))}
-        </Tag>
-      );
+      const items = b.items.map((it, j) => <li key={j}>{inline(it, `${k}-${j}`)}</li>);
+      return b.t === "ul" ? <ul>{items}</ul> : <ol start={b.start}>{items}</ol>;
     }
   }
 }

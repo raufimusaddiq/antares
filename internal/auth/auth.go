@@ -20,6 +20,7 @@ import (
 	"github.com/raufimusaddiq/antares/internal/kenari"
 	"github.com/raufimusaddiq/antares/internal/nouride"
 	"github.com/raufimusaddiq/antares/internal/obs"
+	"github.com/raufimusaddiq/antares/internal/reply"
 	"github.com/raufimusaddiq/antares/internal/store"
 )
 
@@ -53,6 +54,8 @@ type Options struct {
 	Limits *Limits // nil uses DefaultLimits
 	// Push supplies the notification routes (PushRoutes). Without it they are not mounted.
 	Push ChatHandlers
+	// Reply supplies the reply image/query routes (ReplyRoutes). Nil uses the safe default.
+	Reply ChatHandlers
 	// Blog supplies the blog routes (BlogRoutes, PublicBlogRoutes). Without it they are not mounted.
 	Blog BlogHandlers
 	// KenariUsage reads the shared provider account's usage. It is mounted on the admin tree only
@@ -105,6 +108,7 @@ type Auth struct {
 	tenants        Tenants
 	chat           ChatHandlers
 	push           ChatHandlers
+	reply          ChatHandlers
 	blog           BlogHandlers
 	blogReads      func(http.Handler) http.Handler
 	blogImages     func(http.Handler) http.Handler
@@ -133,8 +137,15 @@ func New(o Options) (*Auth, error) {
 	if limits.RunsPerMinute < 1 || limits.MessagesPerMinute < 1 || limits.UploadsPerMinute < 1 || limits.ArtifactsPerMinute < 1 || limits.HistoryPerMinute < 1 || limits.DraftWritesPerMinute < 1 || limits.SSEConnections < 1 {
 		return nil, errors.New("request limits must be positive integers")
 	}
+	if o.Reply == nil {
+		var self []string
+		if u, err := url.Parse(o.PublicOrigin); err == nil && u.Hostname() != "" {
+			self = append(self, u.Hostname())
+		}
+		o.Reply = reply.New(reply.Options{SelfHosts: self})
+	}
 	a := &Auth{limits: newRequestLimits(limits), db: o.DB, ep: o.Endpoints, clientID: o.ClientID, secret: o.ClientSecret,
-		origin: strings.TrimRight(o.PublicOrigin, "/"), client: o.HTTPClient, now: o.Now, flows: newFlowStore(), tenants: o.Tenants, chat: o.Chat, push: o.Push, blog: o.Blog, usage: o.KenariUsage, tools: o.DefaultToolsets, catalogue: o.Catalogue, nourideUpdater: o.NourideUpdater}
+		origin: strings.TrimRight(o.PublicOrigin, "/"), client: o.HTTPClient, now: o.Now, flows: newFlowStore(), tenants: o.Tenants, chat: o.Chat, push: o.Push, reply: o.Reply, blog: o.Blog, usage: o.KenariUsage, tools: o.DefaultToolsets, catalogue: o.Catalogue, nourideUpdater: o.NourideUpdater}
 	a.blogReads = a.publicBucket(blogReadsPerMinute, "Too many reads; retry later")
 	a.blogImages = a.publicBucket(blogImagesPerMinute, "Too many image reads; retry later")
 	a.ver = &verifier{ep: o.Endpoints, clientID: o.ClientID, client: o.HTTPClient, now: o.Now}

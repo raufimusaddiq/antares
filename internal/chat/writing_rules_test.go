@@ -45,7 +45,7 @@ func TestRunsCarryTheWritingRulesFirst(t *testing.T) {
 		u.do("PATCH", "/api/chats/"+c, nil, map[string]bool{"visualize": true})
 		u.send(c, "draft "+name)
 		instr, _ := runBodyFor(t, a, "draft "+name)["instructions"].(string)
-		ri, vi, pi := strings.Index(instr, writing.Text()), strings.Index(instr, "[antares-openui v3]"), strings.Index(instr, "Be brief.")
+		ri, vi, pi := strings.Index(instr, writing.Text()), strings.Index(instr, "[antares-openui v5]"), strings.Index(instr, "Be brief.")
 		if ri != 0 || !(vi > ri && pi > vi) {
 			t.Errorf("%s: order wrong (rules %d, openui %d, personality %d)", name, ri, vi, pi)
 		}

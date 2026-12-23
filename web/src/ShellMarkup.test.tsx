@@ -79,16 +79,17 @@ describe("shell markup", () => {
   it("toggles Visualize from the inline composer pill in sync with Options", async () => {
     render(<Chat email="a@example.test" onSignOut={() => {}} />);
     await waitFor(() => expect(screen.queryByText("Loading…")).toBeNull());
-    const pill = screen.getByRole("button", { name: "Visualize" });
+    const pill = () => document.querySelector("button.viz-pill") as HTMLButtonElement;
     const checkbox = screen.getByRole("checkbox", { name: /Visualize/ }) as HTMLInputElement;
-    expect(pill.getAttribute("aria-pressed")).toBe("false");
-    expect(checkbox.checked).toBe(false);
-    fireEvent.click(pill);
-    expect(pill.getAttribute("aria-pressed")).toBe("true");
+    expect(pill().getAttribute("aria-pressed")).toBe("true");
+    expect(pill().textContent).toBe("Visualize: ON");
     expect(checkbox.checked).toBe(true);
-    fireEvent.click(pill);
-    expect(pill.getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(pill());
+    expect(pill().getAttribute("aria-pressed")).toBe("false");
     expect(checkbox.checked).toBe(false);
+    fireEvent.click(pill());
+    expect(pill().getAttribute("aria-pressed")).toBe("true");
+    expect(checkbox.checked).toBe(true);
   });
 
   it("surfaces a failed inline Visualize save as a visible alert and shares busy state with the Options checkbox", async () => {
@@ -108,8 +109,8 @@ describe("shell markup", () => {
     resolveSave({ ok: false, code: "BACKEND_UNAVAILABLE", status: 503 });
     await waitFor(() => expect(pill.disabled).toBe(false));
     expect(checkbox.disabled).toBe(false);
-    expect(pill.getAttribute("aria-pressed")).toBe("false");
-    expect(checkbox.checked).toBe(false);
+    expect(pill.getAttribute("aria-pressed")).toBe("true");
+    expect(checkbox.checked).toBe(true);
     expect(screen.getAllByRole("alert").length).toBeGreaterThanOrEqual(1);
   });
 });

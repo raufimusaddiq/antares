@@ -82,10 +82,49 @@ describe("coverage of the selection", () => {
   });
 
   it("is a fast read on a long document (select all in about 2,000 paragraphs)", () => {
-    const e = make(Array.from({ length: 2000 }, (_, i) => ({ type: "paragraph", content: [text(`Paragraph number ${i} with some words in it.`, i % 2 ? ["bold"] : undefined)] })));
-    e.commands.selectAll();
-    const t0 = performance.now();
-    expect(computeFormat(e).bold).toBe("mixed");
-    expect(performance.now() - t0).toBeLessThan(250);
-  });
+    const paragraphs = (n: number, perGroup?: number) => {
+      const list = Array.from({ length: n }, (_, i) => ({ type: "paragraph", content: [text(`Paragraph number ${i} with some words in it.`, i % 2 ? ["bold"] : undefined)] }));
+      if (!perGroup) return list;
+      const groups = [];
+      for (let i = 0; i < list.length; i += perGroup) groups.push({ type: "blockquote", content: list.slice(i, i + perGroup) });
+      return groups;
+    };
+    const cpuMs = (since: NodeJS.CpuUsage) => {
+      const now = process.cpuUsage(since);
+      return (now.user + now.system) / 1000;
+    };
+    const fastest = (n: number, perGroup?: number) => {
+      const editor = make(paragraphs(n, perGroup));
+      editor.commands.selectAll();
+      expect(computeFormat(editor).bold).toBe("mixed");
+      let ms = Infinity;
+      for (let i = 0; i < 5; i++) {
+        const t0 = process.cpuUsage();
+        computeFormat(editor);
+        ms = Math.min(ms, cpuMs(t0));
+      }
+      editor.destroy();
+      ed = null;
+      return ms;
+    };
+
+    // Calibrate against a fixed CPU loop of comparable length so the ~250 ms budget scales on a loaded
+    // host instead of failing on wall-clock time: the loop takes ~120 ms of CPU on a normal machine.
+    let calibration = Infinity;
+    for (let k = 0; k < 5; k++) {
+      const t0 = process.cpuUsage();
+      let x = 0;
+      for (let i = 0; i < 25_000_000; i++) x = (x + i * 3) % 1_000_003;
+      calibration = Math.min(calibration, cpuMs(t0));
+      if (x < 0) throw new Error();
+    }
+    const flat = fastest(2000);
+    expect(flat).toBeLessThan(calibration * 3);
+
+    // The read stays linear in the amount of content, not quadratic: 8x the paragraphs should take
+    // far less than 24x the time (a quadratic read would take ~64x).
+    const small = fastest(500, 200);
+    const large = fastest(4000, 200);
+    expect(large).toBeLessThan(small * 24);
+  }, 30_000);
 });

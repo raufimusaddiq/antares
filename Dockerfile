@@ -4,6 +4,7 @@
 FROM oven/bun:1.4.4-alpine AS web
 WORKDIR /src/web
 COPY web/package.json web/bun.lock web/bunfig.toml ./
+COPY web/patches ./patches
 RUN bun install --frozen-lockfile
 COPY web/ ./
 # vite writes to ../internal/webui/dist and stamps the source hash next to it.

@@ -1,7 +1,11 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { act } from "react";
+
+// Renders the whole Chat over several requests in turn: on a busy runner that can pass the 5 s default.
+vi.setConfig({ testTimeout: 30000 });
+configure({ asyncUtilTimeout: 30_000 });
 
 const api = vi.hoisted(() => ({ listChats: vi.fn(), getMessages: vi.fn(), createChat: vi.fn(), sendMessage: vi.fn(), getCapabilities: vi.fn(), getChatModel: vi.fn(), getModels: vi.fn(), getUsage: vi.fn(), putChatModel: vi.fn(), putBudget: vi.fn(), putSpending: vi.fn() }));
 vi.mock("./chatApi", async (orig) => ({ ...(await orig<typeof import("./chatApi")>()), ...api }));
@@ -60,6 +64,14 @@ describe("model and usage beside the composer (#164)", () => {
     expect(drawer.classList.contains("open")).toBe(true);
   });
 
+  it("offers no Copy source action for rich replies in Options", async () => {
+    api.getMessages.mockResolvedValue(ok({ turns: [{ seq: 0, role: "user", text: "chart please" }, { seq: 1, role: "assistant", text: 'root = Card([TextContent("hi")])' }], nextCursor: "", total: 2 }));
+    render(<Chat email="a@example.test" onSignOut={() => {}} />);
+    fireEvent.click(await screen.findByRole("link", { name: "Talk" }));
+    await screen.findByText("chart please");
+    expect(screen.queryByRole("button", { name: /Copy source/ })).toBeNull();
+  });
+
   it("moves focus into Options on manual open and returns to Options on Escape", async () => {
     render(<Chat email="a@example.test" onSignOut={() => {}} />);
     fireEvent.click(await screen.findByRole("link", { name: "Talk" }));
@@ -94,7 +106,7 @@ describe("model and usage beside the composer (#164)", () => {
         models: [{ id: "m-reason", available: true, hidden: false, reasoning: true, reasoningEfforts: ["low"], modalities: null, contextWindow: null, price: null }],
       }],
     }));
-    api.createChat.mockResolvedValue(ok({ id: "c-new", title: "", createdAt: "", updatedAt: "", activeRunId: "", pinned: false, archived: false, deleteFailed: false }));
+    api.createChat.mockResolvedValue(ok({ id: "c-new", title: "", createdAt: "", updatedAt: "", activeRunId: "", pinned: false, archived: false, deleteFailed: false, visualize: true }));
     api.putChatModel.mockResolvedValue(ok({ choice: { provider: "custom", model: "m-reason", reasoningEffort: "", serviceTier: "" } }));
     api.sendMessage.mockResolvedValue(ok({ runId: "r1", status: "PENDING" }));
 

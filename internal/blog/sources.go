@@ -1,11 +1,10 @@
 package blog
 
 import (
-	"net"
-	"net/netip"
-	"net/url"
 	"strings"
 	"time"
+
+	"github.com/raufimusaddiq/antares/internal/publicnet"
 )
 
 // A source is an address the assistant says it used. It is shown to the author and, in a block's text, to readers, so it
@@ -15,61 +14,7 @@ import (
 // not localhost, not a name that cannot resolve publicly, and not an IP address in a private, loopback, link-local,
 // unspecified or shared range. (Names are not resolved here, so a name that points at a private address is not caught:
 // the browser, not Antares, follows the link.)
-func PublicHTTPS(s string) bool {
-	if len(s) == 0 || len(s) > 2048 || strings.TrimSpace(s) != s {
-		return false
-	}
-	u, err := url.Parse(s)
-	if err != nil || u.Scheme != "https" || u.User != nil || u.Host == "" {
-		return false
-	}
-	if p := u.Port(); p != "" && p != "443" {
-		return false
-	}
-	return publicHost(u.Hostname())
-}
-
-func publicHost(h string) bool {
-	h = strings.ToLower(strings.TrimSuffix(h, "."))
-	if h == "" || h == "localhost" || strings.HasSuffix(h, ".localhost") || strings.HasSuffix(h, ".local") ||
-		strings.HasSuffix(h, ".internal") || strings.HasSuffix(h, ".lan") || strings.HasSuffix(h, ".home") || strings.HasSuffix(h, ".invalid") {
-		return false
-	}
-	if ip, err := netip.ParseAddr(h); err == nil {
-		return publicIP(ip)
-	}
-	if net.ParseIP(h) != nil { // an odd spelling of an address (zone, mapped form)
-		return false
-	}
-	// A bare name (no dot) cannot be a public site; an all-digit last label is an address spelled strangely (2130706433).
-	i := strings.LastIndex(h, ".")
-	if i < 0 {
-		return false
-	}
-	tld := h[i+1:]
-	if tld == "" || strings.Trim(tld, "0123456789") == "" {
-		return false
-	}
-	return true
-}
-
-func publicIP(ip netip.Addr) bool {
-	ip = ip.Unmap()
-	if !ip.IsValid() || ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() ||
-		ip.IsMulticast() || ip.IsUnspecified() || ip.IsInterfaceLocalMulticast() {
-		return false
-	}
-	if ip.Is4() {
-		b := ip.As4()
-		if b[0] == 100 && b[1]&0xC0 == 64 { // 100.64.0.0/10, shared address space
-			return false
-		}
-		if b[0] == 0 || b[0] >= 240 { // "this network", reserved and broadcast
-			return false
-		}
-	}
-	return true
-}
+func PublicHTTPS(s string) bool { return publicnet.PublicHTTPS(s) }
 
 // Source is one cited address of a block.
 type Source struct {

@@ -18,6 +18,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+import { gunzipSync } from "node:zlib";
 import { measure, verdicts, CURRENT, pointerCheck } from "../web/scripts/mobile-layout.mjs";
 import { unexpectedMessages } from "../web/scripts/known-csp.mjs";
 
@@ -144,13 +145,182 @@ const KENARI_USAGE = {
   usage: { state: "OK", data: { start: 1788300000, end: 1790892000, rows: [{ model: "gemini-3-1-flash", billingKind: "payg", requests: 120, promptTokens: 480000, completionTokens: 96000, cachedPromptTokens: 0, cacheWritePromptTokens: 0, costMicroIdr: 15400000, catalogMicroIdr: 15400000 }], total: { requests: 120, promptTokens: 480000, completionTokens: 96000, cachedPromptTokens: 0, cacheWritePromptTokens: 0, costMicroIdr: 15400000, catalogMicroIdr: 15400000 } } },
 };
 
-const state = { manyPosts: false, visitor: false, meState: "ACTIVE", noWriting: false, log: [], delayMs: 15, models: false, admin: false, email: "reader@example.test", budgetReached: false, emptyList: false, hold: false, assets: new Map(), deleted: [], sent: [], failNextUpload: false, runs: new Map(), blogCheck: false, takedown: false, notices: [], posts: null, models: null, ai: null, progress: null, progressAnchor: null, entryPost: false, entryLong: false, entryDelayMs: 0, jobsTab: false, logoutFail: false, logoutDelayMs: 0, logoutStarted: false, notifications: false, templates: [], longModel: false, manyChats: false, customTable: false, held: [] };
+const state = { ouImages: [], ouQueries: [], manyPosts: false, visitor: false, meState: "ACTIVE", noWriting: false, log: [], delayMs: 15, models: false, admin: false, email: "reader@example.test", budgetReached: false, emptyList: false, hold: false, assets: new Map(), deleted: [], sent: [], failNextUpload: false, runs: new Map(), blogCheck: false, takedown: false, notices: [], posts: null, models: null, ai: null, progress: null, progressAnchor: null, entryPost: false, entryLong: false, entryDelayMs: 0, jobsTab: false, logoutFail: false, logoutDelayMs: 0, logoutStarted: false, notifications: false, templates: [], longModel: false, manyChats: false, customTable: false, held: [] };
 // A slow runner answers later than a fast one. MOCK_DELAY_MS adds that latency to the image endpoints of the mock (upload, delete, send) so
 // the ordering a slow CI runner produces can be reproduced on demand. Unset (the default) the mock answers at once.
 const MOCK_DELAY = Number(process.env.MOCK_DELAY_MS || 0);
 const later = (ms, fn) => (ms > 0 ? void setTimeout(fn, ms) : fn());
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
 const hex32 = () => Array.from({ length: 32 }, () => "0123456789abcdef"[Math.floor(Math.random() * 16)]).join("");
+
+const OU_GALLERY = JSON.parse(gunzipSync(fs.readFileSync(path.join(here, "..", "web", "src", "openui", "gallery.fixture.json.gz"))).toString("utf8"));
+const OU_ID = (n) => ("9" + n.toString(16) + "a".repeat(30));
+const OU_GROUP_IDS = [0, 1, 2, 3, 4].map(OU_ID);
+const OU_INTERACT_ID = OU_ID(5);
+const OU_STREAM_REF_ID = OU_ID(6);
+const OU_STREAM_ID = OU_ID(7);
+const OU_FAIL_ID = OU_ID(8);
+const OU_TRUSTED = [
+  "https://cdn.example.org/trusted.png", "https://cdn.example.org/inline.png",
+  "https://api.example.org/status.json", "https://api.example.org/data.json",
+  "https://fail.example.org/broken.png", "https://fail.example.org/query.json",
+  "https://api.example.org/empty.json",
+];
+const ouUrlsIn = (program) => [...program.matchAll(/https:\/\/[^\s"'\`),\]]+/g)].map((m) => m[0]);
+const OU_ADDRESS_LIST = [...new Set([...OU_GALLERY.flatMap((c) => ouUrlsIn(c.program)), ...OU_TRUSTED])];
+const OU_EXTRA = [
+  { component: "Image", kind: "trusted", program: 'root = Card([i])\ni = Image("Trusted picture", "https://cdn.example.org/trusted.png")', expectText: ["Trusted picture"], expectValues: [], safe: true, mode: "image", url: "https://cdn.example.org/trusted.png" },
+  { component: "Image", kind: "untrusted-gate", program: 'root = Card([i])\ni = Image("Secret picture", "https://untrusted.example.org/secret.png")', expectText: [], expectValues: [], safe: true, mode: "gate", url: "https://untrusted.example.org/secret.png" },
+  { component: "Image", kind: "markdown", program: 'root = Card([t])\nt = TextContent("See ![Inline diagram](https://cdn.example.org/inline.png)")', expectText: ["See", "Inline diagram"], expectValues: [], safe: true, mode: "markdown-image", url: "https://cdn.example.org/inline.png" },
+  { component: "Query", kind: "trusted", program: 'root = Card([t])\nq = Query("public_json", {url: "https://api.example.org/data.json"}, {title: "Default title"})\nt = TextContent(q.title)', expectText: ["Live data title"], expectValues: [], safe: true, mode: "query", url: "https://api.example.org/data.json" },
+  { component: "Query", kind: "untrusted-gate", program: 'root = Card([t])\nq = Query("public_json", {url: "https://untrusted-query.example.org/data.json"}, {title: "Default title"})\nt = TextContent("Untrusted query: " + q.title)', expectText: ["—"], expectValues: [], safe: true, mode: "query-gate", url: "https://untrusted-query.example.org/data.json" },
+];
+const OU_GROUPS = OU_GROUP_IDS.map((id) => ({ id, cases: [] }));
+OU_GALLERY.forEach((c, i) => OU_GROUPS[Math.min(4, Math.floor(i / 49))].cases.push({ ...c, seq: OU_GROUPS[Math.min(4, Math.floor(i / 49))].cases.length + 1 }));
+OU_EXTRA.forEach((c) => OU_GROUPS[4].cases.push({ ...c, seq: OU_GROUPS[4].cases.length + 1 }));
+for (const g of OU_GROUPS) {
+  DATA[g.id] = [
+    { seq: 0, role: "user", text: "Reference addresses: " + OU_ADDRESS_LIST.join(" ") },
+    ...g.cases.map((c) => ({ seq: c.seq, role: "assistant", text: c.program })),
+  ];
+}
+const OU_STREAM_INDICES = [0, 6, 9, 12, 28, 34, 19, 25, 38, 42, 58, 70, 104, 135, 117, 121, 113, 125, 129, 78, 100, 109, 147, 167, 155];
+
+// Expected geometry of a gallery chart program, used to check the SVG drawing itself.
+function ouSplitArgs(src) {
+  const out = [];
+  let depth = 0, start = 0, q = null;
+  for (let i = 0; i < src.length; i++) {
+    const c = src[i];
+    if (q) { if (c === "\\") i++; else if (c === q) q = null; continue; }
+    if (c === '"' || c === "'") { q = c; continue; }
+    if ("([{".includes(c)) depth++;
+    else if (")]}".includes(c)) depth--;
+    else if (c === "," && depth === 0) { out.push(src.slice(start, i).trim()); start = i + 1; }
+  }
+  const last = src.slice(start).trim();
+  if (last) out.push(last);
+  return out;
+}
+function ouChartSpec(c) {
+  if (!/^(BarChart|LineChart|AreaChart|HorizontalBarChart|RadarChart|PieChart|RadialChart|SingleStackedBarChart|ScatterChart)$/.test(c.component)) return null;
+  const stmts = {};
+  for (const line of c.program.split(/\r?\n/)) {
+    const m = /^\s*([A-Za-z_]\w*)\s*=\s*([\s\S]*)$/.exec(line);
+    if (m) stmts[m[1]] = m[2].trim();
+  }
+  const rhs = (x) => {
+    let t = String(x).trim();
+    for (let i = 0; i < 4; i++) {
+      if (/^[A-Za-z_]\w*$/.test(t) && stmts[t]) t = stmts[t].trim();
+      else break;
+    }
+    return t;
+  };
+  const arr = (x) => {
+    const t = rhs(x);
+    if (!t.startsWith("[")) return null;
+    try { return JSON.parse(t); } catch { return null; }
+  };
+  const call = (name) => {
+    const t = stmts[name];
+    if (!t) return null;
+    const m = /^([A-Za-z_]\w*)\s*\(([\s\S]*)\)$/.exec(t);
+    if (!m) return null;
+    return { name: m[1], args: ouSplitArgs(m[2]) };
+  };
+  const items = (x) => {
+    const t = rhs(x);
+    if (!t.startsWith("[") || !t.endsWith("]")) return [];
+    return ouSplitArgs(t.slice(1, -1)).map((p) => rhs(p));
+  };
+  const parseSeries = (x) => {
+    const parts = items(x);
+    return parts.map((p) => {
+      const m = /^Series\s*\(([\s\S]*)\)$/.exec(p);
+      if (!m) return { name: "", values: [] };
+      const a = ouSplitArgs(m[1]);
+      let name = String(a[0] ?? "").trim();
+      try { name = JSON.parse(name); } catch {}
+      let values = [];
+      try { values = JSON.parse(rhs(a[1])); } catch {}
+      return { name, values };
+    });
+  };
+  // find the chart statement (the one calling c.component)
+  let chartName = null;
+  for (const [name, t] of Object.entries(stmts)) if (new RegExp("^" + c.component + "\\s*\\(").test(t)) chartName = name;
+  if (!chartName) return null;
+  const cl = call(chartName);
+  if (!cl) return null;
+  const labels = arr(cl.args[0]) ?? [];
+  if (cl.name === "ScatterChart") {
+    const datasets = items(cl.args[0]).map((p) => {
+      const m = /^ScatterSeries\s*\(([\s\S]*)\)$/.exec(p);
+      if (!m) return { name: "", points: [] };
+      const a = ouSplitArgs(m[1]);
+      let name = String(a[0] ?? "").trim();
+      try { name = JSON.parse(name); } catch {}
+      const rawArr = rhs(a[1]);
+      const inner = rawArr.startsWith("[") && rawArr.endsWith("]") ? ouSplitArgs(rawArr.slice(1, -1)).map((q) => rhs(q)) : [];
+      const pts = inner.map((q) => {
+        const pt = /^Point\s*\(([^,]+),\s*([^)]+)\)$/.exec(String(q).trim());
+        return pt ? [Number(pt[1]), Number(pt[2])] : [NaN, NaN];
+      });
+      return { name, points: pts };
+    });
+    return { component: "ScatterChart", labels: [], series: [], datasets };
+  }
+  if (["PieChart", "RadialChart", "SingleStackedBarChart"].includes(cl.name)) {
+    return { component: cl.name, labels, values: arr(cl.args[1]) ?? [], series: [] };
+  }
+  if (cl.name === "RadarChart") {
+    return { component: "RadarChart", labels, series: parseSeries(cl.args[1]), variant: "line" };
+  }
+  const variant = cl.args[2] ? JSON.parse(cl.args[2]) : null;
+  return { component: cl.name, labels, series: parseSeries(cl.args[1]), variant };
+}
+
+const OU_STREAM_PROGRAMS = OU_STREAM_INDICES.map((i) => OU_GALLERY[i].program);
+DATA[OU_STREAM_REF_ID] = OU_STREAM_PROGRAMS.flatMap((program, i) => [
+  { seq: 2 * i, role: "user", text: "Stream case " + i },
+  { seq: 2 * i + 1, role: "assistant", text: program },
+]);
+DATA[OU_STREAM_ID] = [];
+DATA[OU_FAIL_ID] = [
+  { seq: 0, role: "user", text: "Failure cases: https://fail.example.org/broken.png https://fail.example.org/query.json" },
+  { seq: 1, role: "assistant", text: 'root = Card([i])\ni = Image("Broken picture", "https://fail.example.org/broken.png")' },
+  { seq: 2, role: "assistant", text: 'root = Card([t])\nq = Query("public_json", {url: "https://fail.example.org/query.json"}, {title: "Default"})\nt = TextContent("Query failure: " + q.title)' },
+];
+const OU_INTERACT_PROGRAMS = [
+  'root = Card([tabs])\ntabs = Tabs([t1, t2])\nt1 = TabItem("keyboard", "Keyboard", [c1])\nc1 = TextContent("Press Enter to confirm.")\nt2 = TabItem("touch", "Touch", [c2])\nc2 = TextContent("Tap OK to confirm.")',
+  'root = Card([acc])\nacc = Accordion([a1, a2, a3])\na1 = AccordionItem("what", "What is a cache?", [c1])\nc1 = TextContent("A cache stores results for faster reuse.")\na2 = AccordionItem("why", "Why use one?", [c2])\nc2 = TextContent("It reduces repeated work.")\na3 = AccordionItem("how", "How does it expire?", [c3])\nc3 = TextContent("Entries expire after a fixed time.")',
+  'root = Card([h, sb])\nh = CardHeader("Migration Report", "Two sections")\nsb = SectionBlock([s1, s2], true)\ns1 = SectionItem("summary", "Summary", [t1])\nt1 = TextContent("Everything completed on schedule.")\ns2 = SectionItem("next", "Next Steps", [t2])\nt2 = TextContent("Contact us with questions.")',
+  'root = Card([car])\ncar = Carousel([[s1, g1], [s2, g2], [s3, g3], [s4, g4]], "card")\ns1 = TextContent("First slide.")\ng1 = TagBlock(["One"], "sm")\ns2 = TextContent("Second slide.")\ng2 = TagBlock(["Two"], "sm")\ns3 = TextContent("Third slide.")\ng3 = TagBlock(["Three"], "sm")\ns4 = TextContent("Fourth slide.")\ng4 = TagBlock(["Four"], "sm")',
+  'root = Card([h, steps])\nh = CardHeader("Duplicate a file", "Three steps")\nsteps = Steps([s1, s2])\ns1 = StepsItem("Copy the file", "Run cp draft.txt draft-copy.txt")\ns2 = StepsItem("Check the copy", "Compare both files and confirm they match")',
+  'root = Card([txt, btns, fu])\ntxt = TextContent("Read [the guide](https://example.org/guide).")\nbtns = Buttons([b1, b2], "row")\nb1 = Button("Tell me more", @ToAssistant("Tell me more about plan A"), "primary")\nb2 = Button("Open docs", @OpenUrl("https://example.org/docs"), "secondary")\nfu = FollowUpBlock([f1])\nf1 = FollowUpItem("Show timeline")',
+  'root = Card([h, f])\nh = CardHeader("Preferences", "Ten fields in one form")\nf = Form("preferences", btns, [fc1, fc2, fc3, fc4, fc5, fc6, fc7, fc8, fc9, fc10])\nfc1 = FormControl("Name", i1)\ni1 = Input("fullName", "Your full name", "text", { required: true })\nfc2 = FormControl("Email", i2)\ni2 = Input("email", "you@example.org", "email", { required: true, email: true })\nfc3 = FormControl("Notes", ta1)\nta1 = TextArea("notes", "Tell us more", 3)\nfc4 = FormControl("Country", sel1)\nsel1 = Select("country", [si1, si2], "Select a country", { required: true })\nsi1 = SelectItem("id", "Indonesia")\nsi2 = SelectItem("sg", "Singapore")\nfc5 = FormControl("Start Date", dp1)\ndp1 = DatePicker("start", "single", { required: true })\nfc6 = FormControl("Budget", sl1)\nsl1 = Slider("budget", "discrete", 500, 10000, 500, [2500], "Budget (USD)", { required: true })\nfc7 = FormControl("Notifications", cbg1)\ncbg1 = CheckBoxGroup("notifications", [cb1, cb2], { required: true })\ncb1 = CheckBoxItem("Email alerts", "Daily summary by email", "emailAlerts", true)\ncb2 = CheckBoxItem("SMS alerts", "Urgent messages by text", "smsAlerts")\nfc8 = FormControl("Contact Method", rg1)\nrg1 = RadioGroup("contactMethod", [ri1, ri2], "email")\nri1 = RadioItem("Email", "Preferred for detailed replies", "email")\nri2 = RadioItem("Phone", "Call during office hours", "phone")\nfc9 = FormControl("Tools", chips1)\nchips1 = Chips("tools", "multiple", [ci1, ci2, ci3], {}, ["figma"])\nci1 = ChipItem("figma", "Figma", icon1)\nicon1 = Icon("figma", "design")\nci2 = ChipItem("slack", "Slack", icon2)\nicon2 = Icon("message-square", "communication")\nci3 = ChipItem("notion", "Notion")\nfc10 = FormControl("Plan", oc1)\noc1 = OptionCards("plan", "single", [oc2, oc3], { required: true })\noc2 = OptionCard("starter", "Starter", "For small teams", icon3)\nicon3 = Icon("target", "tools")\noc3 = OptionCard("growth", "Growth", "For growing teams", icon4)\nicon4 = Icon("users", "people")\nbtns = Buttons([b1, b2], "row")\nb1 = Button("Save preferences", @ToAssistant("Save preferences"), "primary")\nb2 = Button("Skip", @ToAssistant("Skip"), "secondary")',
+  'root = Card([et])\net = EditableTable("roster", [c1, c2], [r1, r2])\nc1 = { type: "text", key: "name", header: "Name" }\nc2 = { type: "select", key: "role", header: "Role", options: [o1, o2] }\no1 = { value: "eng", label: "Engineering" }\no2 = { value: "design", label: "Design" }\nr1 = { id: "1", values: ["Alex Kim", "eng"] }\nr2 = { id: "2", values: ["Jamie Lee", "design"] }',
+  'root = Card([i])\ni = Image("Secret picture", "https://untrusted.example.org/secret.png")',
+  'root = Card([t])\nq = Query("public_json", {url: "https://untrusted-query.example.org/data.json"}, {summary: "Pending"})\nt = TextContent("Query result: " + q.summary)',
+  'root = Card([sw])\nsw = SwitchGroup("preferences", [s1, s2], "card")\ns1 = SwitchItem("Email digest", "Receive a daily summary", "emailDigest", true)\ns2 = SwitchItem("Push alerts", "Notify me about urgent events", "pushAlerts", false)',
+];
+DATA[OU_INTERACT_ID] = [
+  { seq: 0, role: "user", text: "Interactive components" },
+  ...OU_INTERACT_PROGRAMS.map((text, i) => ({ seq: i + 1, role: "assistant", text })),
+];
+
+const OU_SMALL_PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAHgAAABQCAIAAABd+SbeAAAAp0lEQVR42u3ZsQ0AEAAAQYOpbWBTG6jtoVAYwQQahYRc8hNc+6GPqQsFBKBBCzRo0BRAgxboR6FjysfBBQ0aNGjQoPmCBg0aNGjQfEGDBg0aNGiBBg0aNGhzVqBBgxZo0AINGrRAg95Vavss0KBBgwYNGjRo0KBBgwYNGjRo0KBBgwYNGjRo0KBBgwYNGjRo0KBBgwYNGjRo0AINGrRAgxZo0KAF+rkWMi2fUa1ThYoAAAAASUVORK5CYII=", "base64");
+const OU_CHARTS = /^(BarChart|LineChart|AreaChart|HorizontalBarChart|RadarChart|PieChart|RadialChart|SingleStackedBarChart|ScatterChart)$/;
+const ouGroupFor = (component) => {
+  if (OU_CHARTS.test(component)) return "Charts";
+  if (["Tabs", "TabItem", "Accordion", "AccordionItem", "SectionBlock", "SectionItem", "Carousel", "Steps", "StepsItem", "Form", "FormControl", "Label", "Input", "TextArea", "Select", "SelectItem", "DatePicker", "Slider", "CheckBoxGroup", "CheckBoxItem", "RadioGroup", "RadioItem", "SwitchGroup", "SwitchItem", "Chips", "ChipItem", "OptionCards", "OptionCard", "EditableTable", "Buttons", "Button", "IconButton", "FollowUpBlock", "FollowUpItem"].includes(component)) return "Interactive";
+  if (["ListBlock", "ListItem", "EntityList", "OverviewCardBlock", "OverviewCardItem", "SnippetCardBlock", "SnippetCardItem", "ContextCardBlock", "ContextCardItem", "CompositeCardBlock", "CompositeCardItem", "VisualCardBlock", "VisualCardItem", "MetricIndicatorInline", "MetricIndicatorWithStrikethrough", "IconText", "ImageText", "ImageTextLarge", "Text", "BoldText"].includes(component)) return "Cards";
+  if (["Image", "ImageBlock", "ImageGallery", "Query"].includes(component)) return "Media";
+  if (["Table", "Col", "CodeBlock", "MarkDownRenderer", "TextContent", "Callout", "TextCallout", "TagBlock", "Tag", "Separator", "InlineHeader", "CardHeader"].includes(component)) return "Content";
+  return "Cards";
+};
+
 
 function api(req, res, url) {
   const send = (status, body) => {
@@ -270,6 +440,38 @@ function api(req, res, url) {
         { id: "c".repeat(32), email: "failing@example.test", displayName: "", role: "USER", approvalStatus: "APPROVED", tenantStatus: "FAILED", tenantCheckedAt: "2026-10-28T10:00:00Z", tenantAttempts: 3 },
       ],
     });
+  if (url.pathname === "/api/reply-image" && req.method === "GET") {
+    const raw = url.searchParams.get("url") || "";
+    state.ouImages.push(raw);
+    if (/fail\.example\.org|fail/i.test(raw) || !/^https:\/\//.test(raw)) {
+      res.writeHead(404, { "content-type": "application/json", "cache-control": "no-store" });
+      return void res.end(JSON.stringify({ error: { code: "IMAGE_UNAVAILABLE", message: "Could not read the picture" } }));
+    }
+    res.writeHead(200, { "content-type": "image/png", "cache-control": "no-store" });
+    return void res.end(OU_SMALL_PNG);
+  }
+  if (url.pathname === "/api/reply-query" && req.method === "POST") {
+    let rawBody = "";
+    req.on("data", (d) => (rawBody += d));
+    req.on("end", () => {
+      let parsed = {};
+      try { parsed = JSON.parse(rawBody || "{}"); } catch {}
+      const raw = parsed?.args?.url || "";
+      state.ouQueries.push(raw);
+      if (parsed?.tool !== "public_json" || typeof raw !== "string" || !/^https:\/\//.test(raw)) {
+        return send(400, { error: { code: "QUERY_FAILED", message: "Could not read public JSON" } });
+      }
+      if (/fail\.example\.org|fail/i.test(raw)) {
+        return send(502, { error: { code: "QUERY_FAILED", message: "Could not read public JSON" } });
+      }
+      if (/empty/i.test(raw)) return send(200, { data: [], fetchedAt: "2026-12-22T10:00:00Z" });
+      if (/untrusted-query/i.test(raw)) return send(200, { data: { summary: "Live data summary", title: "Live data title" }, fetchedAt: "2026-12-22T10:00:00Z" });
+      if (/status\.json/i.test(raw)) return send(200, { data: { summary: "All systems operational", status: "ok" }, fetchedAt: "2026-12-22T10:00:00Z" });
+      if (/data\.json/i.test(raw)) return send(200, { data: { title: "Live data title", total: 3, items: ["a", "b", "c"] }, fetchedAt: "2026-12-22T10:00:00Z" });
+      return send(200, { data: { title: "Live data title", summary: "Live data summary" }, fetchedAt: "2026-12-22T10:00:00Z" });
+    });
+    return;
+  }
   // Image upload, removal and send (the #138 gap): the same shapes the Go server documents, no model behind them.
   if (url.pathname === "/api/assets" && req.method === "POST") {
     const chunks = [];
@@ -298,7 +500,9 @@ function api(req, res, url) {
       const b = JSON.parse(body || "{}");
       const runId = hex32();
       state.sent.push({ chat: am[1], input: b.input, imageAssetIds: b.imageAssetIds ?? [], key: req.headers["idempotency-key"] });
-      state.runs.set(runId, { chat: am[1], input: b.input, ids: b.imageAssetIds ?? [] });
+      const sm = am[1] === OU_STREAM_ID ? /^Stream case (\d+)$/.exec(String(b.input || "").trim()) : null;
+      const streamProg = sm && OU_STREAM_PROGRAMS[Number(sm[1])] !== undefined ? OU_STREAM_PROGRAMS[Number(sm[1])] : null;
+      state.runs.set(runId, { chat: am[1], input: b.input, ids: b.imageAssetIds ?? [], streamProgram: streamProg });
       later(MOCK_DELAY, () => send(202, { runId }));
     });
     return;
@@ -309,15 +513,40 @@ function api(req, res, url) {
     const r = state.runs.get(am[1]);
     res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store" });
     const ev = (n, d) => res.write(`event: ${n}\ndata: ${JSON.stringify(d)}\n\n`);
+    const replyText = r.streamProgram !== null && r.streamProgram !== undefined ? r.streamProgram : `Received ${r.ids.length} image(s) and: ${r.input}`;
     if (!r.recorded) {
       // What the server would now hold for this chat, so the refetch after completion shows the same turns.
       r.recorded = true;
       const all = DATA[r.chat];
       all.push({ seq: all.length, role: "user", text: r.input, ...(r.ids.length ? { attachments: r.ids.map((assetId) => ({ assetId, mediaType: "image/png", available: true })) } : {}) });
-      all.push({ seq: all.length, role: "assistant", text: `Received ${r.ids.length} image(s) and: ${r.input}` });
+      all.push({ seq: all.length, role: "assistant", text: replyText });
     }
     ev("run.started", {});
     const output = `Received ${r.ids.length} image(s) and: ${r.input}`;
+    if (r.streamProgram !== null && r.streamProgram !== undefined) {
+      const chunks = [];
+      const src = r.streamProgram;
+      let at = 0;
+      while (at < src.length) {
+        const n = Math.min(src.length - at, 4 + ((at * 7) % 15));
+        chunks.push(src.slice(at, at + n));
+        at += n;
+      }
+      let i = 0;
+      let closed = false;
+      req.on("close", () => { closed = true; });
+      const step = () => {
+        if (closed || res.writableEnded) return;
+        if (i < chunks.length) {
+          ev("assistant.delta", { text: chunks[i++] });
+          return void setTimeout(step, 12);
+        }
+        ev("run.completed", { status: "COMPLETED", output: src });
+        res.end();
+      };
+      setTimeout(step, 15);
+      return;
+    }
     // ONLY=phone-shots holds the reply open, so the composer shows Steer and Queue beside Send.
     if (state.hold) {
       ev("assistant.delta", { text: "Working on it" });
@@ -417,7 +646,8 @@ function check(name, ok, detail) {
 
 const INSTRUMENT = () => {
   window.__csp = [];
-  document.addEventListener("securitypolicyviolation", (e) => window.__csp.push(e.violatedDirective + " " + e.blockedURI));
+  window.__cspInfo = [];
+  document.addEventListener("securitypolicyviolation", (e) => { window.__csp.push(e.violatedDirective + " " + e.blockedURI); window.__cspInfo.push({ d: e.violatedDirective, b: e.blockedURI, s: e.sample, f: e.sourceFile, l: e.lineNumber, t: e.target && (e.target.tagName + "." + String(e.target.className).slice(0,40)) }); });
   // Every blob: thumbnail of an attached image, loaded or refused (#142). Sent images in the history share data-media="thumb" but
   // load from /api/assets, so only blob: sources are recorded.
   window.__thumbs = [];
@@ -1014,7 +1244,13 @@ async function blogPages(browser, which, onlyViews) {
           if (state.log.length !== asked) editorProblems.push(`hovering made ${state.log.length - asked} request(s): ${JSON.stringify(state.log.slice(asked))}`);
         }
       }
-      await page.screenshot({ path: path.join(outDir, `${which}-${name}-${label}-${scheme}.png`), fullPage: true });
+      // Chromium cannot capture an arbitrarily tall page in one picture: the "publish too long" post is 26,000 words.
+      // Cap the evidence picture at 6,000 CSS px (12,000 device px on a phone) instead of failing the whole run.
+      const pageHeight = await page.evaluate(() => document.documentElement.scrollHeight);
+      await page.screenshot({
+        path: path.join(outDir, `${which}-${name}-${label}-${scheme}.png`),
+        ...(pageHeight > 6000 ? { clip: { x: 0, y: 0, width: w, height: 6000 } } : { fullPage: true }),
+      });
       const csp = await page.evaluate(() => window.__csp.length);
       // Signed out means the page never asks who it is: the app shell (which calls /api/me and the chat APIs) is not mounted.
       // Spec 003: the one thing a public page asks is who is reading (a single GET /api/me, answered 401 for a visitor, which the browser logs as an error).
@@ -2202,6 +2438,1417 @@ async function runtimeUpdate(browser) {
 }
 
 
+// ONLY=openui-gallery: every program of the OpenUI chat library gallery in a real chat page, at 320/390/768/1440 px,
+// light and dark, and 390 px with Larger text (20px root). Every gallery component is measured for drawing, visible
+// expected text, chart values, overflow, contrast, touch targets, text overlap, console errors, CSP and off-origin requests.
+// It also streams 25 varied programs through the fixture event stream and exercises every control by mouse and keyboard.
+
+const OU_SHOTS = "/tmp/opencode/openui-gallery";
+
+function ouDescribe(el) {
+  const tag = el.tagName.toLowerCase();
+  const cls = String(el.className && el.className.baseVal !== undefined ? el.className.baseVal : el.className || "").trim().split(/\s+/).slice(0, 2).join(".");
+  const txt = (el.getAttribute("aria-label") || el.textContent || "").trim().replace(/\s+/g, " ").slice(0, 34);
+  return tag + (cls ? "." + cls : "") + (txt ? " \"" + txt + "\"" : "");
+}
+
+async function measureOpenUICase(args) {
+  const { seq, expectText, expectValues, safe, touch, devW } = args;
+  const norm = (s) => String(s ?? "").replace(/\s+/g, " ").trim();
+  const ouDescribe = (el) => {
+    const tag = el.tagName.toLowerCase();
+    const cls = String(el.className && el.className.baseVal !== undefined ? el.className.baseVal : el.className || "").trim().split(/\s+/).slice(0, 2).join(".");
+    const txt = (el.getAttribute("aria-label") || el.textContent || "").trim().replace(/\s+/g, " ").slice(0, 34);
+    return tag + (cls ? "." + cls : "") + (txt ? ' "' + txt + '"' : "");
+  };
+  const item = document.querySelector('.vitem[data-vkey="' + seq + '"]') || document.querySelector('[data-vkey="' + seq + '"]');
+  const turn = item ? item.querySelector(".turn.assistant") || item : null;
+  const block = turn ? turn.querySelector(".ou-block") : null;
+  const fallback = turn ? turn.querySelector(".ou-fallback") : null;
+  const out = {
+    seq, drawn: Boolean(block && !fallback), fallback: Boolean(fallback), fallbackText: fallback ? norm(fallback.textContent).slice(0, 160) : "",
+    note: Boolean(turn && turn.querySelector(".ou-note")), partial: /Partial reply/.test(turn ? turn.innerText : ""),
+    missingTurn: !turn, expect: [], values: [], lowContrast: [], overlaps: [], overflow: [], small: [],
+    images: [], gates: [], queries: [], loadButtons: [], queryStates: [], chartProblems: [], controlProblems: [], textCount: 0,
+  };
+  if (!block) return out;
+  const hiddenAncestor = (el) => {
+    if (!el) return true;
+    if (el.closest(".sr")) return true;
+    for (let n = el; n && n !== document.body; n = n.parentElement) {
+      if (n.nodeType !== 1) continue;
+      if (n.hasAttribute && n.hasAttribute("hidden")) return true;
+      if (n.tagName === "DETAILS" && !n.open && el !== n.querySelector(":scope > summary")) return true;
+      const cs = getComputedStyle(n);
+      if (cs.display === "none" || cs.visibility === "hidden") return true;
+    }
+    return false;
+  };
+  const visible = (el) => {
+    if (!el || !el.isConnected || hiddenAncestor(el)) return false;
+    const cs = getComputedStyle(el);
+    if (Number(cs.opacity) === 0) return false;
+    const r = el.getBoundingClientRect();
+    return r.width > 0.5 && r.height > 0.5;
+  };
+  const depth = (el) => { let d = 0; for (let n = el; n; n = n.parentElement) d++; return d; };
+  let all = [...block.querySelectorAll("*")];
+
+  // ---- expected text: visible text, or a rendered image's alt / accessible label ----
+  const scrollAllowedX = (el) => el.closest(".openui-carousel, .openui-carousel-content, .openui-code-block-wrapper, .openui-code-block-syntax-highlighter");
+  const clipProblem = (el, rect) => {
+    const allowX = Boolean(scrollAllowedX(el));
+    for (let p = el.parentElement; p && p !== document.documentElement; p = p.parentElement) {
+      if (p === document.body || p.classList?.contains("log") || p.classList?.contains("vitem")) continue;
+      const cs = getComputedStyle(p);
+      const r = p.getBoundingClientRect();
+      if (!allowX && r.width > 0 && ["hidden", "clip"].includes(cs.overflowX)) {
+        if (rect.left < r.left - 1.5 || rect.right > r.right + 1.5) return "horizontal " + cs.overflowX + " by " + ouDescribe(p);
+      }
+      if (r.height > 0 && ["hidden", "clip"].includes(cs.overflowY)) {
+        if (rect.top < r.top - 1.5 || rect.bottom > r.bottom + 1.5) return "vertical " + cs.overflowY + " by " + ouDescribe(p);
+      }
+    }
+    const cs = getComputedStyle(el);
+    if (!allowX && ["hidden", "clip"].includes(cs.overflowX) && el.scrollWidth > el.clientWidth + 1) return "clipped in its own box";
+    if (["hidden", "clip"].includes(cs.overflowY) && el.scrollHeight > el.clientHeight + 1) return "clipped vertically in its own box";
+    return null;
+  };
+  const loose = (s) => s.replace(/\s+([.,;:!?])/g, "$1");
+  const citationStripped = (s) => s.replace(/\s*\[(\d+)\]\s*([.,;:!?])/g, "$2").replace(/\s*\[(\d+)\]\s*/g, " ");
+  const searchTarget = (rawTarget, rootEl = block) => {
+    const target = norm(rawTarget);
+    const variants = [target];
+    const stripped = norm(citationStripped(rawTarget));
+    if (stripped && stripped !== target) variants.push(stripped);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(target)) {
+      const d = new Date(target + "T00:00:00");
+      if (!Number.isNaN(d.getTime())) {
+        variants.push(d.toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" }));
+        variants.push(d.toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" }));
+      }
+    }
+    const rootAll = [...rootEl.querySelectorAll("*")];
+    let why = "missing";
+    for (const variant of variants) {
+      const lower = loose(variant).toLowerCase();
+      const cands = [];
+      for (const el of rootAll) {
+        if (["SCRIPT", "STYLE", "TITLE"].includes(el.tagName)) continue;
+        if (el.closest(".sr") || hiddenAncestor(el)) continue;
+        const isSvg = String(el.namespaceURI || "").includes("svg");
+        const text = loose(isSvg ? norm(el.textContent) : norm(el.innerText || el.textContent || ""));
+        if (text && text.toLowerCase().includes(lower)) cands.push({ el, len: norm(el.textContent).length, d: depth(el), attr: "" });
+        for (const attr of ["alt", "aria-label", "title", "placeholder"]) {
+          const v = el.getAttribute && el.getAttribute(attr);
+          if (v && loose(norm(v)).toLowerCase().includes(lower)) cands.push({ el, len: norm(v).length + 2000, d: depth(el), attr });
+        }
+      }
+      cands.sort((a, b) => a.len - b.len || b.d - a.d);
+      for (const c of cands) {
+        if (!visible(c.el)) continue;
+        const r = c.el.getBoundingClientRect();
+        const clip = clipProblem(c.el, r);
+        if (clip) { why = clip; continue; }
+        return { ok: true, why: "" };
+      }
+    }
+    return { ok: false, why };
+  };
+  for (const rawTarget of expectText) {
+    const r = searchTarget(rawTarget, block);
+    out.expect.push({ target: rawTarget, ok: r.ok, why: r.why });
+  }
+  const pending = () => out.expect.filter((e) => !e.ok);
+  const applyMissing = (rootEl) => {
+    for (const e of pending()) {
+      const r = searchTarget(e.target, rootEl);
+      if (r.ok) { e.ok = true; e.why = ""; } else if (r.why !== "missing") e.why = r.why;
+    }
+  };
+  if (pending().length) {
+    const wait = (ms) => new Promise((res) => setTimeout(res, ms));
+    const press = (el) => {
+      const o = { bubbles: true, cancelable: true, button: 0, pointerType: "mouse", isPrimary: true };
+      try { el.dispatchEvent(new PointerEvent("pointerdown", o)); } catch {}
+      el.dispatchEvent(new MouseEvent("mousedown", o));
+      try { el.dispatchEvent(new PointerEvent("pointerup", o)); } catch {}
+      el.dispatchEvent(new MouseEvent("mouseup", o));
+      el.dispatchEvent(new MouseEvent("click", o));
+    };
+    const expandState = new Map();
+    for (const el of block.querySelectorAll('.openui-accordion-trigger, .openui-foldable-section-trigger')) expandState.set(el, el.getAttribute("aria-expanded"));
+    const initialTab = block.querySelector('[role="tab"][aria-selected="true"]');
+    for (const tr of [...block.querySelectorAll('.openui-accordion-trigger[aria-expanded="false"], .openui-foldable-section-trigger[aria-expanded="false"]')]) {
+      press(tr); await wait(130); applyMissing(block); if (!pending().length) break;
+    }
+    for (const tab of [...block.querySelectorAll('[role="tab"][aria-selected="false"]')]) {
+      press(tab); await wait(130); applyMissing(block); if (!pending().length) break;
+    }
+    let pagesForward = 0;
+    if (pending().length) {
+      for (const btn of [...block.querySelectorAll('button[aria-label="Next page"]')]) {
+        if (!btn.disabled) { btn.click(); pagesForward++; await wait(120); applyMissing(block); }
+        if (!pending().length) break;
+      }
+    }
+    if (pending().length) {
+      for (const sel of [...block.querySelectorAll('.openui-select-trigger')]) {
+        press(sel); await wait(140);
+        const pop = document.querySelector('.openui-select-content') || document.querySelector('[data-radix-popper-content-wrapper]');
+        if (pop) applyMissing(pop);
+        document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true, cancelable: true }));
+        await wait(100);
+        if (document.querySelector('.openui-select-content')) {
+          const closeTarget = document.querySelector('.openui-select-content');
+          if (closeTarget) closeTarget.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true, pointerType: "mouse", button: 0 }));
+          await wait(80);
+          document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true, pointerType: "mouse", button: 0 }));
+          await wait(100);
+        }
+        if (!pending().length) break;
+      }
+    }
+    if (pending().length && block.querySelector(".openui-gallery")) {
+      const showAll = block.querySelector(".openui-gallery__show-all-button button, .openui-gallery__show-all-button");
+      const firstImg = block.querySelector(".openui-gallery__image");
+      if (showAll) showAll.click(); else if (firstImg) firstImg.click();
+      await wait(120);
+      const modal = document.querySelector(".openui-gallery__modal");
+      if (modal) applyMissing(modal);
+      const close = document.querySelector('.openui-gallery__modal button[aria-label="Close gallery"], .openui-gallery__modal button');
+      if (close) close.click(); else document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true }));
+      await wait(60);
+    }
+    for (const [el, was] of expandState) {
+      if (el.isConnected && el.getAttribute("aria-expanded") !== was) press(el);
+    }
+    if (initialTab && initialTab.isConnected && initialTab.getAttribute("aria-selected") !== "true") press(initialTab);
+    for (let i = 0; i < pagesForward; i++) {
+      const prev = block.querySelector('button[aria-label="Previous page"]');
+      if (prev && !prev.disabled) prev.click();
+    }
+    await wait(360);
+    all = [...block.querySelectorAll("*")];
+  }
+
+  // ---- chart values in visible DOM or accessible text ----
+  const pieces = [];
+  const tokenWalker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+  let tnode;
+  while ((tnode = tokenWalker.nextNode())) { const t = norm(tnode.textContent); if (t) pieces.push(t); }
+  for (const e of all) for (const a of ["alt", "aria-label", "title"]) { const v = e.getAttribute && e.getAttribute(a); if (v) pieces.push(norm(v)); }
+  const tokens = pieces.flatMap((piece) => piece.match(/-?\d+(?:\.\d+)?/g) || []).map((s) => Number(s));
+  for (const v of expectValues) {
+    const n = Number(v);
+    out.values.push({ v, ok: tokens.some((t) => Math.abs(t - n) < 1e-9) });
+  }
+
+  // ---- chart drawing geometry: bars, points, slices, zero/negative and palette ----
+  if (args.chart) {
+    const spec = args.chart;
+    const problems = [];
+    const crect = (el) => { const r = el.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height, right: r.right, bottom: r.bottom, cx: r.left + r.width / 2, cy: r.top + r.height / 2 }; };
+    const near = (a, b, tol) => Math.abs(a - b) <= tol;
+    const parseNum = (s) => {
+      const str = String(s).replace(/\u2212/g, "-").trim();
+      if (!/^[-+]?\d[\d,]*(?:\.\d+)?\s*[kKmM%]?$/.test(str)) return null;
+      let n = Number(str.replace(/[kKmM%]\s*$/, "").replace(/,/g, ""));
+      if (!Number.isFinite(n)) return null;
+      if (/[kK]$/.test(str)) n *= 1000;
+      else if (/[mM]$/.test(str)) n *= 1_000_000;
+      return n;
+    };
+    const fit = (pts, key) => {
+      if (pts.length < 2) return null;
+      const xs = pts.map((p) => p.value), ys = pts.map((p) => p[key]);
+      const vals = [...new Set(xs)].sort((a, b) => a - b);
+      if (vals.length < 2) return null;
+      const mx = xs.reduce((a, b) => a + b, 0) / xs.length, my = ys.reduce((a, b) => a + b, 0) / ys.length;
+      let num = 0, den = 0;
+      for (let i = 0; i < xs.length; i++) { num += (xs[i] - mx) * (ys[i] - my); den += (xs[i] - mx) ** 2; }
+      if (!den) return null;
+      const b = num / den, a = my - b * mx;
+      const err = Math.max(...ys.map((y, i) => Math.abs(y - (a + b * xs[i]))));
+      return { a, b, err, span: Math.max(...ys) - Math.min(...ys) };
+    };
+    const tickPoint = (el) => {
+      const m = el.getScreenCTM();
+      const x = Number(el.getAttribute("x") || 0), y = Number(el.getAttribute("y") || 0);
+      if (m && Number.isFinite(x) && Number.isFinite(y) && (el.hasAttribute("x") || el.hasAttribute("y"))) {
+        const pt = new DOMPoint(x, y).matrixTransform(m);
+        return { x: pt.x, y: pt.y };
+      }
+      const r = crect(el);
+      return { x: r.cx, y: r.cy };
+    };
+    const allTicks = () => [...block.querySelectorAll("svg text")].map((el) => {
+      const v = parseNum(el.textContent);
+      if (v === null) return null;
+      const r = crect(el);
+      if (!(r.w > 0 && r.h > 0)) return null;
+      const p = tickPoint(el);
+      return { value: v, x: p.x, y: p.y, cls: String(el.getAttribute("class") || "") };
+    }).filter(Boolean);
+    const colorOf = (el) => {
+      const cs = getComputedStyle(el);
+      return { fill: cs.fill, stroke: cs.stroke, bg: cs.backgroundColor };
+    };
+    const visibleSlicePaths = (sel) => [...block.querySelectorAll("svg path")].filter((p) => {
+      if (p.classList.contains("openui-pie-chart-track")) return false;
+      if (sel === ".pie" && !p.closest(".openui-pie-chart, .openui-pie-chart-container")) return false;
+      if (sel === ".radial" && !p.closest(".openui-radial-chart-svg-wrapper, .openui-radial-chart-container")) return false;
+      const cs = getComputedStyle(p);
+      const f = cs.fill;
+      return typeof p.getTotalLength === "function" && f && f !== "none" && f !== "rgba(0, 0, 0, 0)" && f !== "transparent";
+    });
+    const arcSpan = (path) => {
+      const len = path.getTotalLength();
+      if (!(len > 0.5)) return 0;
+      const n = 180;
+      const angs = [];
+      for (let i = 0; i <= n; i++) {
+        const pt = path.getPointAtLength((len * i) / n);
+        const rad = Math.hypot(pt.x, pt.y);
+        if (rad < 2) continue;
+        angs.push(Math.atan2(pt.y, pt.x));
+      }
+      if (angs.length < 2) return 0;
+      angs.sort((a, b) => a - b);
+      let maxGap = 0;
+      for (let i = 0; i < angs.length; i++) {
+        const a = angs[i], b = angs[(i + 1) % angs.length] + (i + 1 === angs.length ? 2 * Math.PI : 0);
+        maxGap = Math.max(maxGap, b - a);
+      }
+      return Math.max(0, 2 * Math.PI - maxGap);
+    };
+    const samplePoints = (d) => {
+      const toks = String(d || "").match(/[A-Za-z]|-?\d*\.?\d+(?:e[-+]?\d+)?/g) || [];
+      let i = 0, cmd = "", cx = 0, cy = 0, sx = 0, sy = 0;
+      const pts = [];
+      while (i < toks.length) {
+        if (/[A-Za-z]/.test(toks[i])) cmd = toks[i++];
+        const rel = cmd === cmd.toLowerCase();
+        const C = cmd.toUpperCase();
+        const next = () => Number(toks[i++]);
+        if (C === "M" || C === "L") {
+          let x = next(), y = next();
+          if (rel) { x += cx; y += cy; }
+          cx = x; cy = y; if (C === "M") { sx = x; sy = y; }
+          pts.push([cx, cy]);
+        } else if (C === "H") {
+          let x = next(); if (rel) x += cx; cx = x; pts.push([cx, cy]);
+        } else if (C === "V") {
+          let y = next(); if (rel) y += cy; cy = y; pts.push([cx, cy]);
+        } else if (C === "C") {
+          next(); next(); next(); next(); let x = next(), y = next();
+          if (rel) { x += cx; y += cy; }
+          cx = x; cy = y; pts.push([cx, cy]);
+        } else if (C === "S" || C === "Q") {
+          next(); next(); let x = next(), y = next();
+          if (rel) { x += cx; y += cy; }
+          cx = x; cy = y; pts.push([cx, cy]);
+        } else if (C === "T") {
+          let x = next(), y = next(); if (rel) { x += cx; y += cy; } cx = x; cy = y; pts.push([cx, cy]);
+        } else if (C === "A") {
+          next(); next(); next(); next(); next(); let x = next(), y = next();
+          if (rel) { x += cx; y += cy; }
+          cx = x; cy = y; pts.push([cx, cy]);
+        } else if (C === "Z") {
+          cx = sx; cy = sy;
+        } else { i++; }
+      }
+      return pts;
+    };
+    const marks = [];
+    const addMark = (el, which) => {
+      const c = colorOf(el);
+      const val = which === "bg" ? c.bg : c[which];
+      if (val && val !== "none" && val !== "rgba(0, 0, 0, 0)" && val !== "transparent") marks.push({ color: val, el });
+    };
+    if (spec.component === "BarChart" || spec.component === "HorizontalBarChart") {
+      const horiz = spec.component === "HorizontalBarChart";
+      const sel = horiz ? ".openui-horizontal-bar-chart-bar" : ".openui-bar-chart-bar";
+      const bars = [...block.querySelectorAll(sel)];
+      const rowMajor = [];
+      for (let i = 0; i < spec.labels.length; i++) for (const s of spec.series) rowMajor.push(s.values[i]);
+      const seriesMajor = [];
+      for (const s of spec.series) for (let i = 0; i < spec.labels.length; i++) seriesMajor.push(s.values[i]);
+      const expected = !horiz && spec.variant === "stacked" ? seriesMajor : rowMajor;
+      if (bars.length !== expected.length) problems.push("bar count " + bars.length + " != " + expected.length);
+      bars.forEach((b, i) => {
+        addMark(b, "fill");
+        if (i >= expected.length) return;
+        const v = Number(expected[i]);
+        const val = Number.isFinite(v) ? v : 0;
+        const r = crect(b);
+        const neg = b.classList.contains("openui-bar-chart-bar--negative") || b.classList.contains("openui-horizontal-bar-chart-bar--negative");
+        if (val < 0 && !neg) problems.push("bar " + i + " negative sign class missing");
+        if (val >= 0 && neg) problems.push("bar " + i + " positive has negative class");
+        if (Math.abs(val) < 1e-9) {
+          if ((horiz ? r.w : r.h) > 2) problems.push("zero bar " + i + " draws " + (horiz ? r.w : r.h).toFixed(1) + "px");
+        }
+      });
+      const tickKey = horiz ? "x" : "y";
+      const ticks = (() => {
+        const t = allTicks();
+        return horiz ? t.filter((x) => /x-tick/.test(x.cls) || !/y-tick/.test(x.cls)) : t.filter((x) => /y-tick/.test(x.cls) || !/x-tick/.test(x.cls));
+      })();
+      const tf = fit(ticks, tickKey);
+      if (!tf || tf.err > Math.max(4, tf.span * 0.03)) problems.push("axis ticks not linear: " + JSON.stringify({ err: tf?.err, span: tf?.span, n: ticks.length }));
+      else if ((horiz && tf.b <= 0) || (!horiz && tf.b >= 0)) problems.push("axis direction wrong: " + tf.b);
+      if (tf) {
+        const scale = Math.abs(tf.b);
+        const zero = horiz ? tf.a : tf.a;
+        let base = null;
+        bars.forEach((b, i) => {
+          const v = Number(expected[i]);
+          const val = Number.isFinite(v) ? v : 0;
+          if (Math.abs(val) < 1e-9) return;
+          const r = crect(b);
+          const dim = horiz ? r.w : r.h;
+          const want = scale * Math.abs(val);
+          if (!near(dim, want, Math.max(2.5, want * 0.06))) problems.push("bar " + i + " " + (horiz ? "width" : "height") + " " + dim.toFixed(1) + " != " + want.toFixed(1) + " for " + val + " scale=" + scale.toFixed(3) + " ticks=" + ticks.map((t) => t.value + "@" + Math.round(horiz ? t.x : t.y)).join(",") + " r=" + [r.x, r.y, r.w, r.h].map((x) => Math.round(x)).join("/"));
+          if (spec.variant !== "stacked") {
+            const bLine = horiz ? (val > 0 ? r.x : r.right) : (val > 0 ? r.bottom : r.y);
+            if (base === null) base = bLine;
+            else if (!near(base, bLine, 3)) problems.push("bar " + i + " baseline " + bLine.toFixed(1) + " != " + base.toFixed(1));
+            if (!near(base, zero, 5)) problems.push("bars baseline " + base.toFixed(1) + " != axis zero " + zero.toFixed(1));
+          }
+        });
+      }
+    } else if (spec.component === "LineChart" || spec.component === "AreaChart") {
+      const isArea = spec.component === "AreaChart";
+      const lines = [...block.querySelectorAll(isArea ? ".openui-area-chart-area-line" : ".openui-line-chart-line")];
+      if (lines.length !== spec.series.length) problems.push("series lines " + lines.length + " != " + spec.series.length);
+      lines.forEach((p) => { addMark(p, "stroke"); });
+      const ticks = allTicks();
+      const tf = fit(ticks, "y");
+      if (!tf || tf.err > Math.max(4, tf.span * 0.03) || tf.b >= 0) problems.push("y axis ticks not linear/up: " + JSON.stringify({ err: tf?.err, b: tf?.b, n: ticks.length }));
+      const expectedPts = [];
+      for (const s of spec.series) for (let i = 0; i < spec.labels.length; i++) expectedPts.push({ s: s.name, i, value: s.values[i] });
+      // Both charts draw one line path per series; transform its endpoints to client coordinates and
+      // check every value is present, y matches the axis, and x is in label order.
+      lines.forEach((p, si) => {
+        // AreaChart stacks its series: each drawn point is the running sum up to this series.
+        const rawVals = spec.series[si]?.values ?? [];
+        const vals = rawVals.map((_, i) => {
+          if (!isArea) return rawVals[i];
+          let sum = 0;
+          for (let k = 0; k <= si; k++) {
+            const v = spec.series[k]?.values[i];
+            if (Number.isFinite(v)) sum += v;
+          }
+          return sum;
+        });
+        const finiteVals = vals.filter((v) => Number.isFinite(v));
+        const m = p.getScreenCTM();
+        const toClient = ([x, y]) => {
+          if (!m) return [x, y];
+          const pt = new DOMPoint(x, y).matrixTransform(m);
+          return [pt.x, pt.y];
+        };
+        const local = samplePoints(p.getAttribute("d")).map(toClient);
+        const dots = [...block.querySelectorAll(isArea ? ".openui-area-chart-dot" : ".openui-line-chart-dot")].filter((d) => d.closest("svg"));
+        let actual = local;
+        if (!isArea && dots.length) {
+          const group = dots.slice(si * spec.labels.length, (si + 1) * spec.labels.length).map((d) => {
+            addMark(d, "fill");
+            const r = crect(d);
+            return [r.cx, r.cy];
+          });
+          if (group.length === finiteVals.length) actual = group;
+        }
+        let prevX = -Infinity;
+        actual.forEach((q, i) => {
+          if (q[0] < prevX - 0.5) problems.push((isArea ? "area" : "line") + " series " + si + " point " + i + " out of left-to-right order");
+          prevX = q[0];
+        });
+        if (actual.length === finiteVals.length) {
+          actual.forEach((q, i) => {
+            const v = finiteVals[i];
+            if (tf && Number.isFinite(v)) {
+              const wantY = tf.a + tf.b * v;
+              if (!near(q[1], wantY, Math.max(4, Math.abs(tf.span) * 0.04))) problems.push((isArea ? "area" : "line") + " series " + si + " point " + i + " y " + q[1].toFixed(1) + " != " + wantY.toFixed(1) + " for " + v);
+            }
+          });
+        } else {
+          if (actual.length < finiteVals.length) problems.push((isArea ? "area" : "line") + " series " + si + " point count " + actual.length + " < " + finiteVals.length);
+          if (isArea) {
+            finiteVals.forEach((v, i) => {
+              if (!tf || !Number.isFinite(v)) return;
+              const wantY = tf.a + tf.b * v;
+              if (!actual.some((q) => near(q[1], wantY, Math.max(5, Math.abs(tf.span) * 0.05)))) problems.push("area series " + si + " value " + i + " (" + v + ") missing from drawing");
+            });
+          }
+        }
+      });
+    } else if (spec.component === "ScatterChart") {
+      const dots = [...block.querySelectorAll(".openui-scatter-chart-dot")];
+      const expected = [];
+      for (const ds of spec.datasets) for (const pt of ds.points) expected.push({ ds: ds.name, x: pt[0], y: pt[1] });
+      if (dots.length !== expected.length) problems.push("scatter point count " + dots.length + " != " + expected.length);
+      const yt = fit(allTicks().filter((t) => /y-tick/.test(t.cls)), "y");
+      const xt = fit(allTicks().filter((t) => /x-tick/.test(t.cls)), "x");
+      if (!yt) problems.push("scatter y ticks missing");
+      if (!xt) problems.push("scatter x ticks missing");
+      dots.forEach((d, i) => {
+        addMark(d, "fill");
+        const e = expected[i];
+        if (!e) return;
+        const r = crect(d);
+        if (xt && !near(r.cx, xt.a + xt.b * e.x, Math.max(4, Math.abs(xt.span) * 0.04))) problems.push("scatter point " + i + " x " + r.cx.toFixed(1) + " != " + (xt.a + xt.b * e.x).toFixed(1) + " xticks=" + allTicks().filter((t) => /x-tick/.test(t.cls)).map((t) => t.value + "@" + Math.round(t.x)).join(",") + " r=" + Math.round(r.cx) + "/" + Math.round(r.w));
+        if (yt && !near(r.cy, yt.a + yt.b * e.y, Math.max(4, Math.abs(yt.span) * 0.04))) problems.push("scatter point " + i + " y " + r.cy.toFixed(1) + " != " + (yt.a + yt.b * e.y).toFixed(1));
+      });
+    } else if (spec.component === "RadarChart") {
+      const polys = [...block.querySelectorAll(".openui-radar-chart-polygon-stroke")];
+      const areas = [...block.querySelectorAll(".openui-radar-chart-polygon-area")];
+      if (polys.length !== spec.series.length) problems.push("radar series " + polys.length + " != " + spec.series.length);
+      const use = polys.length ? polys : areas;
+      const radii = [];
+      use.forEach((p, si) => {
+        addMark(p, polys.length ? "stroke" : "fill");
+        const pts = (p.getAttribute("points") || "").trim().split(/\s+/).map((q) => q.split(",").map(Number)).filter((q) => q.length === 2 && q.every(Number.isFinite));
+        if (pts.length !== spec.labels.length) problems.push("radar series " + si + " vertices " + pts.length + " != " + spec.labels.length);
+        pts.forEach((q, i) => {
+          const val = spec.series[si]?.values[i];
+          if (Number.isFinite(val)) radii.push({ value: val, r: Math.hypot(q[0], q[1]), si, i });
+        });
+        if (pts.length > 1) {
+          const angs = pts.map((q) => Math.hypot(q[0], q[1]) < 1 ? null : Math.atan2(q[1], q[0]));
+          let steps = 0, prev = null;
+          for (const a of angs) {
+            if (a === null) continue;
+            if (prev !== null) {
+              let d = a - prev; while (d < 0) d += 2 * Math.PI;
+              if (d > 0.01) steps++;
+            }
+            prev = a;
+          }
+          const present = angs.filter((a) => a !== null).length;
+          if (steps !== Math.max(0, present - 1) && present > 1) problems.push("radar series " + si + " vertices not in axis order");
+        }
+      });
+      const rfit = fit(radii, "r");
+      if (rfit && rfit.err > Math.max(4, rfit.span * 0.04)) problems.push("radar radii not proportional to values");
+    } else if (spec.component === "PieChart" || spec.component === "RadialChart") {
+      const allPiePaths = visibleSlicePaths(spec.component === "PieChart" ? ".pie" : ".radial");
+      // Pie and Radial draw the slices sorted by value (largest first).
+      const vals = [...(spec.values || [])].sort((a, b) => b - a);
+      const sum = vals.reduce((a, b) => a + Math.max(0, b), 0);
+      const maxVal = Math.max(0, ...vals);
+      if (allPiePaths.length !== vals.length) problems.push(spec.component + " slices " + allPiePaths.length + " != " + vals.length);
+      allPiePaths.forEach((p, i) => {
+        addMark(p, "fill");
+        const span = arcSpan(p);
+        const v = vals[i] ?? 0;
+        const want = spec.component === "PieChart" ? (sum > 0 && v > 0 ? (v / sum) * 2 * Math.PI : 0) : (maxVal > 0 && v > 0 ? (v / maxVal) * 2 * Math.PI : 0);
+        const tol = Math.max(0.16, want * 0.1);
+        if (Math.abs(span - want) > tol) problems.push(spec.component + " slice " + i + " angle " + span.toFixed(2) + " != " + want.toFixed(2) + " for " + v);
+      });
+    } else if (spec.component === "SingleStackedBarChart") {
+      const segs = [...block.querySelectorAll(".openui-segmented-bar-segment")];
+      const vals = spec.values || [];
+      if (segs.length !== vals.length) problems.push("segmented segments " + segs.length + " != " + vals.length);
+      const total = vals.reduce((a, b) => a + Math.max(0, b), 0);
+      segs.forEach((s, i) => {
+        addMark(s, "bg");
+        const pct = parseFloat(s.style.width || s.getAttribute("style")?.match(/width:\s*([\d.]+)%/)?.[1] || "0");
+        const v = vals[i] ?? 0;
+        const want = total > 0 ? (Math.max(0, v) / total) * 100 : 0;
+        if (!near(pct, want, Math.max(1.5, want * 0.05))) problems.push("segment " + i + " width " + pct.toFixed(1) + "% != " + want.toFixed(1) + "%");
+      });
+    }
+    if (marks.length) {
+      const parseC = (str) => {
+        if (!str) return null;
+        let m = /rgba?\(([^)]+)\)/.exec(str);
+        if (m) {
+          const p = m[1].split(/[ ,/]+/).filter(Boolean).map(Number);
+          if (p.length >= 3 && p.slice(0, 3).every((x) => Number.isFinite(x))) return [p[0], p[1], p[2], p[3] === undefined ? 1 : p[3]];
+        }
+        m = /color\(srgb\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)(?:\s*\/\s*([\d.]+))?\)/.exec(str);
+        if (m) return [Number(m[1]) * 255, Number(m[2]) * 255, Number(m[3]) * 255, m[4] === undefined ? 1 : Number(m[4])];
+        return null;
+      };
+      const hexC = (str) => {
+        const h = String(str || "").trim();
+        let m = /^#([0-9a-f]{6})$/i.exec(h);
+        if (m) return [parseInt(m[1].slice(0, 2), 16), parseInt(m[1].slice(2, 4), 16), parseInt(m[1].slice(4, 6), 16), 1];
+        m = /^#([0-9a-f]{3})$/i.exec(h);
+        return m ? [...m[1]].map((c) => parseInt(c + c, 16)).concat(1) : parseC(h);
+      };
+      const rootCS = getComputedStyle(document.documentElement);
+      const palette = [1, 2, 3, 4, 5].map((n) => hexC(rootCS.getPropertyValue("--chart-" + n))).filter(Boolean);
+      for (const m of marks) {
+        const c = parseC(m.color);
+        if (!c || c[3] < 0.5) continue;
+        if (!palette.some((p) => Math.abs(p[0] - c[0]) <= 2 && Math.abs(p[1] - c[1]) <= 2 && Math.abs(p[2] - c[2]) <= 2)) {
+          problems.push("chart mark colour " + m.color + " is not in the app chart palette");
+        }
+      }
+      const card = block.querySelector(".openui-card") || block;
+      let bg = parseC(getComputedStyle(card).backgroundColor);
+      if (!bg || bg[3] < 0.5) bg = parseC(getComputedStyle(document.body).backgroundColor) || [255, 255, 255, 1];
+      const lum = (c) => {
+        const f = (v) => { const s = v / 255; return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4); };
+        return 0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2]);
+      };
+      const ratio = (fg, bgc) => { const l1 = lum(fg), l2 = lum(bgc); return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05); };
+      for (const m of marks) {
+        const c = parseC(m.color);
+        if (!c || c[3] < 0.5) continue;
+        const cr = ratio(c, bg);
+        if (cr < 3) problems.push("chart colour " + m.color + " contrast " + cr.toFixed(2) + " < 3 on " + bg.slice(0, 3).map((x) => Math.round(x)).join(","));
+      }
+      const colors = [...new Set(marks.map((m) => m.color))];
+      const expectedSeries = spec.series?.length || spec.datasets?.length || (spec.component === "PieChart" || spec.component === "RadialChart" || spec.component === "SingleStackedBarChart" ? Math.min(5, (spec.values || []).filter((v) => v > 0).length) : 0);
+      if (expectedSeries > 1 && colors.length < Math.min(expectedSeries, 2) && expectedSeries === 2) problems.push("chart series colours not distinct: " + colors.join(", "));
+    }
+    out.chartProblems = [...new Set(problems)].slice(0, 12);
+  }
+
+  // ---- no page or card sideways overflow; a native carousel or code block may scroll inside itself ----
+  const pageOverflow = Math.max(
+    0,
+    document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    window.innerWidth - devW,
+  );
+  out.pageOverflow = pageOverflow;
+  const blockRect = block.getBoundingClientRect();
+  if (blockRect.right > devW + 1.5 || blockRect.left < -1.5) {
+    out.overflow.push("block extends outside viewport " + Math.round(blockRect.left) + ".." + Math.round(blockRect.right));
+  }
+  for (const el of all) {
+    if (el.closest(".sr") || !visible(el)) continue;
+    if (el.closest(".openui-carousel, .openui-carousel-content, .openui-code-block-wrapper, .openui-code-block-syntax-highlighter, .openui-medium-card-block__carousel, .openui-small-card-block__carousel, .openui-medium-card-block__carousel-track, .openui-small-card-block__carousel-track")) continue;
+    const cs = getComputedStyle(el);
+    if (["auto", "scroll"].includes(cs.overflowX) && el.scrollWidth > el.clientWidth + 1) {
+      out.overflow.push("sideways scroll in " + ouDescribe(el) + " (" + Math.round(el.scrollWidth) + ">" + Math.round(el.clientWidth) + ")");
+    }
+    const r = el.getBoundingClientRect();
+    if (r.width > 0 && r.height > 0 && (r.right > blockRect.right + 1.5 || r.left < blockRect.left - 1.5)) {
+      out.overflow.push("extends past card: " + ouDescribe(el) + " [" + Math.round(r.left) + ".." + Math.round(r.right) + " vs " + Math.round(blockRect.left) + ".." + Math.round(blockRect.right) + "]");
+    }
+  }
+  out.overflow = [...new Set(out.overflow)].slice(0, 12);
+
+  // ---- contrast ----
+  const parseColor = (str) => {
+    if (!str) return null;
+    let m = /rgba?\(([^)]+)\)/.exec(str);
+    if (m) {
+      const p = m[1].split(/[ ,/]+/).filter(Boolean).map(Number);
+      if (p.length >= 3 && p.slice(0, 3).every((x) => Number.isFinite(x))) return [p[0], p[1], p[2], p[3] === undefined ? 1 : p[3]];
+    }
+    m = /color\(srgb\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)(?:\s*\/\s*([\d.]+))?\)/.exec(str);
+    if (m) return [Number(m[1]) * 255, Number(m[2]) * 255, Number(m[3]) * 255, m[4] === undefined ? 1 : Number(m[4])];
+    return null;
+  };
+  const blend = (top, bottom) => {
+    const a = top[3] === undefined ? 1 : top[3];
+    return [top[0] * a + bottom[0] * (1 - a), top[1] * a + bottom[1] * (1 - a), top[2] * a + bottom[2] * (1 - a), 1];
+  };
+  const bgOf = (el) => {
+    const layers = [];
+    for (let n = el; n; n = n.parentElement) {
+      if (n.nodeType !== 1) continue;
+      const c = parseColor(getComputedStyle(n).backgroundColor);
+      if (c && c[3] > 0) layers.push(c);
+      if (c && c[3] >= 0.999) break;
+    }
+    let base = [255, 255, 255, 1];
+    for (let n = document.documentElement; n; n = n.parentElement) {
+      const c = parseColor(getComputedStyle(n).backgroundColor);
+      if (c && c[3] >= 0.999) { base = c; break; }
+    }
+    if (layers.length === 0) return base;
+    let out = base;
+    for (let i = layers.length - 1; i >= 0; i--) out = blend(layers[i], out);
+    return out;
+  };
+  const lum = (c) => {
+    const f = (v) => { const s = v / 255; return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4); };
+    return 0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2]);
+  };
+  const contrastOf = (fg, bg) => {
+    const a = fg[3] === undefined ? 1 : fg[3];
+    const c = [fg[0] * a + bg[0] * (1 - a), fg[1] * a + bg[1] * (1 - a), fg[2] * a + bg[2] * (1 - a), 1];
+    const l1 = lum(c), l2 = lum(bg);
+    return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+  };
+  const seenContrast = new Set();
+  const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+  let node;
+  while ((node = walker.nextNode())) {
+    const txt = norm(node.textContent);
+    if (!txt) continue;
+    const el = node.parentElement;
+    if (!el || !visible(el)) continue;
+    if (el.closest(".sr")) continue;
+    const cs = getComputedStyle(el);
+    let fg = parseColor(cs.color);
+    if (String(el.namespaceURI || "").includes("svg")) {
+      const fill = parseColor(cs.fill);
+      if (fill) fg = fill;
+    }
+    if (!fg) continue;
+    const bg = bgOf(el);
+    const ratio = contrastOf(fg, bg);
+    if (ratio < 4.5) {
+      const key = txt.slice(0, 24) + "|" + cs.color + "|" + bg.map((x) => Math.round(x)).join(",");
+      if (!seenContrast.has(key)) {
+        seenContrast.add(key);
+        const rr = el.getBoundingClientRect();
+        if (rr.width > 0.5 && rr.height > 0.5)
+          out.lowContrast.push({ text: txt.slice(0, 28), ratio: Number(ratio.toFixed(2)), color: cs.color, bg: bg.slice(0, 3).map((x) => Math.round(x)).join(","), el: ouDescribe(el) });
+      }
+    }
+  }
+  out.lowContrast = out.lowContrast.slice(0, 10);
+
+  // ---- touch targets ----
+  if (touch) {
+    const controls = [...block.querySelectorAll('button, a[href], input:not([type="hidden"]), select, textarea, summary, [role="button"], [role="tab"], [role="combobox"], [role="slider"], [role="switch"], [role="checkbox"], [role="radio"]')];
+    const seen = new Set();
+    for (const orig of controls) {
+      if (!visible(orig)) continue;
+      let el = orig;
+      if (orig.matches('input[type="checkbox"], input[type="radio"]')) el = orig.closest("label") || orig;
+      if (seen.has(el)) continue;
+      seen.add(el);
+      const r = el.getBoundingClientRect();
+      if (r.width < 43.5 || r.height < 43.5) out.small.push({ el: ouDescribe(el), w: Math.round(r.width), h: Math.round(r.height) });
+    }
+    out.small = out.small.slice(0, 12);
+  }
+
+  // ---- touch controls keep a 20px visual mark inside a 44px hit area; fields keep labels close; full-width buttons centre text ----
+  const controlProblems = [];
+  for (const el of block.querySelectorAll(".openui-checkbox-item-root, .openui-radio-item-root, .openui-switch-item-root")) {
+    if (!visible(el)) continue;
+    const r = el.getBoundingClientRect();
+    if (r.width < 43.5 || r.height < 43.5) controlProblems.push(ouDescribe(el) + " hit area " + Math.round(r.width) + "x" + Math.round(r.height));
+    if (el.classList.contains("openui-checkbox-item-root") || el.classList.contains("openui-switch-item-root")) {
+      const before = getComputedStyle(el, "::before");
+      const bw = parseFloat(before.width), bh = parseFloat(before.height);
+      if (el.classList.contains("openui-checkbox-item-root") && (Math.round(bw) !== 20 || Math.round(bh) !== 20)) controlProblems.push("checkbox visual box " + bw + "x" + bh);
+      if (el.classList.contains("openui-switch-item-root") && !(bh >= 18 && bh <= 22 && bw >= 30 && bw <= 44)) controlProblems.push("switch visual " + bw + "x" + bh);
+    } else {
+      const svg = el.querySelector("svg");
+      if (svg) {
+        const sr = svg.getBoundingClientRect();
+        if (Math.round(sr.width) !== 20 || Math.round(sr.height) !== 20) controlProblems.push("radio visual " + Math.round(sr.width) + "x" + Math.round(sr.height));
+      }
+    }
+  }
+  for (const fc of block.querySelectorAll(".openui-form-control")) {
+    const label = fc.querySelector(":scope > .openui-label");
+    if (!label) continue;
+    const field = label.nextElementSibling;
+    if (!field) continue;
+    const lr = label.getBoundingClientRect(), fr = field.getBoundingClientRect();
+    const gap = fr.top - lr.bottom;
+    if (gap > 12) controlProblems.push("form label gap " + gap.toFixed(1) + "px");
+  }
+  for (const b of block.querySelectorAll(".openui-buttons-vertical .openui-button-base")) {
+    if (!visible(b)) continue;
+    const cs = getComputedStyle(b);
+    if (cs.justifyContent !== "center" || cs.textAlign !== "center") controlProblems.push("full-width button text not centred: " + cs.justifyContent + "/" + cs.textAlign);
+  }
+  out.controlProblems = controlProblems.slice(0, 8);
+
+  // ---- text / value rectangles must not overlap ----
+  const rects = [];
+  let nid = 0;
+  const tw = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+  while ((node = tw.nextNode())) {
+    const txt = norm(node.textContent);
+    if (!txt) continue;
+    const el = node.parentElement;
+    if (!el || !visible(el) || el.closest(".sr")) continue;
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    const list = [...range.getClientRects()].filter((r) => r.width > 0.5 && r.height > 0.5);
+    ++nid;
+    for (const r of list) {
+      let vis = { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+      let ignore = false;
+      for (let p = el.parentElement; p && p !== document.documentElement; p = p.parentElement) {
+        if (p === document.body || p.classList?.contains("log") || p.classList?.contains("vitem")) continue;
+        const cs = getComputedStyle(p);
+        if (!["hidden", "clip", "auto", "scroll"].includes(cs.overflowX) && !["hidden", "clip", "auto", "scroll"].includes(cs.overflowY)) continue;
+        const pr = p.getBoundingClientRect();
+        if (["hidden", "clip", "auto", "scroll"].includes(cs.overflowX)) {
+          vis.left = Math.max(vis.left, pr.left); vis.right = Math.min(vis.right, pr.right);
+        }
+        if (["hidden", "clip", "auto", "scroll"].includes(cs.overflowY)) {
+          vis.top = Math.max(vis.top, pr.top); vis.bottom = Math.min(vis.bottom, pr.bottom);
+        }
+        if (vis.right - vis.left <= 1 || vis.bottom - vis.top <= 1) { ignore = true; break; }
+      }
+      if (!ignore) rects.push({ id: nid, text: txt.slice(0, 24), r: vis, el: ouDescribe(el) });
+    }
+  }
+  for (let i = 0; i < rects.length && out.overlaps.length < 12; i++) {
+    for (let j = i + 1; j < rects.length && out.overlaps.length < 12; j++) {
+      if (rects[i].id === rects[j].id) continue;
+      const a = rects[i].r, b = rects[j].r;
+      const ox = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+      const oy = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+      if (ox > 1.5 && oy > 1.5) {
+        out.overlaps.push({ a: rects[i].text, b: rects[j].text, ox: Math.round(ox), oy: Math.round(oy) });
+      }
+    }
+  }
+  out.textCount = rects.length;
+
+  // ---- media/query state ----
+  out.images = [...turn.querySelectorAll("img")].map((img) => ({
+    src: img.getAttribute("src") || "",
+    alt: img.getAttribute("alt") || "",
+    complete: img.complete,
+    nw: img.naturalWidth,
+    visible: visible(img),
+  }));
+  out.gates = [...turn.querySelectorAll(".ou-media-gate button, .ou-query-gates button")].map((b) => ({
+    text: norm(b.textContent),
+    label: b.getAttribute("aria-label") || "",
+    visible: visible(b),
+  }));
+  out.loadButtons = [...turn.querySelectorAll("button")].filter((b) => /Load picture|Load data|Retry|Load \d+ pictures/.test(norm(b.textContent) || b.getAttribute("aria-label") || "")).map((b) => norm(b.textContent) + "|" + (b.getAttribute("aria-label") || ""));
+  out.queryStates = [...turn.querySelectorAll(".ou-query-state, .ou-query-fetched")].map((e) => norm(e.textContent));
+  out.queryState = out.queryStates.join(" | ");
+  out.imgsLoaded = out.images.filter((i) => i.complete && i.nw > 0 && i.visible).length;
+  return out;
+}
+
+async function ouWaitGroup(page, group) {
+  await until(page, () => {
+    const missing = document.querySelector(".ou-fallback") && !document.querySelector(".ou-block");
+    const loading = /Loading rich content/.test(document.body.innerText || "");
+    const turns = document.querySelectorAll(".turn.assistant").length;
+    const imgs = [...document.querySelectorAll(".ou-block img")];
+    const imgPending = imgs.some((i) => !i.complete);
+    const queryLoading = [...document.querySelectorAll(".ou-query-state")].some((e) => /Loading live data/.test(e.textContent || ""));
+    return !loading && turns >= (window.__ouWant || 1) && !imgPending && !queryLoading;
+  }, 20000);
+}
+
+async function openuiGallery(relaunch) {
+  fs.mkdirSync(OU_SHOTS, { recursive: true });
+  const ouReps = new Map();
+  for (const g of OU_GROUPS) for (const c of g.cases) {
+    if (!c.safe) continue;
+    const cur = ouReps.get(c.component);
+    if (!cur || (c.kind === "typical" && cur.kind !== "typical")) ouReps.set(c.component, { ...c, groupId: g.id });
+  }
+  const ouShotManifest = {};
+  const report = { configs: [], failures: [] };
+  const fail = (where, what) => {
+    report.failures.push(where + ": " + what);
+    check("openui-gallery " + where, false, what);
+  };
+  const configs = [
+    { name: "320-light", w: 320, h: 640, scheme: "light", touch: true },
+    { name: "320-dark", w: 320, h: 640, scheme: "dark", touch: true },
+    { name: "390-light", w: 390, h: 844, scheme: "light", touch: true },
+    { name: "390-dark", w: 390, h: 844, scheme: "dark", touch: true },
+    { name: "390-larger-light", w: 390, h: 844, scheme: "light", touch: true, large: true },
+    { name: "390-larger-dark", w: 390, h: 844, scheme: "dark", touch: true, large: true },
+    { name: "768-light", w: 768, h: 1024, scheme: "light", touch: false },
+    { name: "768-dark", w: 768, h: 1024, scheme: "dark", touch: false },
+    { name: "1440-light", w: 1440, h: 900, scheme: "light", touch: false },
+    { name: "1440-dark", w: 1440, h: 900, scheme: "dark", touch: false },
+  ];
+  let measuredCases = 0;
+  const wantedConfigs = (process.env.OU_CONFIGS || "").split(",").filter(Boolean);
+  for (const cfg of configs.filter((c) => wantedConfigs.length === 0 || wantedConfigs.includes(c.name))) {
+    // A fresh browser per configuration: the previous configuration's page, DOM and raster memory are given back
+    // instead of piling up over all ten configurations (which grew past 2 GB on a 7.6 GB host).
+    const browser = await relaunch();
+    const { ctx, page, consoleErrors, external } = await openPage(browser, {
+      viewport: { width: cfg.w, height: cfg.h }, colorScheme: cfg.scheme,
+      ...(cfg.touch ? { deviceScaleFactor: 2, isMobile: true, hasTouch: true } : {}),
+    });
+    const cfgProblems = [];
+    const groupsOut = [];
+    for (const g of OU_GROUPS) {
+      await page.goto(base + "/chat/" + g.id);
+      await page.waitForSelector(".turn.assistant .ou-block, .turn.assistant .ou-fallback", { timeout: 20000 }).catch(() => {});
+      await page.evaluate((n) => { window.__ouWant = n; }, g.cases.length);
+      await ouWaitGroup(page, g);
+      if (cfg.large) await page.evaluate(() => { document.documentElement.style.fontSize = "20px"; });
+      await page.waitForTimeout(cfg.large ? 250 : 120);
+      const results = [];
+      for (const c of g.cases) {
+        const m = await page.evaluate(measureOpenUICase, { seq: c.seq, expectText: c.expectText || [], expectValues: c.expectValues || [], safe: c.safe, touch: cfg.touch, devW: cfg.w, chart: ouChartSpec(c) });
+        m.mode = c.mode || "";
+        m.component = c.component;
+        m.kind = c.kind;
+        results.push(m);
+      }
+      for (let i = 0; i < g.cases.length; i++) {
+        const c = g.cases[i], m = results[i];
+        const tag = cfg.name + " " + c.component + " " + c.kind;
+        if (!c.safe) {
+          if (!m.fallback) fail(tag, "expected the source fallback for an unsafe program");
+          continue;
+        }
+        measuredCases++;
+        if (!m.drawn) {
+          if (m.fallback) fail(tag, "shown as source fallback: " + m.fallbackText);
+          else fail(tag, "no drawn OpenUI block" + (m.missingTurn ? " (turn missing)" : ""));
+          continue;
+        }
+        if (m.note || m.partial) fail(tag, "unexpected Partial reply/source note");
+        for (const e of m.expect) if (!e.ok) fail(tag, "expectText not visible/not clipped: " + JSON.stringify(e.target) + " (" + e.why + ")");
+        for (const v of m.values) if (!v.ok) fail(tag, "chart value missing from DOM/accessible text: " + v.v);
+        for (const p of m.chartProblems || []) fail(tag, "chart drawing: " + p);
+        if (m.pageOverflow > 0.5) fail(tag, "page sideways overflow " + m.pageOverflow + "px");
+        if (m.overflow.length) fail(tag, "card sideways overflow: " + m.overflow.join("; "));
+        for (const ctr of m.lowContrast) fail(tag, "contrast " + ctr.ratio + " <4.5 for " + JSON.stringify(ctr.text) + " " + ctr.color + " on " + ctr.bg);
+        for (const s of m.small) fail(tag, "touch target <44px: " + s.el + " " + s.w + "x" + s.h);
+        for (const p of m.controlProblems || []) fail(tag, "control layout: " + p);
+        for (const o of m.overlaps) fail(tag, "text overlaps " + JSON.stringify(o.a) + " / " + JSON.stringify(o.b) + " by " + o.ox + "x" + o.oy);
+        if (c.mode === "image" || c.mode === "markdown-image") {
+          if (!m.images.some((im) => im.src.includes("url=") && im.complete && im.nw > 0 && im.visible)) fail(tag, "trusted picture did not load: " + JSON.stringify(m.images));
+        }
+        if (c.mode === "gate") {
+          if (m.images.some((im) => im.src.includes(encodeURIComponent(c.url)))) fail(tag, "untrusted picture loaded without a tap");
+          if (!m.gates.some((b) => b.visible && /Load picture/.test(b.text) || /Load picture/.test(b.label))) fail(tag, "untrusted picture shows no Load picture button: " + JSON.stringify(m.gates));
+        }
+        if (c.mode === "query") {
+          if (!m.expect.every((e) => e.ok)) fail(tag, "trusted query data did not load");
+        }
+        if (c.mode === "query-gate") {
+          if (!m.gates.some((b) => b.visible && /Load data/.test(b.text + " " + b.label))) fail(tag, "untrusted query shows no Load data button: " + JSON.stringify(m.gates) + " " + m.queryState);
+        }
+      }
+      if (process.env.OU_NO_SHOTS !== "1") {
+        for (const c of g.cases) {
+          const rep = ouReps.get(c.component);
+          if (!c.safe || !rep || rep.seq !== c.seq || rep.groupId !== g.id) continue;
+          const rel = path.join("cases", cfg.name, (c.component + "-" + c.kind + ".png").replace(/[^A-Za-z0-9._-]/g, "_"));
+          const abs = path.join(OU_SHOTS, rel);
+          fs.mkdirSync(path.dirname(abs), { recursive: true });
+          try {
+            const loc = page.locator('.vitem[data-vkey="' + c.seq + '"] .ou-block');
+            await loc.scrollIntoViewIfNeeded({ timeout: 2500 });
+            await page.evaluate(() => { document.querySelectorAll(".vjump, .jump-slot").forEach((e) => e.setAttribute("hidden", "")); });
+            await loc.screenshot({ path: abs, timeout: 5000 });
+            ouShotManifest[cfg.name] = ouShotManifest[cfg.name] || {};
+            ouShotManifest[cfg.name][c.component] = rel;
+          } catch {}
+        }
+      }
+      groupsOut.push({ id: g.id, results });
+    }
+    const jumpClear = await page.evaluate(() => {
+      const b = document.querySelector(".jump-slot button, .vjump button");
+      if (!b) return { present: false };
+      const br = b.getBoundingClientRect();
+      const log = document.querySelector(".log");
+      if (!log) return { present: true, clear: true };
+      const lr = log.getBoundingClientRect();
+      const overlap = !(br.bottom <= lr.top + 1 || br.top >= lr.bottom - 1 || br.right <= lr.left + 1 || br.left >= lr.right - 1);
+      return { present: true, clear: !overlap, br: [br.left, br.top, br.right, br.bottom].map(Math.round), lr: [lr.left, lr.top, lr.right, lr.bottom].map(Math.round) };
+    });
+    check("openui-gallery " + cfg.name + ": scroll down button does not cover the conversation text", !jumpClear.present || jumpClear.clear, JSON.stringify(jumpClear));
+    const paletteCheck = await page.evaluate(() => {
+      const cs = getComputedStyle(document.documentElement);
+      const hex = (v) => {
+        const h = String(v).trim();
+        let m = /^#([0-9a-f]{6})$/i.exec(h);
+        if (m) return [parseInt(m[1].slice(0, 2), 16), parseInt(m[1].slice(2, 4), 16), parseInt(m[1].slice(4, 6), 16)];
+        m = /^#([0-9a-f]{3})$/i.exec(h);
+        if (m) return [...m[1]].map((c) => parseInt(c + c, 16));
+        return null;
+      };
+      const card = hex(cs.getPropertyValue("--card")) || (cs.colorScheme.includes("dark") ? [33, 32, 28] : [255, 255, 255]);
+      const cols = [1, 2, 3, 4, 5].map((n) => hex(cs.getPropertyValue("--chart-" + n))).filter(Boolean);
+      const lum = (c) => { const f = (v) => { const s = v / 255; return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4); }; return 0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2]); };
+      const ratio = (a, b) => { const l1 = lum(a), l2 = lum(b); return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05); };
+      const deut = ([r, g, b]) => [0.625 * r + 0.375 * g, 0.7 * r + 0.3 * g, 0.3 * g + 0.7 * b];
+      const prot = ([r, g, b]) => [0.567 * r + 0.433 * g, 0.558 * r + 0.442 * g, 0.242 * g + 0.758 * b];
+      const dist = (a, b) => Math.sqrt(a.reduce((s, x, i) => s + (x - b[i]) ** 2, 0));
+      const contrasts = cols.map((c) => ratio(c, card));
+      const minCvd = Math.min(...[deut, prot].map((fn) => {
+        const sim = cols.map(fn);
+        let min = 999;
+        for (let i = 0; i < sim.length; i++) for (let j = i + 1; j < sim.length; j++) min = Math.min(min, dist(sim[i], sim[j]));
+        return min;
+      }));
+      return { n: cols.length, contrasts: contrasts.map((x) => Number(x.toFixed(2))), minCvd: Number(minCvd.toFixed(1)) };
+    });
+    check("openui-gallery " + cfg.name + ": chart palette is 5 tones, >=3:1 on the card and distinguishable for colour-blind readers",
+      paletteCheck.n === 5 && paletteCheck.contrasts.every((c) => c >= 3) && paletteCheck.minCvd >= 12, JSON.stringify(paletteCheck));
+    const csp = await page.evaluate(() => window.__csp || []);
+    const cspInfo = await page.evaluate(() => window.__cspInfo || []);
+    const unexpected = unexpectedMessages(consoleErrors, csp);
+    if (unexpected.length || external.length) {
+      fail(cfg.name, "console/CSP/external: " + JSON.stringify({ console: unexpected.slice(0, 4), csp: csp.slice(0, 3), cspInfo: cspInfo.slice(0, 3), external: external.slice(0, 4), log: state.log.slice(-8) }));
+    } else {
+      check("openui-gallery " + cfg.name + ": no console error, CSP violation or off-origin request", true);
+    }
+    report.configs.push({ config: cfg, groups: groupsOut });
+    await ctx.close();
+    if (process.env.OU_NO_SHOTS !== "1") await contactSheets(browser, cfg, ouReps, ouShotManifest);
+  }
+  fs.writeFileSync(path.join(outDir, "openui-gallery-report.json"), JSON.stringify(report, null, 1));
+  const expectedCases = (OU_GALLERY.filter((c) => c.safe).length + OU_EXTRA.filter((c) => c.safe).length) * configs.length;
+  check("openui-gallery measured every gallery case across " + configs.length + " configurations", measuredCases === expectedCases, measuredCases + "/" + expectedCases + " case-config measurements");
+}
+
+/** One contact sheet per component group, each in a fresh page that loads the saved pictures from disk (no base64 in memory). */
+async function contactSheets(browser, cfg, ouReps, ouShotManifest) {
+  const groups = ["Content", "Charts", "Cards", "Interactive", "Media"];
+  const sctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  try {
+    for (const group of groups) {
+      const items = [...ouReps.values()].filter((r) => ouGroupFor(r.component) === group && ouShotManifest[cfg.name]?.[r.component]).sort((a, b) => a.component.localeCompare(b.component));
+      if (items.length === 0) continue;
+      const figures = items.map((r) => '<figure><figcaption>' + r.component + ' · ' + r.kind + '</figcaption><img src="' + ouShotManifest[cfg.name][r.component].split(path.sep).join("/") + '"></figure>').join("");
+      const html = '<!doctype html><meta charset="utf-8"><title>' + group + ' ' + cfg.name + '</title><style>body{margin:0;padding:20px;background:#f4f2ed;font:14px system-ui,sans-serif;color:#222}h1{font-size:18px;margin:0 0 14px}.sheet{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;align-items:start}figure{margin:0;padding:10px;background:#fff;border:1px solid #ddd;border-radius:8px;break-inside:avoid}figcaption{font:600 12px/1.4 system-ui;color:#555;margin-bottom:6px}img{display:block;width:100%;height:auto}</style><h1>OpenUI gallery · ' + group + ' · ' + cfg.name + '</h1><div class="sheet">' + figures + '</div>';
+      const sheet = path.join(OU_SHOTS, "contact-" + group + "-" + cfg.name + ".html");
+      fs.writeFileSync(sheet, html);
+      const sp = await sctx.newPage();
+      try {
+        await sp.goto("file://" + sheet, { waitUntil: "load" });
+        await sp.evaluate(async () => { await Promise.all([...document.images].map((i) => i.decode().catch(() => {}))); });
+        await sp.screenshot({ path: path.join(OU_SHOTS, "contact-" + group + "-" + cfg.name + ".png"), fullPage: true });
+      } finally {
+        await sp.close();
+      }
+    }
+  } finally {
+    await sctx.close();
+  }
+}
+
+async function openuiInteract(browser) {
+  const { ctx, page, consoleErrors, external } = await openPage(browser, { viewport: { width: 1280, height: 900 }, colorScheme: "light" });
+  await ctx.route("https://example.org/**", (route) => route.fulfill({ status: 200, contentType: "text/html", body: "ok" }));
+  const dialogs = [];
+  page.on("dialog", async (d) => { dialogs.push({ type: d.type(), message: d.message() }); await d.accept(); });
+  const sc = (seq) => page.locator('.vitem[data-vkey="' + seq + '"] .ou-block');
+  const composer = () => page.inputValue("#composer-input");
+  const clear = () => page.fill("#composer-input", "");
+  const openChat = async () => {
+    await page.goto(base + "/chat/" + OU_INTERACT_ID);
+    await page.waitForSelector(".turn.assistant .ou-block", { timeout: 15000 });
+    await until(page, () => document.querySelectorAll(".vitem .turn.assistant .ou-block").length >= 11 && !/Loading rich content/.test(document.body.innerText || ""), 15000);
+  };
+  await openChat();
+  const t = async (name, fn) => {
+    try {
+      const r = await fn();
+      const ok = r === true || (r && r.ok);
+      check("openui-interact: " + name, Boolean(ok), typeof r === "string" ? r : JSON.stringify(r));
+    } catch (e) {
+      check("openui-interact: " + name, false, String(e).slice(0, 360));
+    }
+  };
+  await clear();
+
+  await t("tabs by mouse and keyboard", async () => {
+    const s = sc(1);
+    await s.getByRole("tab", { name: "Touch" }).click();
+    const mouseOk = (await s.getByRole("tab", { name: "Touch" }).getAttribute("aria-selected")) === "true" && await s.getByText("Tap OK to confirm.").isVisible();
+    await s.getByRole("tab", { name: "Keyboard" }).click();
+    await s.getByRole("tab", { name: "Keyboard" }).focus();
+    await page.keyboard.down("ArrowRight");
+    await page.waitForTimeout(90);
+    await page.keyboard.up("ArrowRight");
+    await page.waitForTimeout(160);
+    const keyOk = (await s.getByRole("tab", { name: "Touch" }).getAttribute("aria-selected")) === "true" && await s.getByText("Tap OK to confirm.").isVisible();
+    return { ok: mouseOk && keyOk, mouseOk, keyOk };
+  });
+
+  await t("accordion by mouse and keyboard", async () => {
+    const s = sc(2);
+    await s.getByRole("button", { name: "Why use one?" }).click();
+    const mouseOk = (await s.getByRole("button", { name: "Why use one?" }).getAttribute("aria-expanded")) === "true" && await s.getByText("It reduces repeated work.").isVisible();
+    await s.getByRole("button", { name: "How does it expire?" }).focus();
+    await page.keyboard.press("Enter");
+    const keyOk = (await s.getByRole("button", { name: "How does it expire?" }).getAttribute("aria-expanded")) === "true" && await s.getByText("Entries expire after a fixed time.").isVisible();
+    return { ok: mouseOk && keyOk, mouseOk, keyOk };
+  });
+
+  await t("foldable sections by mouse and keyboard", async () => {
+    const s = sc(3);
+    const triggers = s.locator(".openui-foldable-section-trigger");
+    await triggers.nth(1).click();
+    const mouseOk = (await triggers.nth(1).getAttribute("aria-expanded")) === "true" && await s.getByText("Contact us with questions.").isVisible();
+    const before = await triggers.nth(0).getAttribute("aria-expanded");
+    await triggers.nth(0).focus();
+    await page.keyboard.press("Enter");
+    const after = await triggers.nth(0).getAttribute("aria-expanded");
+    const keyOk = before !== after;
+    return { ok: mouseOk && keyOk, mouseOk, keyOk, before, after };
+  });
+
+  await t("carousel by mouse and keyboard", async () => {
+    const s = sc(4);
+    const content = s.locator(".openui-carousel-content");
+    const right = s.locator(".openui-carousel-button-right button");
+    await right.waitFor({ state: "visible", timeout: 3000 });
+    await right.click();
+    await page.waitForTimeout(550);
+    const mouseLeft = await content.evaluate((el) => el.scrollLeft);
+    const left = s.locator(".openui-carousel-button-left button");
+    await left.waitFor({ state: "visible", timeout: 3000 });
+    await left.focus();
+    await page.keyboard.press("Enter");
+    await page.waitForTimeout(550);
+    const keyLeft = await content.evaluate((el) => el.scrollLeft);
+    return { ok: mouseLeft > 0 && keyLeft < mouseLeft, mouseLeft, keyLeft };
+  });
+
+  await t("steps render static content", async () => {
+    const s = sc(5);
+    return { ok: await s.getByText("Copy the file").isVisible() && await s.getByText("Check the copy").isVisible() };
+  });
+
+  await t("follow-up and @ToAssistant buttons fill the composer, mouse and keyboard", async () => {
+    const s = sc(6);
+    await clear();
+    await s.getByRole("button", { name: "Show timeline" }).click();
+    const followMouse = (await composer()).trim() === "Show timeline";
+    const status = (await s.getByRole("status").textContent().catch(() => "")) || "";
+    await clear();
+    await s.getByRole("button", { name: "Tell me more" }).click();
+    const buttonMouse = (await composer()).trim() === "Tell me more about plan A";
+    await clear();
+    await s.getByRole("button", { name: "Show timeline" }).focus();
+    await page.keyboard.press("Enter");
+    const followKey = (await composer()).trim() === "Show timeline";
+    await clear();
+    await s.getByRole("button", { name: "Tell me more" }).focus();
+    await page.keyboard.press("Enter");
+    const buttonKey = (await composer()).trim() === "Tell me more about plan A";
+    await clear();
+    return { ok: followMouse && status.includes("Added to your message") && buttonMouse && followKey && buttonKey, followMouse, buttonMouse, followKey, buttonKey, status };
+  });
+
+  await t("links open confirmed new tabs, mouse and keyboard", async () => {
+    const s = sc(6);
+    const openPopup = async (fn) => {
+      const p = ctx.waitForEvent("page", { timeout: 4000 });
+      await fn();
+      const popup = await p;
+      await popup.waitForLoadState("domcontentloaded").catch(() => {});
+      const url = popup.url();
+      await popup.close();
+      return url;
+    };
+    const link = s.getByRole("link", { name: "the guide" });
+    const linkMouse = await openPopup(() => link.click());
+    await link.focus();
+    const linkKey = await openPopup(() => page.keyboard.press("Enter"));
+    dialogs.length = 0;
+    const btn = s.getByRole("button", { name: "Open docs" });
+    const btnMouse = await openPopup(() => btn.click());
+    const confirmedMouse = dialogs.some((d) => d.type === "confirm" && d.message.includes("https://example.org/docs"));
+    dialogs.length = 0;
+    await btn.focus();
+    const btnKey = await openPopup(() => page.keyboard.press("Enter"));
+    const confirmedKey = dialogs.some((d) => d.type === "confirm" && d.message.includes("https://example.org/docs"));
+    const ok = linkMouse.includes("https://example.org/guide") && linkKey.includes("https://example.org/guide") && btnMouse.includes("https://example.org/docs") && btnKey.includes("https://example.org/docs") && confirmedMouse && confirmedKey;
+    return { ok, linkMouse, linkKey, btnMouse, btnKey, confirmedMouse, confirmedKey };
+  });
+
+  await t("form fields and submit by mouse and keyboard", async () => {
+    const s = sc(7);
+    await clear();
+    const submit = s.getByRole("button", { name: "Save preferences" });
+    await submit.click();
+    await page.waitForTimeout(250);
+    const emptyRejected = (await composer()).trim() === "";
+    const errVisible = /required|Please|Enter|Select/i.test(await s.innerText());
+    const name = s.locator('input[name="fullName"]');
+    const email = s.locator('input[name="email"]');
+    const notes = s.locator('textarea[name="notes"]');
+    await name.click();
+    await page.keyboard.type("Alex Kim");
+    const inputMouse = (await name.inputValue()) === "Alex Kim";
+    await email.fill("alex@example.org");
+    const inputKey = (await email.inputValue()) === "alex@example.org";
+    await notes.fill("Quietly");
+    const textareaOk = (await notes.inputValue()) === "Quietly";
+
+    const country = s.locator(".openui-select-trigger").first();
+    await country.focus();
+    await page.keyboard.press("Enter");
+    await page.waitForTimeout(200);
+    await page.keyboard.press("ArrowDown");
+    await page.waitForTimeout(100);
+    await page.keyboard.press("Enter");
+    await page.waitForTimeout(200);
+    const selectKeyText = await country.innerText();
+    const selectKey = selectKeyText.includes("Indonesia") || selectKeyText.includes("Singapore");
+    await country.click();
+    await page.locator('.openui-select-content [role="option"]', { hasText: "Singapore" }).click();
+    const selectMouse = (await country.innerText()).includes("Singapore");
+
+    const dp = s.locator(".openui-date-picker-renderer-floating-input-container");
+    const cal = page.locator(".openui-date-picker-renderer-floating-content");
+    const closeCal = async () => {
+      if (await cal.count()) {
+        await page.mouse.click(5, 5);
+        await page.waitForTimeout(150);
+        if (await cal.count()) { await dp.click(); await page.waitForTimeout(150); }
+      }
+    };
+    await dp.focus();
+    await page.keyboard.press("Enter");
+    await page.waitForTimeout(220);
+    const keyboardOpened = await cal.isVisible().catch(() => false);
+    let dateKey = false;
+    if (keyboardOpened) {
+      const focusedInCal = await page.evaluate(() => Boolean(document.activeElement?.closest(".openui-date-picker-renderer-floating-content")));
+      if (focusedInCal) {
+        await page.keyboard.press("Enter");
+        await page.waitForTimeout(160);
+        dateKey = !(await dp.innerText()).includes("Select a date");
+      }
+    }
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(120);
+    await closeCal();
+    await dp.click();
+    await cal.waitFor({ state: "visible", timeout: 3000 });
+    const day = cal.locator("td button").filter({ hasText: /^\s*15\s*$/ }).first();
+    await day.click();
+    const dateMouse = (await dp.innerText()).includes("15");
+    await closeCal();
+
+    const slider = s.locator('[role="slider"]').first();
+    const beforeSlider = await slider.getAttribute("aria-valuenow");
+    await slider.focus();
+    await page.keyboard.press("ArrowRight");
+    const afterSlider = await slider.getAttribute("aria-valuenow");
+    const sliderKey = beforeSlider !== afterSlider;
+    const track = s.locator(".openui-slider-track").first();
+    const tb = await track.boundingBox();
+    if (tb) await page.mouse.click(tb.x + tb.width * 0.8, tb.y + tb.height / 2);
+    const afterSliderMouse = await slider.getAttribute("aria-valuenow");
+    const sliderMouse = afterSliderMouse !== afterSlider;
+
+    const checks = s.locator('[role="checkbox"]');
+    const cbBefore = await checks.nth(1).getAttribute("aria-checked");
+    await checks.nth(1).click();
+    const cbAfterMouse = await checks.nth(1).getAttribute("aria-checked");
+    await checks.nth(1).focus();
+    await page.keyboard.press("Space");
+    const cbAfterKey = await checks.nth(1).getAttribute("aria-checked");
+    const checkboxOk = cbBefore !== cbAfterMouse && cbAfterMouse !== cbAfterKey;
+
+    const radios = s.locator(".openui-radio-item-root");
+    const radioBefore = await radios.nth(0).getAttribute("aria-checked");
+    await radios.nth(1).click();
+    const radioMouse = (await radios.nth(1).getAttribute("aria-checked")) === "true";
+    await radios.nth(1).focus();
+    await page.keyboard.down("ArrowLeft");
+    await page.waitForTimeout(90);
+    await page.keyboard.up("ArrowLeft");
+    await page.waitForTimeout(160);
+    const radioKey = (await radios.nth(0).getAttribute("aria-checked")) === "true";
+    const radioStates = [await radios.nth(0).getAttribute("aria-checked"), await radios.nth(1).getAttribute("aria-checked"), await page.evaluate(() => document.activeElement?.className)];
+
+    const chips = s.locator(".openui-chip-item");
+    const chipBefore = await chips.nth(1).getAttribute("aria-selected");
+    await chips.nth(1).click();
+    const chipMouse = (await chips.nth(1).getAttribute("aria-selected")) !== chipBefore;
+    await chips.nth(2).focus();
+    const chip2Before = await chips.nth(2).getAttribute("aria-selected");
+    await page.keyboard.press("Space");
+    const chipKey = (await chips.nth(2).getAttribute("aria-selected")) !== chip2Before;
+
+    const cards = s.locator(".openui-option-card");
+    await cards.nth(1).click();
+    const cardMouse = (await cards.nth(1).getAttribute("aria-checked")) === "true";
+    await cards.nth(0).focus();
+    await page.keyboard.press("Enter");
+    const cardKey = (await cards.nth(0).getAttribute("aria-checked")) === "true";
+
+    await page.keyboard.press("Escape");
+    await page.mouse.click(5, 5);
+    await clear();
+    await submit.click();
+    await page.waitForTimeout(350);
+    const sent = await composer();
+    const submitOk = sent.includes("Save preferences") && sent.includes("Alex Kim") && sent.includes("alex@example.org");
+    const submitText = (await s.innerText()).replace(/\s+/g, " ").slice(-240);
+    await clear();
+    return { ok: emptyRejected && errVisible && inputMouse && inputKey && textareaOk && selectMouse && selectKey && dateMouse && dateKey && sliderKey && sliderMouse && checkboxOk && radioBefore !== undefined && radioMouse && radioKey && chipMouse && chipKey && cardMouse && cardKey && submitOk,
+      emptyRejected, errVisible, inputMouse, inputKey, textareaOk, selectMouse, selectKey, dateMouse, dateKey, keyboardOpened, sliderKey, sliderMouse, beforeSlider, afterSlider, afterSliderMouse, cbBefore, cbAfterMouse, cbAfterKey, radioMouse, radioKey, radioStates, chipMouse, chipKey, cardMouse, cardKey, submitOk, submitText, selectKeyText, formAll: (await s.innerText()).replace(/\s+/g, " "), sent: sent.slice(0, 160) };
+  });
+
+  await t("switch group by mouse and keyboard", async () => {
+    const s = sc(11);
+    const switches = s.locator('[role="switch"]');
+    const before = await switches.nth(1).getAttribute("aria-checked");
+    await switches.nth(1).click();
+    const mouse = (await switches.nth(1).getAttribute("aria-checked")) !== before;
+    await switches.nth(1).focus();
+    await page.keyboard.press("Space");
+    const key = (await switches.nth(1).getAttribute("aria-checked")) === before;
+    return { ok: mouse && key, before, mouse, key };
+  });
+
+  await t("editable table edits a cell and saves through the form action", async () => {
+    const s = sc(8);
+    const cell = s.getByText("Alex Kim", { exact: true });
+    await cell.click();
+    await page.waitForTimeout(100);
+    await page.keyboard.press("Enter");
+    await page.waitForTimeout(180);
+    const input = s.locator("input").first();
+    const editable = await input.count();
+    if (editable) {
+      await input.fill("Alex Rivera");
+      await input.press("Enter");
+      await page.waitForTimeout(250);
+    }
+    const changed = (await s.innerText()).includes("Alex Rivera");
+    const save = s.getByRole("button", { name: /Save Changes/i });
+    const saveVisible = await save.isVisible().catch(() => false);
+    await clear();
+    if (saveVisible) { await save.click(); await page.waitForTimeout(200); }
+    const sent = await composer();
+    await clear();
+    return { ok: editable > 0 && changed && saveVisible && sent.includes("Alex Rivera"), editable, changed, saveVisible, sent: sent.slice(0, 120) };
+  });
+
+  await t("untrusted picture gate loads a real image on click", async () => {
+    const s = sc(9);
+    const gate = s.getByRole("button", { name: /Load picture from untrusted\.example\.org/ });
+    const before = await s.locator("img").count();
+    await gate.click();
+    await until(page, () => { const i = document.querySelector('.vitem[data-vkey="9"] img'); return Boolean(i && i.complete && i.naturalWidth > 0); }, 5000);
+    const src = await s.locator("img").first().getAttribute("src");
+    return { ok: before === 0 && src && src.startsWith("/api/reply-image?url="), before, src };
+  });
+
+  await t("untrusted query gate loads invented JSON on click", async () => {
+    const s = sc(10);
+    const gate = s.getByRole("button", { name: "Load data" });
+    await gate.click();
+    await until(page, () => /Query result: Live data summary/.test(document.querySelector('.vitem[data-vkey="10"]')?.textContent || ""), 5000);
+    return { ok: true, text: (await s.innerText()).slice(0, 120) };
+  });
+
+  check("openui-interact: no console error, CSP violation or off-origin request", unexpectedMessages(consoleErrors, await page.evaluate(() => window.__csp || [])).length === 0 && external.length === 0, JSON.stringify({ console: consoleErrors.slice(0, 4), external: external.slice(0, 4) }));
+  await ctx.close();
+
+  // Failure cases: the picture and the live query fail without blanking the written reply.
+  const failCtx = await openPage(browser, { viewport: { width: 390, height: 844 }, colorScheme: "light", isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
+  await failCtx.page.goto(base + "/chat/" + OU_FAIL_ID);
+  await failCtx.page.waitForSelector(".turn.assistant .ou-block", { timeout: 15000 });
+  await until(failCtx.page, () => document.querySelectorAll(".ou-media-fallback").length > 0 && document.querySelectorAll(".ou-query-state").length > 0 && !/Loading live data/.test(document.body.innerText || ""), 8000).catch(() => {});
+  const failText = await failCtx.page.evaluate(() => document.body.innerText);
+  const failQueryOk = await failCtx.page.evaluate(() =>
+    [...document.querySelectorAll(".turn.assistant .ou-block")].some((b) => /Live data unavailable\./.test(b.innerText) && /—/.test(b.innerText)),
+  );
+  check("openui-interact: failure cases keep the reply visible and say unavailable", /Picture unavailable[\s\S]*Broken picture/.test(failText) && /Live data unavailable\./.test(failText) && failQueryOk, failText.slice(0, 220));
+  const failUnexpected = unexpectedMessages(failCtx.consoleErrors, await failCtx.page.evaluate(() => window.__csp || []));
+  const failAllowed = failUnexpected.every((m) => /Failed to load resource|Query "public_json" failed|\[openui\] Rendered with 1 error/.test(m));
+  check("openui-interact: failure cases have no unexpected console error beyond the intended failed picture/query, CSP or off-origin request", failAllowed && failCtx.external.length === 0, JSON.stringify({ console: failCtx.consoleErrors.slice(0, 4), external: failCtx.external.slice(0, 4) }));
+  await failCtx.ctx.close();
+}
+
+function ouFingerprint(block) {
+  const norm = (s) => String(s || "").replace(/\s+/g, " ").trim();
+  const counts = {};
+  for (const e of block.querySelectorAll("*")) {
+    const cls = typeof e.className === "string" ? e.className : e.getAttribute("class") || "";
+    for (const c of cls.split(/\s+/)) if (c.startsWith("openui-") || c.startsWith("ou-")) counts[c] = (counts[c] || 0) + 1;
+  }
+  const attrs = [...block.querySelectorAll("img")].map((i) => (i.getAttribute("alt") || "") + "|" + (i.getAttribute("src") || "")).join(";");
+  return { text: norm(block.textContent), counts, attrs, svgs: block.querySelectorAll("svg").length };
+}
+
+async function openuiStreaming(browser) {
+  // Reference: the same 25 programs already finished, not streamed.
+  const ref = await openPage(browser, { viewport: { width: 390, height: 844 }, colorScheme: "light", isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
+  await ref.page.goto(base + "/chat/" + OU_STREAM_REF_ID);
+  await ref.page.waitForSelector(".turn.assistant .ou-block", { timeout: 20000 });
+  const streamCount = OU_STREAM_PROGRAMS.length;
+  await ref.page.evaluate((n) => { window.__ouStreamWant = n; }, streamCount);
+  await until(ref.page, () => document.querySelectorAll(".vitem .turn.assistant .ou-block").length >= (window.__ouStreamWant || 0) && !/Loading rich content/.test(document.body.innerText || ""), 20000);
+  const refFps = [];
+  for (let i = 0; i < streamCount; i++) {
+    const fp = await ref.page.locator('.vitem[data-vkey="' + (2 * i + 1) + '"] .ou-block').evaluate(ouFingerprint).catch(() => null);
+    refFps.push(fp);
+  }
+  await ref.ctx.close();
+
+  const { ctx, page, consoleErrors, external } = await openPage(browser, { viewport: { width: 390, height: 844 }, colorScheme: "light", isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
+  await page.goto(base + "/chat/" + OU_STREAM_ID);
+  await page.waitForSelector("#composer-input", { timeout: 15000 });
+  await page.evaluate(() => {
+    window.__streamSnaps = [];
+    let scheduled = false;
+    const snap = () => {
+      scheduled = false;
+      const live = document.querySelector('.turn.assistant.run-streaming .ou-block, .turn.assistant.run-reconnecting .ou-block');
+      if (!live) return;
+      const source = [...live.querySelectorAll('pre, code')].some((e) => /root\s*=\s*Card/.test(e.textContent || '') && !live.querySelector('.openui-code-block-wrapper'));
+      const blockText = live.textContent || '';
+      window.__streamSnaps.push({
+        idx: window.__streamIdx,
+        fallback: Boolean(live.querySelector('.ou-fallback')) || /could not be displayed|Loading rich content/.test(blockText),
+        partial: /Partial reply/.test((live.closest('.turn') || document.body).textContent || ''),
+        source,
+        rawRoot: /(^|\n)\s*root\s*=\s*Card\s*\(/.test((live.innerText || '')),
+        tables: live.querySelectorAll('.openui-table-container').length,
+        lists: live.querySelectorAll('.openui-list-block, .openui-list-item').length,
+      });
+      if (window.__streamSnaps.length > 4000) window.__streamSnaps.splice(0, 2000);
+    };
+    const obs = new MutationObserver(() => { if (!scheduled) { scheduled = true; setTimeout(snap, 8); } });
+    obs.observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['class', 'hidden', 'aria-hidden'] });
+  });
+
+  const failures = [];
+  let streamed = 0;
+  for (let i = 0; i < OU_STREAM_PROGRAMS.length; i++) {
+    const want = i + 1;
+    await page.evaluate(({ idx, n }) => { window.__streamSnaps = []; window.__streamIdx = idx; window.__streamWant = n; }, { idx: i, n: want });
+    await page.fill("#composer-input", "Stream case " + i);
+    await page.press("#composer-input", "Enter");
+    await until(page, () => document.querySelectorAll(".vitem .turn.assistant .ou-block").length >= window.__streamWant && !document.querySelector(".turn.assistant.run-streaming, .turn.assistant.run-reconnecting"), 15000).catch((err) => failures.push("run " + i + ": " + String(err).slice(0, 120)));
+    const seq = 2 * i + 1;
+    const fp = await page.locator('.vitem[data-vkey="' + seq + '"] .ou-block').evaluate(ouFingerprint).catch(() => null);
+    const snaps = await page.evaluate(() => window.__streamSnaps || []);
+    const wantTable = Boolean(refFps[i] && refFps[i].counts["openui-table-container"]);
+    const bad = snaps.filter((s) => s.fallback || s.partial || s.source || s.rawRoot);
+    let jumped = false;
+    if (wantTable) {
+      let seenTable = false;
+      for (const sn of snaps) {
+        if (sn.tables > 0) seenTable = true;
+        if (sn.tables === 0 && sn.lists > 0) jumped = true;
+        if (seenTable && sn.tables === 0 && sn.lists > 0) jumped = true;
+      }
+    }
+    if (!fp) failures.push("run " + i + ": final reply not found");
+    else {
+      if (JSON.stringify(fp) !== JSON.stringify(refFps[i])) failures.push("run " + i + ": final result differs from non-streamed");
+      if (bad.length) failures.push("run " + i + ": partial state " + JSON.stringify(bad.slice(0, 4)));
+      if (jumped) failures.push("run " + i + ": table jumped to list");
+      streamed++;
+    }
+  }
+  await page.waitForTimeout(200);
+  const csp = await page.evaluate(() => window.__csp || []);
+  const errs = unexpectedMessages(consoleErrors, csp);
+  check("openui-stream: 25 varied programs stream cleanly and match their non-streamed result", failures.length === 0 && streamed === streamCount, failures.slice(0, 6).join(" | ") || streamed + "/" + streamCount);
+  check("openui-stream: no console error, CSP violation or off-origin request", errs.length === 0 && external.length === 0, JSON.stringify({ console: errs.slice(0, 4), external: external.slice(0, 4) }));
+  await ctx.close();
+}
+
 // ONLY=visual-fixes: final visual check items 9, 10, 11 (and the empty-home starters/header polish).
 async function visualFixes(browser) {
   state.emptyList = true;
@@ -3144,7 +4791,8 @@ async function visualNice(browser) {
   }
 }
 
-const browser = await chromium.launch({ executablePath: process.env.CHROME || undefined });
+const launchBrowser = () => chromium.launch({ executablePath: process.env.CHROME || undefined });
+let browser = await launchBrowser();
 console.log(`# ${await browser.version()} (Chromium), bundle ${fs.readdirSync(path.join(dist, "assets")).filter((f) => /^(index|Block)-.*\.js$/.test(f)).join(", ")}`);
 const only = process.env.ONLY;
 try {
@@ -3176,9 +4824,18 @@ try {
   if (only === "visual-nice") await visualNice(browser);
   if (!only || only === "editor-toolbar") await editorToolbar(browser);
   if (!only || only === "ai-editor") await aiEditor(browser);
+  if (only === "openui-gallery") {
+    if (process.env.OU_SKIP_MEASURE !== "1") await openuiGallery(async () => {
+      if (browser.isConnected()) await browser.close();
+      browser = await launchBrowser();
+      return browser;
+    });
+    if (process.env.OU_SKIP_INTERACT !== "1") await openuiInteract(browser);
+    if (process.env.OU_SKIP_STREAM !== "1") await openuiStreaming(browser);
+  }
   if (!only || only === "blog-editor" || only === "share-preview") await shareSettings(browser);
 } finally {
-  await browser.close();
+  if (browser.isConnected()) await browser.close();
   server.close();
 }
 console.log(`\n${results.filter((r) => r.ok).length}/${results.length} checks passed; screenshots in ${outDir}`);

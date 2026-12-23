@@ -388,4 +388,14 @@ describe("planRetry", () => {
     expect(planRetry([])).toEqual({ kind: "none" });
     expect(planRetry([{ seq: 0, role: "assistant", text: "x" }])).toEqual({ kind: "none" });
   });
+  it("searches backwards without copying the transcript", () => {
+    const turns = [t("a", att()), { seq: 1, role: "assistant" as const, text: "x" }, t("b")];
+    const noCopy = new Proxy(turns, {
+      get(target, prop, recv) {
+        if (prop === Symbol.iterator) throw new Error("copied the transcript");
+        return Reflect.get(target, prop, recv);
+      },
+    });
+    expect(planRetry(noCopy)).toEqual({ kind: "send", text: "b", images: [] });
+  });
 });

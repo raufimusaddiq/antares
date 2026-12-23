@@ -27,6 +27,7 @@ import {
   getUsage,
   putBudget,
   listChats,
+  DEFAULT_VISUALIZE,
   newIdempotencyKey,
   putChatModel,
   runEventsUrl,
@@ -50,7 +51,8 @@ import { SearchPanel } from "./Search";
 import { ChatList, type ChatActions } from "./ChatList";
 import { MessageBody } from "./MessageBody";
 import { Markdown } from "./Markdown";
-import { MAX_REPLY, ReplyContext } from "./openui/reply";
+import { MAX_REPLY, ReplyContext, toolResultTexts, trustedAddresses } from "./openui/reply";
+import { answerMarkdown } from "./readable";
 import { Artifacts } from "./Artifacts";
 import { ChatNotesPanel } from "./ChatNotes";
 import { ExportChat } from "./ExportChat";
@@ -288,7 +290,8 @@ export function TurnControls({
   const onCopy = async () => {
     if (!copyText) return;
     try {
-      await navigator.clipboard.writeText(copyText);
+      const readable = await answerMarkdown(copyText);
+      await navigator.clipboard.writeText(readable);
       setCopied("copied");
     } catch {
       setCopied("failed");
@@ -383,7 +386,7 @@ export function Transcript(props: TranscriptProps) {
   const lastAssistant = turns.reduce((n, t) => (t.role === "assistant" ? t.seq : n), -1);
   // "Reuse question" reuses the question the newest answer replied to: the newest user turn before it.
   const askedText = turns.reduce((q, t) => (t.role === "user" && t.seq < lastAssistant ? t.text : q), "");
-  const retry = planRetry(turns);
+  const retry = useMemo(() => planRetry(turns), [turns]);
   const retryLabel = retry.kind === "send" ? "Resend message" : retry.kind === "redraft" ? "Return to draft" : "";
   // The picture of an answer carries the question just before it (#250), when that question is loaded.
   const [image, setImage] = useState<{ question: string; answer: string; seq: number; turnRef?: string } | null>(null);
@@ -814,6 +817,20 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
   chatsRef.current = chats;
   const openTitle = useRef(""); // title of the open chat, kept when it leaves the list (archived)
   const [run, dispatch] = useReducer(runReducer, null);
+  // Real tool result previews seen while a run is live, kept per chat for this session so a finished reply can
+  // still load an address that came from a tool result after the streamed text is replaced by history.
+  const [toolResults, setToolResults] = useState<Record<string, string[]>>({});
+  useEffect(() => {
+    const chatId = current;
+    if (!chatId || !run) return;
+    const done = toolResultTexts(run.tools);
+    if (done.length === 0) return;
+    setToolResults((prev) => {
+      const old = prev[chatId] ?? [];
+      const merged = [...new Set([...old, ...done])];
+      return merged.length === old.length ? prev : { ...prev, [chatId]: merged };
+    });
+  }, [run, current]);
   const [promptTick, setPromptTick] = useState(0);
   const [pending, setPending] = useState<Pending | null>(null);
   const [draft, setDraft] = useState("");
@@ -958,7 +975,14 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
   });
 
   const [ownTemplates, setOwnTemplates] = useState<OwnTemplate[]>([]);
-  const [draftVisualize, setDraftVisualize] = useState(false); // the Visualize choice for a chat not created yet: saved with its first message
+  const [draftVisualize, setDraftVisualize] = useState(DEFAULT_VISUALIZE); // the Visualize choice for a chat not created yet: saved with its first message
+  // A Visualize choice from the empty screen still waiting to be saved into its newly created chat, so Send retries it there.
+  const vizIntent = useRef<{ chatId: string; value: boolean } | null>(null);
+  const [vizPending, setVizPending] = useState<{ chatId: string; value: boolean } | null>(null);
+  const rememberViz = useCallback((next: { chatId: string; value: boolean } | null) => {
+    vizIntent.current = next;
+    setVizPending(next);
+  }, []);
   const [draftModel, setDraftModel] = useState<ModelChoice | null>(null);
   const [modelReloadTick, setModelReloadTick] = useState(0);
   useEffect(() => {
@@ -1314,6 +1338,7 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
       dispatch({ k: "clear" });
     }
     setDraftModel(null);
+    setDraftVisualize(DEFAULT_VISUALIZE);
     setBanner("");
     if (drawerOpen) focusComposerAfterDrawer.current = true;
     setDrawerOpen(false);
@@ -1329,6 +1354,36 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
         let created = false;
         const chosenModel = draftModel;
         const chosenViz = draftVisualize;
+        const restoreAfterStop = () => {
+          const typed = draftNow.current;
+          if (hold.text.trim() !== "") onDraft(typed.trim() === "" ? hold.text : `${hold.text.replace(/\s*$/, "")}\n\n${typed}`);
+          setDraftModel(chosenModel);
+        };
+        const saveVisualize = async (chatId: string, stored: boolean, want: boolean): Promise<boolean> => {
+          if (want === stored) {
+            if (vizIntent.current?.chatId === chatId) rememberViz(null);
+            return true;
+          }
+          visualizeSaving.current++;
+          let v: Awaited<ReturnType<typeof changeChat>> | { ok: false; code: string; status: number };
+          try {
+            v = await changeChat(chatId, { visualize: want });
+          } catch {
+            v = { ok: false, code: "NETWORK", status: 0 };
+          } finally {
+            visualizeSaving.current--;
+          }
+          if (!v?.ok) {
+            rememberViz({ chatId, value: want });
+            setBanner("The Visualize setting could not be saved. Nothing was sent; your message is still in the box.");
+            return false;
+          }
+          rememberViz(null);
+          const actual = v.value.visualize;
+          setChats((l) => l.map((x) => (x.id === chatId ? { ...x, visualize: actual } : x)));
+          setOpenSummary((u) => (u?.id === chatId ? { ...u, visualize: actual } : u));
+          return true;
+        };
         if (!chat) {
           created = true;
           const c = await newChat();
@@ -1348,13 +1403,12 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
           setTurns([]);
           setCursor("");
           chat = c.id;
-          // A Visualize or Model choice made on the empty screen is saved into the chat before the first message runs.
-          if (chosenViz) {
-            const v = await changeChat(c.id, { visualize: true });
-            setChats((l) => l.map((x) => (x.id === c.id && v.ok ? { ...x, visualize: v.value.visualize } : x)));
-            if (!v.ok) setBanner("The Visualize setting could not be saved; this message is sent without it.");
-            setDraftVisualize(false);
+          // The choice made on the empty screen is saved into the created chat only when it differs from what the server stored.
+          if (!(await saveVisualize(c.id, c.visualize, chosenViz))) {
+            restoreAfterStop();
+            return;
           }
+          setDraftVisualize(DEFAULT_VISUALIZE);
           if (chosenModel) {
             const m = await putChatModel(c.id, { model: chosenModel.model, reasoningEffort: chosenModel.reasoningEffort || undefined });
             if (!m.ok) setBanner(`The model (${chosenModel.model}) could not be saved; this message is sent with the default model.`);
@@ -1363,6 +1417,13 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
               setModelReloadTick((n) => n + 1);
             }
             setDraftModel(null);
+          }
+        } else {
+          const summary = chatsRef.current.find((x) => x.id === chat);
+          const pending = vizIntent.current?.chatId === chat ? vizIntent.current.value : summary?.visualize;
+          if (summary && pending !== undefined && !(await saveVisualize(chat, summary.visualize, pending))) {
+            restoreAfterStop();
+            return;
           }
         }
         dispatch({ k: "clear" });
@@ -1424,7 +1485,7 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
         hold.release(false); // a path that left without an answer (no-op if already released)
       }
     },
-    [attach, current, detach, newChat, email, releaseImages, draftModel, draftVisualize],
+    [attach, current, detach, newChat, email, releaseImages, draftModel, draftVisualize, onDraft, rememberViz],
   );
 
   // A disconnected run still occupies the chat: reconnect or cancel it first.
@@ -1754,6 +1815,8 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
   // Nothing to read yet: the conversation area shows the starting card instead of an empty list.
   const empty = turns.length === 0 && !pending && !run && !turnsError && current === null;
   const activeChatSummary = current ? chats.find((c) => c.id === current) ?? (openSummary?.id === current ? openSummary : undefined) : undefined;
+  const vizPendingHere = current && vizPending?.chatId === current ? vizPending : null;
+  const activeVisualize = vizPendingHere ? vizPendingHere.value : activeChatSummary?.visualize;
   const currentTitle = current !== null ? activeChatSummary?.title || openTitle.current || "Conversation" : "New conversation";
   const toggleVisualize = (next: boolean) => {
     if (!current) {
@@ -1763,6 +1826,7 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
     if (!activeChatSummary || vizBusy) return;
     setVizBusy(true);
     setVizError("");
+    rememberViz({ chatId: activeChatSummary.id, value: next });
     const pendingSave = changeChat(activeChatSummary.id, { visualize: next });
     visualizeSaving.current++;
     void pendingSave
@@ -1772,6 +1836,7 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
       })
       .then((r) => {
         if (r.ok) {
+          if (vizIntent.current?.chatId === r.value.id) rememberViz(null);
           setChats((l) => l.map((x) => (x.id === r.value.id ? { ...x, visualize: r.value.visualize } : x)));
           setOpenSummary((u) => (u?.id === r.value.id ? { ...u, visualize: r.value.visualize } : u));
         } else {
@@ -1781,7 +1846,7 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
         }
       });
   };
-  const toggleQuickVisualize = () => toggleVisualize(current ? !activeChatSummary?.visualize : !draftVisualize);
+  const toggleQuickVisualize = () => toggleVisualize(current ? !activeVisualize : !draftVisualize);
   const hardText = usage ? describeHardLimits(usage) : "";
   const usageSummary = hardText || (usage?.spending?.warnings.length ? `Spending warning: ${usage.spending.warnings.join(" and ")} limit reached` : "Usage details and limits");
   const limitNotice = usage ? describeLimitNotice(usage) : "";
@@ -1829,7 +1894,7 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
             {/* A new, still blank chat is real and listed: its toggle shows, so the first message can ask for visuals. */}
             {current ? (
               <OpenChatVisualize
-                chat={activeChatSummary}
+                chat={activeChatSummary && activeVisualize !== undefined ? { ...activeChatSummary, visualize: activeVisualize } : activeChatSummary}
                 busy={vizBusy}
                 error={moreOpen ? vizError : ""}
                 onToggle={toggleVisualize}
@@ -1863,7 +1928,7 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
             visualize={
               current
                 ? activeChatSummary
-                  ? { on: activeChatSummary.visualize, busy: vizBusy, onToggle: toggleQuickVisualize }
+                  ? { on: activeVisualize ?? activeChatSummary.visualize, busy: vizBusy, onToggle: toggleQuickVisualize }
                   : undefined
                 : { on: draftVisualize, onToggle: toggleQuickVisualize }
             }
@@ -1905,7 +1970,7 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
                 { id: "s-compare", name: "Compare options", body: "Compare the trade-offs, performance, and cost of " },
                 { id: "s-draft", name: "Tighten a draft", body: "Tighten and improve the clarity of this draft:\n\n" },
                 { id: "s-debug", name: "Debug code", body: "Help me find and fix the bug in this code:\n\n" },
-                { id: "s-viz", name: "Visualize data", body: "Summarize the key findings and show a clear comparison table:\n\n" },
+                { id: "s-viz", name: "Visualize data", body: "Summarize the key findings. Use a chart or table only if it helps:\n\n" },
               ]
           ).map((t) => (
             <li key={t.id}>
@@ -1943,7 +2008,16 @@ export function Chat({ email, onSignOut, canAdmin = false, onAdmin, onBlog, onRe
   );
   const transcriptBlock = (
     <>
-          <ReplyContext.Provider value={addToDraft}>
+          <ReplyContext.Provider
+            value={{
+              reply: addToDraft,
+              trusted: trustedAddresses(turns, [
+                ...(current ? (toolResults[current] ?? []) : []),
+                ...toolResultTexts(run?.tools ?? []),
+              ]),
+              live: true,
+            }}
+          >
           <Transcript
             key={current ?? "new"}
             chatId={current ?? undefined}
@@ -2359,10 +2433,16 @@ function BudgetForm({ limit, onSaved }: { limit: number | null; onSaved: () => P
  * sealed each file's location into an id; a live reply's tags are just taken out of the text. */
 function AssistantBody({ text, streaming, media = true }: { text: string; streaming: boolean; media?: boolean }) {
   const m = useMemo(() => splitMedia(text), [text]);
+  // A split MEDIA prefix at the very end of a live delta is not prose; it is held back until the marker completes.
+  const shown = streaming ? m.text.replace(/(^|\s)MED(?:I(?:A:?)?)?$/, "") : m.text;
+  const hasMedia = media && !streaming && m.ids.some((id) => /^(image|audio|video)-/.test(id));
+  const hasText = shown.trim() !== "";
+  const body = hasText ? <MessageBody text={shown} streaming={streaming} /> : null;
+  if (!hasMedia) return body;
   return (
-    <>
-      <MessageBody text={m.text} streaming={streaming} />
-      {media && !streaming && <GeneratedMedia ids={m.ids} />}
-    </>
+    <div className="assistant-media" data-media="reply">
+      {body}
+      <GeneratedMedia ids={m.ids} />
+    </div>
   );
 }

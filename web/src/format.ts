@@ -8,6 +8,43 @@ const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "
 /** Whole numbers grouped the Indonesian way: 6.000.000. */
 export const grouped = (n: number): string => new Intl.NumberFormat("id-ID").format(n);
 
+// Columns whose heading names a year, id, code or number label are identifiers, never quantities.
+const IDENTIFIER_WORDS = new Set(["year", "tahun", "id", "code", "kode", "no", "nomor", "sku", "zip", "pin", "phone", "port", "account"]);
+// A heading that names a quantity groups a year-sized value; it is not a calendar year.
+const QUANTITY_WORDS = new Set(["amount", "quantity", "quantities", "qty", "price", "total", "jumlah", "harga", "stok"]);
+
+function headingWords(header: string): string[] {
+  return header
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2")
+    .split(/[^A-Za-z0-9]+/)
+    .map((word) => word.toLowerCase())
+    .filter(Boolean);
+}
+
+function groupDigits(s: string): string {
+  return s.replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+}
+
+/** A reply-data number: Indonesian grouping, every significant digit, -0 is 0, extreme values in scientific
+ *  notation. Years (1900–2100) and identifier columns are never grouped; numeric strings stay as written. */
+export function formatNumber(value: number | string, header = ""): string {
+  if (typeof value === "string") return value;
+  if (!Number.isFinite(value)) return String(value);
+  if (value === 0) return "0";
+  const abs = Math.abs(value);
+  if (abs >= 1e21 || abs < 1e-6) return value.toExponential().replace(".", ",");
+  const [int, frac] = abs.toString().split(".");
+  const words = headingWords(header);
+  const identifierHeading = words.some((word) => IDENTIFIER_WORDS.has(word));
+  const quantityHeading = words.some((word) => QUANTITY_WORDS.has(word));
+  const year = !quantityHeading && frac === undefined && abs >= 1900 && abs <= 2100;
+  const identifier = identifierHeading || year;
+  const whole = identifier ? int : groupDigits(int);
+  const sign = value < 0 ? "-" : "";
+  return sign + whole + (frac ? "," + frac : "");
+}
+
 /** "8 Nov 2026" from the date part of an ISO timestamp (or "8 Nov" without the year). Reads the digits rather
  *  than building a Date, so the day does not move with the viewer's time zone; anything that is not an ISO
  *  date is shown as it came. */

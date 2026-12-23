@@ -39,7 +39,16 @@ describe("the reader renderer", () => {
   it("draws a valid block", async () => {
     render(<ReaderBlock markup={card('Table([Col("City", ["Jakarta"]), Col("People", [11000000], "number")])')} fallback={FALLBACK} />);
     await waitFor(() => expect(screen.getByText("Jakarta")).toBeTruthy());
+    expect(screen.getByText("11.000.000")).toBeTruthy();
     expect(screen.queryByText(FALLBACK)).toBeNull();
+  });
+
+  it("shows a card block's content without its action on a published post", async () => {
+    const markup = card('ContextCardBlock([h1, h2], "grid", true, @ToAssistant("More"))') + "\nh1 = ContextCardItem(\"a\", \"Alpha\", \"One\", \"gray\")\nh2 = ContextCardItem(\"b\", \"Beta\", \"Two\", \"gray\")";
+    const { container } = render(<ReaderBlock markup={markup} fallback={FALLBACK} />);
+    await waitFor(() => expect(screen.getByText("Alpha")).toBeTruthy());
+    expect(container.textContent).toContain("Beta");
+    expect(container.querySelectorAll('[role="button"], button, [tabindex="0"]').length).toBe(0);
   });
 
   // Everything a reader must not be able to do is refused before it is drawn, and the post shows the plain version. No request is
@@ -49,8 +58,6 @@ describe("the reader renderer", () => {
     ["a form", `root = Card([f])\nf = Form("f", b, [])\nb = Buttons([])`],
     ["a button with an action", card('Buttons([Button("Go", @OpenUrl("https://example.org/"))])')],
     ["a button that would reach an admin route", card('Button("x", @ToAssistant("/admin/users"))')],
-    ["an image", card('Image("alt", "https://example.org/a.png")')],
-    ["an image in a list item", card('ListBlock([ListItem("t", "s", {src: "https://example.org/a.png", alt: "a"})])')],
     ["a follow-up", card('FollowUpBlock([FollowUpItem("tell me more")])')],
     ["a carousel", card('Carousel([[TextContent("a")]])')],
     ["a query", `root = Card([x])\nx = TextContent(q.text)\nq = Query("tool", {}, {})`],
@@ -63,6 +70,14 @@ describe("the reader renderer", () => {
     await waitFor(() => expect(screen.getByText(FALLBACK)).toBeTruthy());
     expect(f).not.toHaveBeenCalled();
     expect(open).not.toHaveBeenCalled();
+  });
+
+  it("shows the plain fallback when a chart is missing a data series point or a table column is ragged", async () => {
+    render(<ReaderBlock markup={card('BarChart(["A", "B"], [Series("S", [1])])')} fallback={FALLBACK} />);
+    await waitFor(() => expect(screen.getByText(FALLBACK)).toBeTruthy());
+    cleanup();
+    render(<ReaderBlock markup={card('Table([Col("A", ["1", "2"]), Col("B", ["3"])])')} fallback={FALLBACK} />);
+    await waitFor(() => expect(screen.getByText(FALLBACK)).toBeTruthy());
   });
 
   it("shows the plain version when the markup is not a program at all", async () => {

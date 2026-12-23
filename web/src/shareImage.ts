@@ -3,7 +3,8 @@
 // rasterised, so the picture holds only the words, the date and the app's name.
 
 import { splitMedia } from "./mediaTags";
-import { splitSegments } from "./openui/segments";
+import { formatNumber } from "./format";
+import { projectAnswer } from "./readable";
 import { CHAT_PALETTE, W, PAD, STORY_H, SANS, MONO, gap, layout, makeKit, spaced, type Ctx, type Unit } from "./cardKit";
 import type { Block, Item, Run } from "./shareBlocks";
 
@@ -55,15 +56,10 @@ export function wrap(text: string, width: number, measure: (s: string) => number
   return { lines: kept, cut: true };
 }
 
-/** An answer as blocks to draw; an OpenUI block that does not parse is drawn as its source. */
-export async function answerBlocks(answer: string): Promise<Block[]> {
-  const segments = splitSegments(answer);
-  const { mdBlocks } = await import("./shareBlocks");
-  const ou = segments.some((s) => s.kind === "openui") ? await import("./openui/shareBlocks") : null;
-  return segments.flatMap((s) => (s.kind === "md" ? mdBlocks(s.text) : (ou?.openuiBlocks(s.source) ?? [{ kind: "code", text: s.source }])));
-}
+/** An answer as blocks to draw; an OpenUI block goes through the shared checked projection. */
+export const answerBlocks = projectAnswer;
 
-const MAX_H = 5400; // well inside every browser's canvas limit
+const MAX_H = 15000; // 1080 x 15000 = 16.2 Mpx: the tallest canvas every browser accepts, and longer than any saved reply
 const C = CHAT_PALETTE;
 const { drawLine, textUnits, pill, badge, dots } = makeKit(C);
 
@@ -72,11 +68,12 @@ function labelUnits(ctx: Ctx, text: string, x: number, width: number): Unit[] {
   const font = `700 20px ${MONO}`;
   ctx.font = font;
   spaced(ctx, 3);
-  const { lines } = wrap(text.toUpperCase(), width - 60, (t) => ctx.measureText(t).width, 4);
+  const { lines, cut } = wrap(text.toUpperCase(), width - 60, (t) => ctx.measureText(t).width, 4);
   const tw = ctx.measureText(lines[lines.length - 1] ?? "").width;
   spaced(ctx, 0);
   return lines.map((t, i) => ({
     h: i === 0 ? 52 : 34,
+    cut: cut && i === lines.length - 1 ? true : undefined,
     draw: (y) => {
       const mid = y + (i === 0 ? 30 : 12);
       if (i === 0) {
@@ -97,13 +94,23 @@ function labelUnits(ctx: Ctx, text: string, x: number, width: number): Unit[] {
   }));
 }
 
-function listUnits(ctx: Ctx, ordered: boolean, items: Item[], x: number, width: number): Unit[] {
+function listUnits(ctx: Ctx, ordered: boolean, items: Item[], x: number, width: number, start = 1): Unit[] {
   const out: Unit[] = [];
-  let n = 0;
+  const counters: number[] = [];
   for (const item of items) {
     const indent = 52 + item.depth * 44;
-    const num = item.depth === 0 ? ++n : 0;
-    const lines = textUnits(ctx, item.runs, x + indent, width - indent, 30, 46);
+    const itemOrdered = item.ordered ?? ordered;
+    let num = 0;
+    if (itemOrdered) {
+      if (item.number !== undefined) num = item.number;
+      else {
+        const base = item.depth === 0 ? start : 1;
+        num = counters[item.depth] === undefined ? base : counters[item.depth] + 1;
+      }
+      counters[item.depth] = num;
+    }
+    const runs: Run[] = item.checked === undefined ? item.runs : [{ text: item.checked ? "[x] " : "[ ] " }, ...item.runs];
+    const lines = textUnits(ctx, runs, x + indent, width - indent, 30, 46);
     if (lines.length === 0) continue;
     const first = lines[0];
     const cx = x + indent - 30;
@@ -111,7 +118,7 @@ function listUnits(ctx: Ctx, ordered: boolean, items: Item[], x: number, width: 
       h: first.h,
       draw: (y) => {
         const cy = y + 23;
-        if (ordered && num) {
+        if (itemOrdered && num) {
           ctx.beginPath();
           ctx.arc(cx, cy, 17, 0, Math.PI * 2);
           ctx.fillStyle = C.cobalt;
@@ -209,12 +216,14 @@ function codeUnits(ctx: Ctx, text: string, x: number, width: number): Unit[] {
     } while (rest);
   }
   const shown = wrapped.slice(0, 40);
+  const truncated = wrapped.length > shown.length;
   return shown.map((l, i) => {
     const first = i === 0;
     const last = i === shown.length - 1;
     const h = 34 + (first ? 26 : 0) + (last ? 26 : 0);
     return {
       h,
+      cut: truncated && last ? true : undefined,
       draw: (y) => {
         ctx.fillStyle = C.ink;
         ctx.beginPath();
@@ -231,10 +240,12 @@ function codeUnits(ctx: Ctx, text: string, x: number, width: number): Unit[] {
 function quoteUnit(ctx: Ctx, title: string, runs: Run[], x: number, width: number): Unit {
   const inner = width - 64;
   const head = title ? layout(ctx, [{ text: title, bold: true }], inner, 29, 700) : [];
-  const body = layout(ctx, runs, inner, 28, 400).slice(0, 14);
+  const allBody = layout(ctx, runs, inner, 28, 400);
+  const body = allBody.slice(0, 14);
   const h = 56 + head.length * 42 + body.length * 42 + (head.length && body.length ? 6 : 0);
   return {
     h: h + 6,
+    cut: allBody.length > body.length ? true : undefined,
     draw: (y) => {
       ctx.fillStyle = C.ink;
       ctx.beginPath();
@@ -259,90 +270,196 @@ function chipUnits(ctx: Ctx, items: string[], x: number, width: number): Unit[] 
   const font = `600 24px ${SANS}`;
   const fills = [C.mint, C.peri, C.blush, C.card];
   ctx.font = font;
-  const rows: { text: string; x: number; fill: string }[][] = [[]];
+  const measure = (t: string) => ctx.measureText(t).width;
+  const out: Unit[] = [];
+  let row: { text: string; x: number; fill: string }[] = [];
   let cx = 0;
+  const flush = () => {
+    if (row.length === 0) return;
+    const current = row;
+    out.push({ h: 64, draw: (y) => current.forEach((c) => pill(ctx, x + c.x, y + 6, 50, c.text, font, c.fill, C.ink)) });
+    row = [];
+    cx = 0;
+  };
   items.forEach((text, i) => {
-    let t = text;
-    while (t.length > 1 && ctx.measureText(t).width + 44 > width) t = t.slice(0, -2) + "…";
-    const w = ctx.measureText(t).width + 44;
-    if (cx > 0 && cx + w > width) {
-      rows.push([]);
-      cx = 0;
+    const fill = fills[i % fills.length];
+    const one = wrap(text, width - 44, measure, 1);
+    if (!one.cut) {
+      const t = one.lines[0] ?? "";
+      const w = measure(t) + 44;
+      if (cx > 0 && cx + w > width) flush();
+      row.push({ text: t, x: cx, fill });
+      cx += w + 14;
+      return;
     }
-    rows[rows.length - 1].push({ text: t, x: cx, fill: fills[i % fills.length] });
-    cx += w + 14;
+    flush();
+    const wrapped = wrap(text, width - 44, measure, 20);
+    const h = Math.max(50, wrapped.lines.length * 32 + 18);
+    out.push({
+      h: h + 14,
+      cut: wrapped.cut ? true : undefined,
+      draw: (y) => {
+        ctx.font = font;
+        ctx.fillStyle = C.ink;
+        ctx.beginPath();
+        ctx.roundRect(x + 3, y + 7, width, h, 16);
+        ctx.fill();
+        ctx.fillStyle = fill;
+        ctx.beginPath();
+        ctx.roundRect(x, y + 4, width, h, 16);
+        ctx.fill();
+        ctx.lineWidth = 2.5;
+        ctx.strokeStyle = C.ink;
+        ctx.stroke();
+        ctx.fillStyle = C.ink;
+        ctx.textBaseline = "middle";
+        wrapped.lines.forEach((line, li) => ctx.fillText(line, x + 22, y + 4 + (h - (wrapped.lines.length - 1) * 32) / 2 + li * 32));
+        ctx.textBaseline = "alphabetic";
+      },
+    });
   });
-  return rows.map((row) => ({ h: 64, draw: (y) => row.forEach((c) => pill(ctx, x + c.x, y + 6, 50, c.text, font, c.fill, C.ink)) }));
+  flush();
+  return out;
 }
 
-// The light theme's --chart-1..5: the picture is always on paper, whatever the app's theme.
-const SERIES = [C.cobalt, C.mark, "#0f9d63", "#e8590c", "#7b3fe4"];
+// The light theme's --chart-1..5 in styles.css: the picture is always on paper, whatever the app's theme.
+export const SHARE_SERIES = ["#45628f", "#a85470", "#367c6c", "#9f6a2e", "#6f5f93"];
 
 /** Bars to scale, in the order given: one row per label, or with several series a label over a bar per series and a key. */
-function barUnits(ctx: Ctx, unit: string, series: string[], bars: [string, number[]][], x: number, width: number): Unit[] {
+function barUnits(ctx: Ctx, unit: string, category: string, series: string[], bars: [string, number[]][], x: number, width: number): Unit[] {
   const many = series.length > 1;
+  const one = series.length === 1 ? series[0].trim() : "";
+  const oneAdds = one !== "" && one.toLowerCase() !== category.trim().toLowerCase() && one.toLowerCase() !== unit.trim().toLowerCase();
+  const showKey = many || oneAdds;
   const labelW = many ? 0 : Math.round(width * 0.3);
-  const track = width - labelW - 150;
+  const valueFont = `700 24px ${SANS}`;
+  ctx.font = valueFont;
+  const formatted = bars.map(([, values]) => values.map((v) => formatNumber(v)));
+  const valueWidths = new Map<string, number>();
+  let maxValueW = 0;
+  for (const row of formatted) {
+    for (const text of row) {
+      if (valueWidths.has(text)) continue;
+      const w = ctx.measureText(text).width;
+      valueWidths.set(text, w);
+      maxValueW = Math.max(maxValueW, w);
+    }
+  }
+  const minTrack = Math.max(120, width * 0.35);
+  const maxReserve = Math.max(0, width - labelW - minTrack);
+  const reserve = Math.min(Math.max(150, maxValueW + 14), maxReserve);
+  const track = Math.max(1, width - labelW - reserve);
+  const valuesUnder = (text: string) => (valueWidths.get(text) ?? 0) + 14 > reserve;
   const max = Math.max(...bars.flatMap(([, v]) => v.map(Math.abs)), 1e-9);
-  const fit = (t: string, w: number) => {
-    while (t.length > 1 && ctx.measureText(t).width > w) t = t.slice(0, -2) + "…";
-    return t;
-  };
-  const bar = (label: string, v: number, color: string): Unit => ({
-    h: many ? 44 : 54,
+  const singleLabels = many ? [] : bars.map(([label]) => wrap(label, labelW - 20, (t) => ctx.measureText(t).width, 20).lines);
+  const bar = (labelLines: string[], v: number, color: string, valueText: string, under: boolean): Unit => ({
+    h: (many ? 44 : Math.max(54, 16 + (labelLines.length || 1) * 24)) + (under ? 34 : 0),
     draw: (y) => {
       ctx.font = `500 24px ${SANS}`;
       ctx.fillStyle = C.ink;
-      if (!many) ctx.fillText(fit(label, labelW - 20), x, y + 36);
-      const w = Math.max(6, (Math.abs(v) / max) * track);
-      ctx.beginPath();
-      ctx.roundRect(x + labelW, y + 8, w, 30, 8);
-      ctx.fillStyle = color;
-      ctx.fill();
-      ctx.lineWidth = 2.5;
-      ctx.strokeStyle = C.ink;
-      ctx.stroke();
-      ctx.font = `700 24px ${SANS}`;
+      if (!many) {
+        labelLines.forEach((line, li) => ctx.fillText(line, x, y + 36 + li * 24));
+      }
+      const w = (Math.abs(v) / max) * track;
+      if (v !== 0 && w > 0) {
+        ctx.beginPath();
+        ctx.roundRect(x + labelW, y + 8, w, 30, Math.min(8, w / 2));
+        ctx.fillStyle = color;
+        ctx.fill();
+        ctx.lineWidth = 2.5;
+        ctx.strokeStyle = C.ink;
+        ctx.stroke();
+      }
+      ctx.font = valueFont;
       ctx.fillStyle = C.ink;
-      ctx.fillText(v.toLocaleString(), x + labelW + w + 14, y + 32);
+      if (under) ctx.fillText(valueText, x + labelW, y + 68);
+      else ctx.fillText(valueText, x + labelW + (v !== 0 ? w : 0) + 14, y + 32);
     },
   });
-  // The key: a swatch and a name per series, on as many lines as it needs.
+  // The key: a swatch and a name per series. Short names sit side by side as before; a name too long for that
+  // wraps under its swatch instead of being cut, because the picture must not lose words the chat shows.
   ctx.font = `500 22px ${SANS}`;
-  const keys: { name: string; x: number; line: number }[] = [];
-  let kx = 0;
-  let line = 0;
-  series.forEach((s) => {
-    const name = fit(s, width - 40);
-    const w = ctx.measureText(name).width + 56;
-    if (kx > 0 && kx + w > width) [kx, line] = [0, line + 1];
-    keys.push({ name, x: kx, line });
-    kx += w;
-  });
+  const keys: { lines: string[]; x: number; line: number }[] = [];
+  const wrappedKeys = series.map((s) => wrap(s, width - 70, (t) => ctx.measureText(t).width, 20).lines);
+  const inline = wrappedKeys.every((lines) => lines.length === 1) && wrappedKeys.reduce((n, lines) => n + ctx.measureText(lines[0]).width + 56, 0) <= width;
+  let keyLines = 1;
+  if (inline) {
+    let kx = 0;
+    wrappedKeys.forEach((lines) => {
+      keys.push({ lines, x: kx, line: 0 });
+      kx += ctx.measureText(lines[0]).width + 56;
+    });
+  } else {
+    keyLines = 0;
+    wrappedKeys.forEach((lines) => {
+      keys.push({ lines, x: 0, line: keyLines });
+      keyLines += lines.length;
+    });
+  }
   const key: Unit = {
-    h: 50 + line * 36,
+    h: inline ? 50 : 24 + keyLines * 32,
     draw: (y) => {
       ctx.font = `500 22px ${SANS}`;
       keys.forEach((k, i) => {
-        const ky = y + k.line * 36;
-        ctx.fillStyle = SERIES[i];
-        ctx.fillRect(x + k.x, ky + 14, 18, 18);
-        ctx.strokeStyle = C.ink;
-        ctx.lineWidth = 2;
-        ctx.strokeRect(x + k.x, ky + 14, 18, 18);
-        ctx.fillStyle = C.ink;
-        ctx.fillText(k.name, x + k.x + 28, ky + 31);
+        k.lines.forEach((name, li) => {
+          const ky = y + (inline ? 0 : 8) + (k.line + li) * (inline ? 36 : 32);
+          if (li === 0) {
+            ctx.fillStyle = SHARE_SERIES[i % SHARE_SERIES.length];
+            ctx.fillRect(x + k.x, ky + 14, 18, 18);
+            ctx.strokeStyle = C.ink;
+            ctx.lineWidth = 2;
+            ctx.strokeRect(x + k.x, ky + 14, 18, 18);
+          }
+          ctx.fillStyle = C.ink;
+          ctx.fillText(name, x + k.x + 28, ky + 31);
+        });
       });
     },
   };
-  const shown = bars.slice(0, many ? 8 : 16);
-  const rows = shown.flatMap(([label, vs]): Unit[] =>
-    many ? [...textUnits(ctx, [{ text: label, bold: true }], x, width, 24, 38), ...vs.map((v, i) => bar(label, v, SERIES[i])), gap(8)] : [bar(label, vs[0], SERIES[0])],
+  const rows = bars.flatMap(([label, vs], rowIndex): Unit[] =>
+    many
+      ? [
+          ...textUnits(ctx, [{ text: label, bold: true }], x, width, 24, 38),
+          ...vs.map((v, i) => bar([], v, SHARE_SERIES[i], formatted[rowIndex]?.[i] ?? formatNumber(v), valuesUnder(formatted[rowIndex]?.[i] ?? formatNumber(v)))),
+          gap(8),
+        ]
+      : [bar(singleLabels[rowIndex] ?? [label], vs[0], SHARE_SERIES[0], formatted[rowIndex]?.[0] ?? formatNumber(vs[0]), valuesUnder(formatted[rowIndex]?.[0] ?? formatNumber(vs[0])))],
   );
-  const more = bars.length - shown.length;
-  const note = [unit, more > 0 ? `${more} more in the chat` : ""].filter(Boolean).join(" · ");
+  const note = [category, unit].filter(Boolean).join(" · ");
   const caption = note ? textUnits(ctx, [{ text: note }], x, width, 22, 36, 400, C.ink2) : [];
-  return [...(many ? [key] : []), ...rows, ...caption];
+  return [...(showKey ? [key] : []), ...rows, ...caption];
+}
+
+function wideTableUnits(ctx: Ctx, head: string[], rows: string[][], x: number, width: number): Unit[] {
+  const out: Unit[] = [];
+  const header = head.filter((h) => h.trim() !== "");
+  if (header.length > 0) out.push(...textUnits(ctx, [{ text: header.join(" · "), bold: true }], x, width, 22, 36, 600, C.ink2));
+  rows.forEach((row, ri) => {
+    const first = row[0] ?? "";
+    if (out.length > 0) out.push(gap(18));
+    if (first) out.push(...textUnits(ctx, [{ text: first, bold: true }], x, width, 28, 42));
+    const pairs: [string, string][] = [];
+    for (let i = 1; i < Math.max(head.length, row.length); i++) {
+      pairs.push([head[i] || `Column ${i + 1}`, row[i] ?? ""]);
+    }
+    if (pairs.length > 0) out.push(...gridUnits(ctx, null, pairs, x, width, true));
+    else if (!first) out.push(...textUnits(ctx, [{ text: `Row ${ri + 1}`, bold: true }], x, width, 24, 38));
+  });
+  return out;
+}
+
+function sourceUnits(ctx: Ctx, items: { title: string; sourceName: string; url?: string }[], x: number, width: number): Unit[] {
+  const out: Unit[] = [];
+  out.push(...labelUnits(ctx, `Sources (${items.length})`, x, width));
+  items.forEach((s, i) => {
+    let host = "";
+    try { host = s.url ? new URL(s.url).hostname : ""; } catch { host = ""; }
+    const title = s.title || s.sourceName || `Source ${i + 1}`;
+    const detail = [s.sourceName && s.sourceName !== title ? s.sourceName : "", host && host !== s.sourceName && host !== title ? host : ""].filter(Boolean).join(" · ");
+    out.push(...textUnits(ctx, [{ text: `${i + 1}. `, bold: true }, { text: title, bold: true }, ...(detail ? [{ text: ` — ${detail}` }] : [])], x, width, 24, 38));
+    if (i < items.length - 1) out.push(gap(10));
+  });
+  return out;
 }
 
 function blockUnits(ctx: Ctx, b: Block, x: number, width: number): Unit[] {
@@ -370,19 +487,35 @@ function blockUnits(ctx: Ctx, b: Block, x: number, width: number): Unit[] {
     case "para":
       return b.muted ? textUnits(ctx, b.runs, x, width, 26, 40, 400, C.ink2) : textUnits(ctx, b.runs, x, width, 30, 46);
     case "list":
-      return listUnits(ctx, b.ordered, b.items, x, width);
+      return listUnits(ctx, b.ordered, b.items, x, width, b.start ?? 1);
     case "rows":
       return gridUnits(ctx, null, b.rows, x, width, true);
-    case "table":
-      return gridUnits(ctx, b.head, b.rows, x, width, false);
-    case "code":
-      return codeUnits(ctx, b.text, x, width);
+    case "table": {
+      const head = b.displayHead ?? b.head;
+      const rows = b.displayRows ?? b.rows;
+      const cap = b.caption ? textUnits(ctx, [{ text: b.caption, bold: true }], x, width, 22, 36, 400, C.ink2) : [];
+      const cols = Math.max(head.length, ...rows.map((r) => r.length), 0);
+      const body = cols > 4 ? wideTableUnits(ctx, head, rows, x, width) : gridUnits(ctx, head, rows, x, width, false);
+      return [...cap, ...(cap.length && body.length ? [gap(10)] : []), ...body];
+    }
+    case "code": {
+      const lang = b.language ? textUnits(ctx, [{ text: b.language }], x, width, 22, 32, 600, C.ink2) : [];
+      return [...lang, ...codeUnits(ctx, b.text, x, width)];
+    }
     case "quote":
       return [quoteUnit(ctx, b.title, b.runs, x, width)];
     case "chips":
       return chipUnits(ctx, b.items, x, width);
     case "bars":
-      return barUnits(ctx, b.unit, b.series, b.bars, x, width);
+      return barUnits(ctx, b.unit, b.category ?? "", b.series, b.bars, x, width);
+    case "sources":
+      return sourceUnits(ctx, b.items, x, width);
+    case "image": {
+      const t = [b.alt, b.host].filter(Boolean).join(" — ") || "Image";
+      return textUnits(ctx, [{ text: t }], x, width, 24, 38, 400, C.ink2);
+    }
+    case "media":
+      return textUnits(ctx, [{ text: b.label }], x, width, 24, 38, 400, C.ink2);
     case "rule":
       return [{ h: 20, draw: (y) => ((ctx.fillStyle = C.hair), ctx.fillRect(x, y + 9, width, 2)) }];
   }
@@ -499,6 +632,7 @@ export async function renderShareImage(question: string, answer: string, date: D
       cut = true;
       break;
     }
+    if (u.cut) cut = true;
     shown.push(u);
     room -= u.h;
   }

@@ -24,21 +24,9 @@ const personalityPrefix = "The user's personal preferences for how you respond. 
 //go:embed openui_prompt.txt
 var openUIPrompt string
 
-const openUIGuardrails = "Critical OpenUI Lang rules (follow strictly):\n" +
-	"- Output raw OpenUI Lang starting directly with `root = Card([...])` with no prose preamble or markdown code fence around a full rich reply.\n" +
-	"- `Text` ALWAYS requires two arguments: `Text(\"text\", \"label\")` or `Text(\"number\", \"42\")` — never pass 1 argument to `Text(...)`; use `TextContent(\"...\")` for plain or Markdown prose.\n" +
-	"- Never leave a required child (such as `OverviewCardItem` `top`) null, and define every statement referenced in `root`."
-
 // openUIInstruction is the versioned Visualize instruction (#153, LLM-008): the reply is an openui-lang program the
 // web app renders with that same library. Change the library, regenerate the prompt and bump the version tag together.
-var openUIInstruction = "[antares-openui v3] Visualize is on for this chat.\n\n" + openUIPrompt + "\n\n" + openUIGuardrails + "\n\n" + openUIMedia
-
-// openUIMedia keeps the "never fabricate image URLs" rule in the library prompt from withholding a file the assistant
-// really made: a generated image, voice reply or video is delivered by writing its MEDIA:<path> (the path the tool
-// returned) inside a TextContent string. Antares replaces it with the file, and never shows the path.
-const openUIMedia = "Delivering generated media: when a tool generated an image, voice reply or video, always put its file in the reply " +
-	"as MEDIA:<the exact path the tool returned> inside a TextContent string, for example TextContent(\"MEDIA:/path/from/the/tool.png\"). " +
-	"That path is a real file, not a fabricated URL: never leave it out because of the rule about image URLs."
+var openUIInstruction = "[antares-openui v5] Visualize is on for this chat.\n\n" + openUIPrompt
 
 // runInstructions are a run's per-run instructions: the built-in writing rules (when they go out), the chat's Visualize
 // instruction, then the user's preferences, so the person's own words about tone come last and win.

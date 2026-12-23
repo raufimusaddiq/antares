@@ -3,7 +3,7 @@
 // that only the signed-in user can open; the tag is taken out of the text and the id is kept for GeneratedMedia.
 
 // An unclosed quote (a truncated reply) runs to the end of its line, as on the server.
-const TAG = /MEDIA:(?:"([^"\n]*)"?|'([^'\n]*)'?|(\S+))/g;
+const TAG = /MEDIA:(?:"([^"\n]*)"?|'([^'\n]*)'?|(\S*))/g;
 const VOICE_MARKER = /\[\[audio_as_voice\]\]\s*/g;
 
 export interface SplitMedia {
@@ -28,8 +28,8 @@ export type MediaKind = "image" | "audio" | "video" | null;
 
 /** The kind the server put in front of the id; anything else (a raw path in a live reply) is no media id at all. */
 export function mediaKind(id: string): MediaKind {
-  const kind = id.slice(0, id.indexOf("-"));
-  return kind === "image" || kind === "audio" || kind === "video" ? kind : null;
+  const m = /^(image|audio|video)-(.+)$/.exec(id);
+  return m ? (m[1] as MediaKind) : null;
 }
 
 export const mediaUrl = (id: string) => `/api/media?id=${encodeURIComponent(id)}`;

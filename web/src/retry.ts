@@ -15,7 +15,13 @@ export type RetryPlan =
 const IMAGE_MARK = /\[image\]/;
 
 export function planRetry(turns: readonly Turn[]): RetryPlan {
-  const last = [...turns].reverse().find((t) => t.role === "user");
+  let last: Turn | undefined;
+  for (let i = turns.length - 1; i >= 0; i--) {
+    if (turns[i].role === "user") {
+      last = turns[i];
+      break;
+    }
+  }
   if (!last || last.text.trim() === "") return { kind: "none" };
   const atts = last.attachments ?? [];
   if (atts.length > 0) {
