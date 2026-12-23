@@ -287,10 +287,10 @@ function inlineQueryUrlLiterals(source: string): string {
   for (const e of edits) out = out.slice(0, e.start) + e.text + out.slice(e.end);
   const removals: Array<{ start: number; end: number }> = [];
   for (const name of inlined) {
-    const uses = blankedSource(out).match(new RegExp(`\\b${name}\\b`, "g"))?.length ?? 0;
-    if (uses !== 1) continue;
     const st = topStatements(out).find((s) => s.name === name);
-    if (st) removals.push({ start: st.rawStart, end: st.lineEnd });
+    if (!st) continue;
+    if (countName(out, name, [[st.start, st.start + st.name.length]]) !== 0) continue;
+    removals.push({ start: st.rawStart, end: st.lineEnd });
   }
   removals.sort((a, b) => b.start - a.start);
   for (const rm of removals) out = out.slice(0, rm.start) + out.slice(rm.end);
@@ -1416,7 +1416,10 @@ function selectLastCompleteProgram(source: string, lib: GateLibrary): string {
     if (!candidate) continue;
     try {
       const r = parser.parse(candidate);
-      if (r?.root && !r.meta.incomplete) return candidate;
+      const meta = r?.meta;
+      const unresolved = Array.isArray(meta?.unresolved) ? meta.unresolved.length : 0;
+      const readable = r?.root ? collectVisible(r.root).some((s) => s.trim() !== "") : false;
+      if (r?.root && !meta?.incomplete && unresolved === 0 && readable) return candidate;
     } catch {
       // try an earlier program
     }
@@ -1777,7 +1780,22 @@ export function blankedSource(src: string, ranges: Array<[number, number]> = [])
 
 function countName(src: string, name: string, ranges: Array<[number, number]> = []): number {
   const code = blankedSource(src, ranges);
-  return code.match(new RegExp("\\b" + name + "\\b", "g"))?.length ?? 0;
+  let count = 0;
+  for (const m of code.matchAll(new RegExp("\\b" + name + "\\b", "g"))) {
+    const at = m.index ?? 0;
+    let before = at - 1;
+    while (before >= 0 && /\s/.test(code[before])) before--;
+    if (code[before] === ".") continue;
+    let after = at + name.length;
+    while (after < code.length && /\s/.test(code[after])) after++;
+    if (code[after] === ":" && code[before] !== "?") {
+      const lineStart = code.lastIndexOf("\n", at - 1) + 1;
+      const atLineStart = code.slice(lineStart, at).trim() === "";
+      if (atLineStart || code[before] === "{" || code[before] === "," || code[before] === "(") continue;
+    }
+    count++;
+  }
+  return count;
 }
 
 export function topStatements(src: string): TopStmt[] {

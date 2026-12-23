@@ -1,4 +1,4 @@
-import { createContext, createElement, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, createElement, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createLibrary, defineComponent, useIsStreaming } from "@openuidev/react-lang";
 import { openuiChatLibrary } from "@openuidev/react-ui/genui-lib";
 import { MarkDownRenderer as OpenUIMarkDownRenderer } from "@openuidev/react-ui/MarkDownRenderer";
@@ -232,6 +232,13 @@ function MediaGateButton({
   label?: string;
 }) {
   const aria = d.host ? `${label} from ${d.host}` : label;
+  if (reserve === "thumb") {
+    return (
+      <button type="button" className="quiet ou-media-thumb-gate" aria-label={aria} onClick={onApprove}>
+        <PictureIcon />
+      </button>
+    );
+  }
   return (
     <div className="ou-media-frame ou-media-gate" data-reserve={reserve}>
       <span className="ou-media-gate-row">
@@ -241,6 +248,82 @@ function MediaGateButton({
         <span className="ou-media-host">{d.host}</span>
       </span>
     </div>
+  );
+}
+
+function PictureIcon() {
+  return (
+    <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true" focusable="false">
+      <rect x="2.5" y="4" width="15" height="12" rx="2" fill="none" stroke="currentColor" strokeWidth="1.5" />
+      <circle cx="7" cy="8.5" r="1.3" fill="currentColor" />
+      <path d="M4 14l4-4 3 3 2-2 3 3" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+function useMediaView(src: unknown, alt: unknown) {
+  const env = useGateEnv();
+  const d = mediaDecision(src, alt, env);
+  const [failedKey, setFailedKey] = useState<string | null>(null);
+  const [activatedKey, setActivatedKey] = useState<string | null>(null);
+  const liveRef = useRef<HTMLDivElement>(null);
+  const failed = failedKey === d.key;
+  const live = d.mode === "image" && !failed;
+  useEffect(() => {
+    if (activatedKey === d.key && live) liveRef.current?.focus({ preventScroll: true });
+  }, [activatedKey, d.key, live]);
+  const approve = () => {
+    setActivatedKey(d.key);
+    env.approval.approve(d.raw!);
+  };
+  const fail = () => setFailedKey(d.key);
+  return { d, live, failed, liveRef, approve, fail };
+}
+
+function mediaNote(d: MediaDecision, failed: boolean, alt: string): string {
+  if (!failed && d.mode === "quiet") return [alt, d.host].filter(Boolean).join(" — ");
+  if (failed || d.mode === "unavailable") return ["Picture unavailable", alt, d.host].filter(Boolean).join(" — ");
+  return "";
+}
+
+function PictureSlot({
+  d,
+  live,
+  failed,
+  liveRef,
+  onApprove,
+  onFail,
+  reserve,
+  large = false,
+  alt,
+}: {
+  d: MediaDecision;
+  live: boolean;
+  failed: boolean;
+  liveRef: RefObject<HTMLDivElement | null>;
+  onApprove: () => void;
+  onFail: () => void;
+  reserve: string;
+  large?: boolean;
+  alt: string;
+}) {
+  if (live) {
+    return (
+      <div ref={liveRef} className="ou-media-live" tabIndex={-1} onErrorCapture={onFail}>
+        <img className={large ? "openui-image-text-large__image" : "openui-image-text__image"} src={proxyImageUrl(d.raw!)} alt={alt} />
+      </div>
+    );
+  }
+  if (d.mode === "placeholder") {
+    return <span className="ou-media-frame ou-media-placeholder" data-reserve={reserve} aria-label={alt || undefined} />;
+  }
+  if (d.mode === "gate") {
+    return <MediaGateButton d={d} reserve={reserve} onApprove={onApprove} />;
+  }
+  return (
+    <span className={failed ? "ou-media-thumb-off ou-media-thumb-failed" : "ou-media-thumb-off"} aria-hidden="true">
+      <PictureIcon />
+    </span>
   );
 }
 
@@ -404,12 +487,6 @@ const chatDefs = openuiChatLibrary.components as Record<string, any>;
 const NativeImage = (p: any) => createElement(chatDefs.Image.component, { props: { src: p.src, alt: p.alt } });
 const NativeImageBlock = (p: any) => createElement(chatDefs.ImageBlock.component, { props: { src: p.src, alt: p.alt } });
 const NativeImageGallery = (p: any) => createElement(chatDefs.ImageGallery.component, { props: { images: p.images } });
-const NativeImageText = (p: any) =>
-  createElement(chatDefs.ImageText.component, {
-    props: { src: p.src, alt: p.alt, title: p.title, subtitle: p.subtitle, bold: p.bold, layout: p.layout, imageSize: p.imageSize },
-  });
-const NativeImageTextLarge = (p: any) =>
-  createElement(chatDefs.ImageTextLarge.component, { props: { src: p.src, alt: p.alt, title: p.title, subtitle: p.subtitle } });
 
 function overrideDef(name: string, component: (ctx: any) => ReactNode) {
   const def = chatDefs[name];
@@ -443,37 +520,90 @@ function ReplyImageBlock({ props }: any) {
   );
 }
 
-function ReplyImageText({ props }: any) {
+function ImageTextBlock({
+  variant,
+  size,
+  title,
+  subtitle,
+}: {
+  variant: "text-subtext" | "highlight-text-number-subtext" | "highlight-text";
+  size: "xs" | "sm";
+  title: string;
+  subtitle: string;
+}) {
   return (
-    <MediaNode
-      src={props.src}
-      alt={props.alt ?? props.title}
-      reserve="thumb"
-      render={(proxy, alt) => (
-        <NativeImageText
-          src={proxy}
-          alt={alt}
-          title={props.title}
-          subtitle={props.subtitle}
-          bold={props.bold}
-          layout={props.layout}
-          imageSize={props.imageSize}
+    <div className={`openui-text-block openui-text-block--${variant} openui-text-block--size-${size} openui-text-block--align-left openui-text-block--type-text`}>
+      <span className="openui-text-block__primary">{title}</span>
+      {subtitle && <span className="openui-text-block__secondary">{subtitle}</span>}
+    </div>
+  );
+}
+
+function ReplyImageText({ props }: any) {
+  const layout = props.layout === "vertical" ? "vertical" : "horizontal";
+  const title = String(props.title ?? "");
+  const subtitle = typeof props.subtitle === "string" ? props.subtitle : "";
+  const alt = typeof props.alt === "string" ? props.alt : "";
+  const imageAlt = alt || title;
+  const media = useMediaView(props.src, imageAlt);
+  const note = mediaNote(media.d, media.failed, alt);
+  const size = typeof props.imageSize === "number" ? props.imageSize : layout === "horizontal" ? 40 : undefined;
+  const style = size !== undefined ? { width: size, height: size } : undefined;
+  const gateClass = media.d.mode === "gate" ? " ou-image-text-gate" : "";
+  return (
+    <div className={`openui-image-text openui-image-text--${layout}`}>
+      <div className={`openui-image-text__image-container${gateClass}`} style={style}>
+        <PictureSlot
+          d={media.d}
+          live={media.live}
+          failed={media.failed}
+          liveRef={media.liveRef}
+          onApprove={media.approve}
+          onFail={media.fail}
+          reserve="thumb"
+          alt={imageAlt}
         />
-      )}
-    />
+      </div>
+      <div className="openui-image-text__content">
+        <ImageTextBlock
+          variant={props.bold ? "highlight-text-number-subtext" : "text-subtext"}
+          size={layout === "horizontal" ? "xs" : "sm"}
+          title={title}
+          subtitle={subtitle}
+        />
+        {note && <span className="ou-media-quiet ou-image-text-note">{note}</span>}
+      </div>
+    </div>
   );
 }
 
 function ReplyImageTextLarge({ props }: any) {
+  const title = String(props.title ?? "");
+  const subtitle = typeof props.subtitle === "string" ? props.subtitle : "";
+  const alt = typeof props.alt === "string" ? props.alt : "";
+  const imageAlt = alt || title;
+  const media = useMediaView(props.src, imageAlt);
+  const note = mediaNote(media.d, media.failed, alt);
   return (
-    <MediaNode
-      src={props.src}
-      alt={props.alt ?? props.title}
-      reserve="banner"
-      render={(proxy, alt) => (
-        <NativeImageTextLarge src={proxy} alt={alt} title={props.title} subtitle={props.subtitle} />
-      )}
-    />
+    <div className="openui-image-text-large">
+      <div className="openui-image-text-large__image-wrap">
+        <PictureSlot
+          d={media.d}
+          live={media.live}
+          failed={media.failed}
+          liveRef={media.liveRef}
+          onApprove={media.approve}
+          onFail={media.fail}
+          reserve="banner"
+          large
+          alt={imageAlt}
+        />
+      </div>
+      <div className="openui-image-text-large__content">
+        <ImageTextBlock variant="highlight-text" size="sm" title={title} subtitle={subtitle} />
+        {note && <span className="ou-media-quiet ou-image-text-note">{note}</span>}
+      </div>
+    </div>
   );
 }
 
@@ -763,7 +893,11 @@ function ChartOverride(name: string, kind: string) {
 
 function TableFit({ columns, children }: { columns: number; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
+  const frame = useRef<number | null>(null);
   const [stacked, setStacked] = useState(false);
+  useEffect(() => () => {
+    if (frame.current !== null && typeof cancelAnimationFrame === "function") cancelAnimationFrame(frame.current);
+  }, []);
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
@@ -781,20 +915,107 @@ function TableFit({ columns, children }: { columns: number; children: ReactNode 
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
+    const markLines = () => {
+      if (!el.classList.contains("stacked")) return;
+      const view = el.ownerDocument.defaultView;
+      const ctx = view?.CanvasRenderingContext2D ? el.ownerDocument.createElement("canvas").getContext("2d") : null;
+      for (const cell of el.querySelectorAll<HTMLTableCellElement>("tbody td")) {
+        const label = cell.getAttribute("data-label") ?? "";
+        const value = (cell.textContent ?? "").trim();
+        if (!label || !value || cell.clientWidth <= 0) {
+          cell.classList.remove("ou-cell-two-line");
+          continue;
+        }
+        const cs = getComputedStyle(cell);
+        let labelWidth = label.length * 7;
+        let valueWidth = value.length * 7;
+        if (ctx) {
+          ctx.font = `600 ${cs.fontSize} ${cs.fontFamily}`;
+          labelWidth = ctx.measureText(label).width;
+          ctx.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+          valueWidth = ctx.measureText(value).width;
+        }
+        const inner = cell.clientWidth - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0) - 12;
+        const overfull = inner > 0 && (labelWidth > inner * 0.4 || valueWidth > inner * 0.6);
+        cell.classList.toggle("ou-cell-two-line", overfull);
+      }
+    };
     const labelRows = () => {
       const labels = [...el.querySelectorAll("thead th")].map((th) => th.textContent?.trim() ?? "");
       el.querySelectorAll("tbody tr").forEach((tr) => {
         [...tr.children].forEach((cell, i) => cell.setAttribute("data-label", labels[i] ?? ""));
       });
+      markLines();
     };
     labelRows();
     const mo = typeof MutationObserver !== "undefined" ? new MutationObserver(labelRows) : null;
     mo?.observe(el, { childList: true, subtree: true, characterData: true });
-    return () => mo?.disconnect();
+    let width = el.clientWidth;
+    const ro = typeof ResizeObserver !== "undefined"
+      ? new ResizeObserver(() => {
+          if (el.clientWidth === width) return;
+          width = el.clientWidth;
+          labelRows();
+        })
+      : null;
+    ro?.observe(el);
+    return () => {
+      mo?.disconnect();
+      ro?.disconnect();
+    };
   });
+  const bringPageIntoView = (clicked: HTMLElement | null) => {
+    const el = ref.current;
+    if (!el) return;
+    const log = el.closest(".log") as HTMLElement | null;
+    const table = el.querySelector(".openui-table-container") as HTMLElement | null;
+    if (!log || !table) return;
+    const firstRow = el.classList.contains("stacked") ? (el.querySelector("tbody tr") as HTMLElement | null) : null;
+    const target = firstRow ?? table;
+    const logRect = log.getBoundingClientRect();
+    const targetRect = target.getBoundingClientRect();
+    const max = Math.max(0, log.scrollHeight - log.clientHeight);
+    const next = Math.max(0, Math.min(max, log.scrollTop + targetRect.top - logRect.top - 8));
+    if (Math.abs(next - log.scrollTop) > 0.5) log.scrollTop = next;
+    const status = el.querySelector("[data-ou-page-status]");
+    const page = [...el.querySelectorAll("span")].find((s) => /^\s*\d+\s*\/\s*\d+\s*$/.test(s.textContent ?? ""));
+    if (status && page) status.textContent = `Page ${page.textContent?.trim()}, ${el.querySelectorAll("tbody tr").length} rows`;
+    const active = document.activeElement as HTMLElement | null;
+    const focused = active && el.contains(active)
+      ? (active.closest('button[aria-label="Next page"], button[aria-label="Previous page"]') as HTMLButtonElement | null)
+      : null;
+    const pager = focused ?? (clicked && el.contains(clicked) ? (clicked as HTMLButtonElement) : null);
+    if (pager && pager.disabled) {
+      const otherLabel = pager.getAttribute("aria-label") === "Next page" ? "Previous page" : "Next page";
+      const other = el.querySelector<HTMLButtonElement>(`button[aria-label="${otherLabel}"]`);
+      if (other && !other.disabled) other.focus({ preventScroll: true });
+    }
+  };
+  const onPageClick = (event: { target: EventTarget | null }) => {
+    const button = (event.target as HTMLElement | null)?.closest?.('button[aria-label="Next page"], button[aria-label="Previous page"]');
+    if (!button || !ref.current?.contains(button)) return;
+    const clicked = button as HTMLElement;
+    const run = () => {
+      frame.current = null;
+      bringPageIntoView(clicked);
+    };
+    if (typeof requestAnimationFrame === "function") {
+      if (frame.current !== null) cancelAnimationFrame(frame.current);
+      frame.current = requestAnimationFrame(() => {
+        frame.current = requestAnimationFrame(run);
+      });
+    } else {
+      setTimeout(run, 0);
+    }
+  };
   return (
-    <div ref={ref} className={stacked ? "ou-table-stack stacked" : "ou-table-stack"}>
+    <div
+      ref={ref}
+      className={stacked ? "ou-table-stack stacked" : "ou-table-stack"}
+      onClickCapture={onPageClick}
+    >
       {children}
+      <span className="sr" role="status" aria-live="polite" data-ou-page-status="" />
     </div>
   );
 }
