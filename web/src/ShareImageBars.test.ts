@@ -55,6 +55,35 @@ afterEach(() => {
 const chart = (value: number) =>
   'root = Card([c])\nc = BarChart(["Case A","Case B","Case C"], [Series("n",[' + value + ",1000000000000,0])], \"grouped\", \"Period\", \"USD\")";
 
+describe("share picture single series name", () => {
+  const one = 'root = Card([c])\nc = BarChart(["Mon","Tue","Wed"], [Series("Refunds",[1,2,5])])';
+
+  it("names the one series when its name adds information beyond the category and unit", async () => {
+    const { calls } = fakeCanvas();
+    expect(await renderShareImage("Show chart", one, new Date("2026-12-22T00:00:00Z"))).not.toBeNull();
+    expect(calls.some((c) => c.text === "Refunds"), JSON.stringify(calls)).toBe(true);
+  });
+
+  it("does not repeat a series name already given as the unit or category", async () => {
+    const same = 'root = Card([c])\nc = BarChart(["Mon","Tue"], [Series("USD",[1,2])], "grouped", "Period", "USD")';
+    const { calls } = fakeCanvas();
+    expect(await renderShareImage("Show chart", same, new Date("2026-12-22T00:00:00Z"))).not.toBeNull();
+    const all = calls.map((c) => c.text).join("\n");
+    expect(all.split("USD")).toHaveLength(2); // exactly one mention: the unit in the note, never a second key
+    expect(all).toContain("Period");
+    expect(all).toContain("Mon");
+  });
+
+  it("keeps the single series name in Copy and Markdown", async () => {
+    const { answerMarkdown } = await import("./readable");
+    const md = await answerMarkdown(one);
+    expect(md).toContain("Refunds");
+    expect(md).toContain("| Mon | 1 |");
+    expect(md).toContain("| Tue | 2 |");
+    expect(md).toContain("| Wed | 5 |");
+  });
+});
+
 describe("R6 share picture bar labels", () => {
   it("measures a long exact value before sizing bars and keeps it on the canvas", async () => {
     const value = 100000000000000000000;

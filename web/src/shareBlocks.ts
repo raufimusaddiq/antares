@@ -36,6 +36,7 @@ interface MdNode {
   value?: string;
   depth?: number;
   ordered?: boolean;
+  start?: number;
   lang?: string;
   url?: string;
   identifier?: string;
@@ -123,8 +124,12 @@ function blocks(nodes: MdNode[] = [], defs: Record<string, string> = {}): Block[
         const r = n.type === "html" ? [{ text: n.value ?? "" }] : runs(n.children, {}, defs);
         return blank(r) ? [] : [{ kind: "para", runs: r }];
       }
-      case "list":
-        return [{ kind: "list", ordered: !!n.ordered, items: items(n, 0, defs) }];
+      case "list": {
+        const its = items(n, 0, defs);
+        // A bare marker ("5." or "-") parses as a list with an empty item; the chat still shows the marker itself.
+        if (its.length === 0) return [{ kind: "para", runs: [{ text: n.ordered ? `${n.start ?? 1}.` : "-" }] }];
+        return [{ kind: "list", ordered: !!n.ordered, items: its }];
+      }
       case "code":
         return [{ kind: "code", text: n.value ?? "", language: n.lang || undefined }];
       case "blockquote":

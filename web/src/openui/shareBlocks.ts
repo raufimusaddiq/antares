@@ -1,7 +1,7 @@
 import "./zodConfig"; // must stay first: see the file
 import { mdBlocks, type Block, type Item, type Run, type SourceItem } from "../shareBlocks";
 import { formatNumber } from "../format";
-import { choices, editableDisplay, tableShape } from "./inert";
+import { choices, editableDisplay, propText, tableShape } from "./inert";
 import { createQueryManager, createStore, evaluateRoot } from "@openuidev/lang-core";
 import { openuiChatLibrary } from "@openuidev/react-ui/genui-lib";
 import { recover, hasQueryStatements } from "./validate";
@@ -19,9 +19,6 @@ interface Node {
 const isNode = (v: unknown): v is Node => typeof v === "object" && v !== null && (v as Node).type === "element";
 const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 const propsOf = (v: unknown): Record<string, unknown> => (isNode(v) ? (v.props ?? {}) : typeof v === "object" && v !== null ? (v as Record<string, unknown>) : {});
-const prim = (v: unknown, header = ""): string =>
-  typeof v === "string" ? v.trim() : typeof v === "number" && Number.isFinite(v) ? formatNumber(v, header) : typeof v === "boolean" ? String(v) : "";
-const str = prim;
 const isExprObject = (v: unknown): boolean => {
   if (typeof v !== "object" || v === null) return false;
   const o = v as Record<string, unknown>;
@@ -57,19 +54,19 @@ function mediaLinks(v: unknown): Block[] {
   if (!isNode(v)) return [];
   const t = String(v.typeName);
   const p = v.props ?? {};
-  if (t === "Image" || t === "ImageBlock") return imageBlock(str(p.alt) || str(p.title), str(p.src));
+  if (t === "Image" || t === "ImageBlock") return imageBlock(propText(p.alt) || propText(p.title), propText(p.src));
   if (t === "ImageGallery") {
     return list(p.images).flatMap((img) => {
       const ip = propsOf(img);
-      const alt = [str(ip.alt), str(ip.details)].filter(Boolean).join(" — ");
-      return imageBlock(alt, str(ip.src));
+      const alt = [propText(ip.alt), propText(ip.details)].filter(Boolean).join(" — ");
+      return imageBlock(alt, propText(ip.src));
     });
   }
   if (t === "ImageText" || t === "ImageTextLarge") {
     return [
-      ...imageBlock(str(p.alt) || str(p.title), str(p.src)),
-      ...(str(p.title) ? para(str(p.title), true) : []),
-      ...muted(str(p.subtitle)),
+      ...imageBlock(propText(p.alt) || propText(p.title), propText(p.src)),
+      ...(propText(p.title) ? para(propText(p.title), true) : []),
+      ...muted(propText(p.subtitle)),
     ];
   }
   return [];
@@ -77,14 +74,14 @@ function mediaLinks(v: unknown): Block[] {
 
 function cellText(v: unknown, header = ""): string {
   if (v === null || v === undefined) return "";
-  if (typeof v === "string") return v;
-  if (typeof v === "number") return Number.isFinite(v) ? formatNumber(v, header) : "";
-  if (typeof v === "boolean") return String(v);
+  const text = propText(v, header, false);
+  if (text !== "") return text;
+  if (typeof v !== "object") return "";
   if (Array.isArray(v)) return v.map((x) => cellText(x, header)).filter(Boolean).join(", ");
   if (isNode(v)) {
     const p = v.props ?? {};
     const t = String(v.typeName);
-    if (t === "Image" || t === "ImageBlock") return [str(p.alt), hostOf(str(p.src))].filter(Boolean).join(" — ");
+    if (t === "Image" || t === "ImageBlock") return [propText(p.alt), hostOf(propText(p.src))].filter(Boolean).join(" — ");
     const keys = ["text", "label", "title", "value", "subtitle", "description", "name"];
     for (const k of keys) {
       if (p[k] !== undefined) {
@@ -142,16 +139,16 @@ function seriesOf(p: Record<string, unknown>): SeriesData[] {
     return p.series.map((s) => {
       const sp = propsOf(s);
       return {
-        name: str(sp.category) || str(sp.name) || str(sp.label),
+        name: propText(sp.category) || propText(sp.name) || propText(sp.label),
         values: list(sp.values !== undefined ? sp.values : sp.data !== undefined ? sp.data : sp.points).map((v) => (typeof v === "number" && Number.isFinite(v) ? v : v === null ? null : undefined)),
       };
     });
   }
   if (p.values !== undefined) {
-    return [{ name: str(p.name) || str(p.category), values: list(p.values).map((v) => (typeof v === "number" && Number.isFinite(v) ? v : v === null ? null : undefined)) }];
+    return [{ name: propText(p.name) || propText(p.category), values: list(p.values).map((v) => (typeof v === "number" && Number.isFinite(v) ? v : v === null ? null : undefined)) }];
   }
   if (p.data !== undefined) {
-    return [{ name: str(p.name) || str(p.category), values: list(p.data).map((v) => (typeof v === "number" && Number.isFinite(v) ? v : v === null ? null : undefined)) }];
+    return [{ name: propText(p.name) || propText(p.category), values: list(p.data).map((v) => (typeof v === "number" && Number.isFinite(v) ? v : v === null ? null : undefined)) }];
   }
   return [];
 }
@@ -170,12 +167,12 @@ const CHART_NAMES: Record<string, string> = {
 
 function chartTable(t: string, p: Record<string, unknown>): Block[] {
   const name = CHART_NAMES[t] ?? "Chart";
-  const labels = list(p.labels).map((l) => (isNode(l) || typeof l === "object" ? cellText(l) : prim(l)));
+  const labels = list(p.labels).map((l) => (isNode(l) || typeof l === "object" ? cellText(l) : propText(l)));
   const horizontal = t === "HorizontalBarChart";
-  const xLabel = str(p.xLabel);
-  const yLabel = str(p.yLabel);
+  const xLabel = propText(p.xLabel);
+  const yLabel = propText(p.yLabel);
   const category = horizontal ? yLabel : xLabel;
-  const unit = (horizontal ? xLabel : yLabel) || str(p.unit);
+  const unit = (horizontal ? xLabel : yLabel) || propText(p.unit);
   const captionBits = horizontal
     ? [name, unit ? `Unit: ${unit}` : "", category ? `Category: ${category}` : ""]
     : [name, xLabel ? `X: ${xLabel}` : "", yLabel ? `Y: ${yLabel}` : ""];
@@ -186,7 +183,7 @@ function chartTable(t: string, p: Record<string, unknown>): Block[] {
     for (const ds of datasets) {
       for (const pt of list(ds.points)) {
         const pp = propsOf(pt);
-        rows.push([str(ds.name), cellText(pp.x), cellText(pp.y), pp.z === undefined || pp.z === null ? "" : cellText(pp.z)]);
+        rows.push([propText(ds.name), cellText(pp.x), cellText(pp.y), pp.z === undefined || pp.z === null ? "" : cellText(pp.z)]);
       }
     }
     return [{ kind: "table", head: ["Series", "X", "Y", "Z"], rows, caption }];
@@ -218,7 +215,7 @@ function chartTable(t: string, p: Record<string, unknown>): Block[] {
     const labelText = labels[i] ?? `Item ${i + 1}`;
     return [labelText, ...series.map((s) => {
       const v = s.values[i];
-      return v === null || v === undefined ? "" : prim(v);
+      return v === null || v === undefined ? "" : propText(v);
     })];
   });
   const seriesCaption = horizontal
@@ -228,7 +225,7 @@ function chartTable(t: string, p: Record<string, unknown>): Block[] {
 }
 
 function chart(t: string, p: Record<string, unknown>): Block[] {
-  const labels = list(p.labels).map((l) => (isNode(l) || typeof l === "object" ? cellText(l) : prim(l)));
+  const labels = list(p.labels).map((l) => (isNode(l) || typeof l === "object" ? cellText(l) : propText(l)));
   const series = seriesOf(p);
   const grouped = typeof p.stackGroups === "object" && p.stackGroups !== null && Object.keys(p.stackGroups as object).length > 0;
   const drawable =
@@ -241,8 +238,8 @@ function chart(t: string, p: Record<string, unknown>): Block[] {
   if (drawable) {
     const names = series.map((s, i) => s.name || (series.length > 1 ? `Series ${i + 1}` : ""));
     const horizontal = t === "HorizontalBarChart";
-    const unit = horizontal ? str(p.xLabel) || str(p.unit) : str(p.yLabel) || str(p.unit);
-    const category = horizontal ? str(p.yLabel) : str(p.xLabel);
+    const unit = horizontal ? propText(p.xLabel) || propText(p.unit) : propText(p.yLabel) || propText(p.unit);
+    const category = horizontal ? propText(p.yLabel) : propText(p.xLabel);
     return [{
       kind: "bars",
       unit,
@@ -257,9 +254,9 @@ function chart(t: string, p: Record<string, unknown>): Block[] {
 function sourcesOf(raw: unknown): SourceItem[] {
   return list(raw).flatMap((s): SourceItem[] => {
     const o = propsOf(s);
-    const title = prim(o.title);
-    const sourceName = prim(o.sourceName) || prim(o.source) || prim(o.name);
-    const url = prim(o.url);
+    const title = propText(o.title);
+    const sourceName = propText(o.sourceName) || propText(o.source) || propText(o.name);
+    const url = propText(o.url);
     if (!title && !sourceName && !url) return [];
     return [{ title, sourceName, ...(url ? { url } : {}) }];
   });
@@ -268,9 +265,9 @@ function sourcesOf(raw: unknown): SourceItem[] {
 function generic(v: unknown): Block[] {
   if (Array.isArray(v)) return v.flatMap(generic);
   if (isNode(v)) return node(v);
-  if (v === null || v === undefined) return [];
-  if (typeof v === "string" || typeof v === "number") return para(prim(v));
-  if (typeof v !== "object" || isExprObject(v)) return [];
+  const text = propText(v);
+  if (text) return para(text);
+  if (typeof v !== "object" || v === null || isExprObject(v)) return [];
   return Object.entries(v as Record<string, unknown>).flatMap(([k, x]) => genericContent(k, x));
 }
 
@@ -285,7 +282,8 @@ function choiceBlocks(items: unknown): Block[] {
 }
 
 function valueBlocks(v: unknown): Block[] {
-  if (typeof v === "string" || typeof v === "number") return para(prim(v));
+  const text = propText(v);
+  if (text) return para(text);
   if (Array.isArray(v) || isNode(v)) return node(v);
   if (v && typeof v === "object" && !isExprObject(v)) return generic(v);
   return [];
@@ -298,11 +296,11 @@ function actionLabels(v: unknown): string[] {
   const p = v.props ?? {};
   switch (t) {
     case "Button":
-      return str(p.label) ? [str(p.label)] : [];
+      return propText(p.label) ? [propText(p.label)] : [];
     case "IconButton":
-      return str(p.name) ? [str(p.name)] : [];
+      return propText(p.name) ? [propText(p.name)] : [];
     case "FollowUpItem":
-      return str(p.text) ? [str(p.text)] : [];
+      return propText(p.text) ? [propText(p.text)] : [];
     case "Buttons":
       return list(p.buttons).flatMap(actionLabels);
     case "FollowUpBlock":
@@ -328,12 +326,12 @@ function genericContent(k: string, x: unknown): Block[] {
   if (NON_CONTENT_VALUE.test(k)) return [];
   if (SKIP_GENERIC.test(k)) {
     if (isNode(x)) return node(x);
-    if (Array.isArray(x)) return x.flatMap((y) => (isNode(y) ? node(y) : typeof y === "object" && y !== null ? generic(y) : typeof y === "string" || typeof y === "number" ? para(prim(y)) : []));
+    if (Array.isArray(x)) return x.flatMap((y) => (isNode(y) ? node(y) : typeof y === "object" && y !== null ? generic(y) : propText(y) ? para(propText(y)) : []));
     if (x && typeof x === "object") return generic(x);
     return [];
   }
-  if (typeof x === "string") return para(x.trim());
-  if (typeof x === "number") return Number.isFinite(x) ? para(prim(x)) : [];
+  const text = propText(x);
+  if (text) return para(text);
   if (Array.isArray(x)) return x.flatMap((y) => generic(y));
   if (isNode(x)) return node(x);
   if (x && typeof x === "object") return generic(x);
@@ -355,64 +353,68 @@ function node(v: unknown): Block[] {
       return out;
     }
     case "CardHeader":
-      return [...(str(p.title) ? [{ kind: "heading", level: 1, text: str(p.title) } as Block] : []), ...muted(str(p.subtitle))];
+      return [...(propText(p.title) ? [{ kind: "heading", level: 1, text: propText(p.title) } as Block] : []), ...muted(propText(p.subtitle))];
     case "InlineHeader":
-      return [...label(str(p.heading) || str(p.title)), ...muted(str(p.description))];
+      return [...label(propText(p.heading) || propText(p.title)), ...muted(propText(p.description))];
     case "TextContent":
-      return typeof p.text === "string" ? mdBlocks(p.text) : [];
+      return mdBlocks(propText(p.text, "", false));
     case "MarkDownRenderer":
-      return typeof p.textMarkdown === "string" ? mdBlocks(p.textMarkdown) : [];
+      return mdBlocks(propText(p.textMarkdown, "", false));
     case "Text":
-      return [...para(str(p.value), false), ...muted(str(p.subtext))];
+      return [...para(propText(p.value), false), ...muted(propText(p.subtext))];
     case "BoldText":
-      return [...para(str(p.value), true), ...muted(str(p.subtext))];
+      return [...para(propText(p.value), true), ...muted(propText(p.subtext))];
     case "IconText":
-      return [...para(str(p.title), p.bold === true), ...muted(str(p.subtitle))];
+      return [...para(propText(p.title), p.bold === true), ...muted(propText(p.subtitle))];
     case "Label":
-      return para(str(p.text));
+      return para(propText(p.text));
     case "MetricIndicatorInline":
     case "MetricIndicatorWithStrikethrough": {
-      const main = [str(p.value), str(p.subtext), trendText(p.trend)].filter(Boolean).join(" ");
-      const previous = str(p.previousValue);
+      const main = [propText(p.value), propText(p.subtext), trendText(p.trend)].filter(Boolean).join(" ");
+      const previous = propText(p.previousValue);
       return [...para(main), ...muted(previous ? `Previous: ${previous}` : "")];
     }
     case "Callout":
     case "TextCallout":
-      return [{ kind: "quote", title: str(p.title), runs: inline(str(p.description)) }];
-    case "CodeBlock":
-      return str(p.codeString) || p.codeString === "" ? [{ kind: "code", text: String(p.codeString ?? ""), ...(str(p.language) ? { language: str(p.language) } : {}) }] : [];
+      return [{ kind: "quote", title: propText(p.title), runs: inline(propText(p.description)) }];
+    case "CodeBlock": {
+      const code = propText(p.codeString, "", false);
+      if (code.trim() === "" && p.codeString !== "") return [];
+      return [{ kind: "code", text: code, ...(propText(p.language) ? { language: propText(p.language) } : {}) }];
+    }
     case "ListBlock": {
       const items = list(p.items);
       const out: Item[] = [];
       for (const it of items) {
         const ip = propsOf(it);
-        const main = titled(str(ip.title), str(ip.subtitle));
-        const img = ip.image ? imageBlock(str(propsOf(ip.image).alt), str(propsOf(ip.image).src)) : [];
+        const main = titled(propText(ip.title), propText(ip.subtitle));
+        const img = ip.image ? imageBlock(propText(propsOf(ip.image).alt), propText(propsOf(ip.image).src)) : [];
         if (main.length > 0) out.push({ runs: main, depth: 0 });
         for (const b of img) if (b.kind === "image") out.push({ runs: [{ text: [b.alt, b.host].filter(Boolean).join(" — "), }], depth: 0 });
       }
-      return out.length > 0 ? [{ kind: "list", ordered: false, items: out }] : [];
+      const ordered = propText(p.variant) !== "image";
+      return out.length > 0 ? [{ kind: "list", ordered, items: out }] : [];
     }
     case "Steps": {
       const out: Item[] = [];
       for (const it of list(p.items)) {
         const ip = propsOf(it);
-        const runs = titled(str(ip.title), str(ip.details) || str(ip.subtitle));
+        const runs = titled(propText(ip.title), propText(ip.details) || propText(ip.subtitle));
         if (runs.length > 0) out.push({ runs, depth: 0 });
       }
       return out.length > 0 ? [{ kind: "list", ordered: true, items: out }] : [];
     }
     case "EntityList": {
       const rows: [string, string][] = [];
-      if (p.header && typeof p.header === "object") rows.push([str(propsOf(p.header).left), str(propsOf(p.header).right)]);
-      for (const r of list(p.rows)) rows.push([str(propsOf(r).left), str(propsOf(r).right)]);
-      if (p.footer && typeof p.footer === "object") rows.push([str(propsOf(p.footer).left), str(propsOf(p.footer).right)]);
+      if (p.header && typeof p.header === "object") rows.push([propText(propsOf(p.header).left), propText(propsOf(p.header).right)]);
+      for (const r of list(p.rows)) rows.push([propText(propsOf(r).left), propText(propsOf(r).right)]);
+      if (p.footer && typeof p.footer === "object") rows.push([propText(propsOf(p.footer).left), propText(propsOf(p.footer).right)]);
       return rows.length > 0 ? [{ kind: "rows", rows }] : [];
     }
     case "Table": {
       const shape = tableShape(list(p.columns).map((c) => {
         const cp = propsOf(c);
-        return { label: str(cp.label), data: cp.data };
+        return { label: propText(cp.label), data: cp.data };
       }));
       if (shape.kind === "rows") {
         const head = shape.columns.map((c) => c.label);
@@ -426,14 +428,14 @@ function node(v: unknown): Block[] {
         const values = column.values.map((value) => cellText(value, column.label)).filter((value) => value !== "");
         if (!column.label && values.length === 0) continue;
         if (column.label) out.push({ kind: "label", text: column.label });
-        if (values.length > 0) out.push({ kind: "list", ordered: false, items: values.map((text) => ({ runs: [{ text }], depth: 0 })) });
+        if (values.length > 0) out.push({ kind: "list", ordered: true, items: values.map((text) => ({ runs: [{ text }], depth: 0 })) });
       }
       return out;
     }
     case "EditableTable": {
       const cols = list(p.columns).map((c) => propsOf(c));
       if (cols.length === 0) return [];
-      const head = cols.map((c) => str(c.header));
+      const head = cols.map((c) => propText(c.header));
       const rows = list(p.data).map((row) => {
         const values = list(propsOf(row).values);
         return cols.map((c, i) => cellText(editableDisplay(c, values[i]), head[i]));
@@ -443,16 +445,14 @@ function node(v: unknown): Block[] {
     case "ContextCardBlock":
     case "VisualCardBlock":
       return list(p.items).flatMap(node);
-    case "ContextCardItem": {
-      const body = typeof p.body === "string" ? para(p.body) : valueBlocks(p.body);
-      return [...valueBlocks(p.title), ...body];
-    }
+    case "ContextCardItem":
+      return [...valueBlocks(p.title), ...valueBlocks(p.body)];
     case "VisualCardItem":
       return [...valueBlocks(p.body), ...valueBlocks(p.tag)];
     case "TagBlock":
     case "Tag": {
       const items = (t === "TagBlock" ? list(p.tags ?? p.items) : [p])
-        .map((x) => str(x) || str(propsOf(x).text) || str(propsOf(x).label) || cellText(x))
+        .map((x) => propText(x) || propText(propsOf(x).text) || propText(propsOf(x).label) || cellText(x))
         .filter(Boolean);
       return items.length > 0 ? [{ kind: "chips", items }] : [];
     }
@@ -462,13 +462,13 @@ function node(v: unknown): Block[] {
       const arr = t === "Accordion" ? list(p.items) : t === "Tabs" ? list(p.items) : list(p.sections);
       return arr.flatMap((s) => {
         const sp = propsOf(s);
-        return [...label(str(sp.trigger)), ...node(sp.content)];
+        return [...label(propText(sp.trigger)), ...node(sp.content)];
       });
     }
     case "SectionItem":
     case "TabItem":
     case "AccordionItem":
-      return [...label(str(p.trigger)), ...node(p.content)];
+      return [...label(propText(p.trigger)), ...node(p.content)];
     case "Carousel":
       return node(p.children);
     case "Separator":
@@ -478,7 +478,7 @@ function node(v: unknown): Block[] {
       return fields.flatMap((f) => node(f));
     }
     case "FormControl":
-      return [...(str(p.label) ? para(str(p.label), true) : []), ...muted(str(p.hint)), ...node(p.input)];
+      return [...(propText(p.label) ? para(propText(p.label), true) : []), ...muted(propText(p.hint)), ...node(p.input)];
     case "RadioGroup":
     case "CheckBoxGroup":
     case "SwitchGroup":
@@ -494,7 +494,7 @@ function node(v: unknown): Block[] {
     case "SelectItem":
       return choiceBlocks([p]);
     case "Slider":
-      return str(p.label) ? para(str(p.label)) : [];
+      return propText(p.label) ? para(propText(p.label)) : [];
     case "Button":
     case "Buttons":
     case "IconButton":

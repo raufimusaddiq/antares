@@ -1,7 +1,22 @@
 // Shared inert reading of authored labels, choices and table columns for the chat, shared page and exports.
 // Only written words are read here: never handlers, private defaults or hidden action payloads.
 
+import { formatNumber } from "../format";
+
 export type Props = Record<string, unknown>;
+
+// The text of one evaluated prop, as the chat shows it: a written string as it stands, a finite number grouped like
+// the rest of the app, a boolean as true or false — including 0 and false. Anything else (an object, an array, a
+// missing value, an evaluator marker) is nothing at all: a reply's props are never turned into "[object Object]".
+// Every component in the readable projection reads its props through this one function.
+export function propText(value: unknown, header = "", trim = true): string {
+  let text: string;
+  if (typeof value === "string") text = value;
+  else if (typeof value === "number") text = Number.isFinite(value) ? formatNumber(value, header) : "";
+  else if (typeof value === "boolean") text = String(value);
+  else return "";
+  return trim ? text.trim() : text;
+}
 
 export interface InertChoice {
   label: string;
@@ -33,11 +48,8 @@ export function list(value: unknown): unknown[] {
   return Array.isArray(value) ? value : [];
 }
 
-export function text(value: unknown): string {
-  if (typeof value === "string") return value.trim();
-  if (typeof value === "number" && Number.isFinite(value)) return String(value);
-  return "";
-}
+/** Text of an authored label; the same function as the projection's. */
+export const text = propText;
 
 /** Authored option labels and descriptions from any choice component's items. */
 export function choices(items: unknown): InertChoice[] {
@@ -68,9 +80,20 @@ export function tableShape(columns: ColumnInput[]): TableShape {
   return arraysOnly && sameLength ? { kind: "rows", columns: shaped } : { kind: "columns", columns: shaped };
 }
 
-/** An EditableTable select cell shows the authored option label, not the stored value. */
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/** An EditableTable date cell shows the day the way its date picker draws it ("Jan 1, 2026"), not the stored ISO string. */
+function dateDisplay(raw: unknown): unknown {
+  if (typeof raw !== "string" && typeof raw !== "number" && !(raw instanceof Date)) return raw;
+  const date = raw instanceof Date ? raw : new Date(raw);
+  if (Number.isNaN(date.getTime())) return raw;
+  return `${MONTHS[date.getMonth()]} ${date.getDate()}, ${date.getFullYear()}`;
+}
+
+/** An EditableTable cell shows what the chat shows: dates as their day and select cells as the authored option label. */
 export function editableDisplay(column: unknown, raw: unknown): unknown {
   const p = propsOf(column);
+  if (p.type === "date-single") return dateDisplay(raw);
   if (p.type === "select" && typeof raw === "string") {
     const option = list(p.options).map(propsOf).find((o) => text(o.value) === raw || text(o.label) === raw);
     if (option) return text(option.label) || raw;

@@ -183,6 +183,20 @@ describe("P6: phone carousel stacks its slides", () => {
   });
 });
 
+describe("P6b: card-block carousels stack on phones", () => {
+  it("stacks medium and small card-block carousel tracks and items without sideways scroll", () => {
+    for (const size of ["medium", "small"]) {
+      const carousel = cssRule(`.openui-root .openui-${size}-card-block__carousel {`);
+      expect(carousel).toMatch(/overflow:\s*visible/);
+      expect(carousel).not.toMatch(/overflow-x:\s*auto/);
+      expect(cssRule(`.openui-root .openui-${size}-card-block__carousel-track {`)).toMatch(/display:\s*block/);
+      const item = cssRule(`.openui-root .openui-${size}-card-block__carousel-item {`);
+      expect(item).toMatch(/width:\s*100%/);
+      expect(item).toMatch(/flex-shrink:\s*0|min-width:\s*0/);
+    }
+  });
+});
+
 describe("P7: reply controls use the calm selected look", () => {
   it("styles active tabs with the peri surface and ink text in both themes", () => {
     const active = cssRule('.openui-root .openui-tabs-clear .openui-tabs-trigger[data-state="active"] {');

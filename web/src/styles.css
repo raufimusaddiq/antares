@@ -810,6 +810,7 @@ textarea:where(:not(.openui-root *)) { font-family: var(--font-ui); font-size: v
   .print-root pre { white-space: pre-wrap; overflow-wrap: anywhere; border: 1px solid #bbb; padding: 0.5rem; break-inside: avoid; font-size: 9.5pt; }
   .print-root .codehead button { display: none; }
   .print-root table { border-collapse: collapse; width: 100%; break-inside: avoid; }
+  .print-root caption { caption-side: top; text-align: left; font-weight: 700; padding: 0 0.25rem 0.25rem; overflow-wrap: anywhere; }
   .print-root th, .print-root td { border: 1px solid #888; padding: 0.25rem 0.5rem; text-align: left; vertical-align: top; overflow-wrap: anywhere; }
   .print-root a { color: #000; text-decoration: underline; }
   .print-root a[href]::after { content: " (" attr(href) ")"; font-size: 9pt; color: #444; overflow-wrap: anywhere; }
@@ -1357,6 +1358,12 @@ details[open] > summary:where(:not(.openui-root *))::after { transform: none; }
   .openui-root .openui-carousel-content-wrapper { display: block; width: 100%; min-width: 0; }
   .openui-root .openui-carousel-item { width: 100% !important; min-width: 0 !important; flex: 1 1 auto; }
   .openui-root .openui-carousel-button { display: none; }
+  .openui-root .openui-medium-card-block__carousel { display: block; width: 100%; min-width: 0; overflow: visible; mask-image: none !important; -webkit-mask-image: none !important; }
+  .openui-root .openui-medium-card-block__carousel-track { display: block; width: 100%; max-width: 100%; }
+  .openui-root .openui-medium-card-block__carousel-item { width: 100% !important; min-width: 0 !important; flex: 1 1 auto; }
+  .openui-root .openui-small-card-block__carousel { display: block; width: 100%; min-width: 0; overflow: visible; mask-image: none !important; -webkit-mask-image: none !important; }
+  .openui-root .openui-small-card-block__carousel-track { display: block; width: 100%; max-width: 100%; }
+  .openui-root .openui-small-card-block__carousel-item { width: 100% !important; min-width: 0 !important; flex: 1 1 auto; }
 }
 .openui-root .openui-carousel, .openui-root .openui-carousel-content { min-width: 0; max-width: 100%; width: 100%; }
 .openui-root .openui-chart-wrap, .openui-root .ou-chart-wrap, .openui-root .ou-chart { min-width: 0; max-width: 100%; }

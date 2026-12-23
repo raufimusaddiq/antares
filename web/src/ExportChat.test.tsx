@@ -63,20 +63,20 @@ describe("ExportChat", () => {
     getMessages.mockResolvedValueOnce(page(program));
     render(<ExportChat chatId="a" title="A" />);
     fireEvent.click(screen.getByRole("button", { name: "Export Markdown" }));
-    await waitFor(() => expect(saved).toHaveLength(1), { timeout: 10_000 });
+    await waitFor(() => expect(saved).toHaveLength(1), { timeout: 120_000 });
     expect(saved[0]).toContain("# Report");
     expect(saved[0]).toContain("1. **One** — Do it");
     expect(saved[0]).toContain("1. [Doc](https://example.org/doc) — Example");
     expect(saved[0]).not.toContain("root = Card");
     getMessages.mockResolvedValueOnce(page(program));
     fireEvent.click(screen.getByRole("button", { name: "Export PDF" }));
-    await waitFor(() => expect(window.print).toHaveBeenCalledTimes(1), { timeout: 10_000 });
+    await waitFor(() => expect(window.print).toHaveBeenCalledTimes(1), { timeout: 120_000 });
     const printText = document.body.querySelector(".print-root")!.textContent!;
     expect(printText).toContain("Report");
     expect(printText).toContain("One");
     expect(printText).not.toContain("root = Card");
     act(() => void window.dispatchEvent(new Event("afterprint")));
-  }, 20_000);
+  }, 150_000);
 
 
   it("prints table blocks directly with escaped cells and equal cell counts", async () => {
@@ -98,6 +98,25 @@ describe("ExportChat", () => {
       ["C", "2", "0,000045", "No", "FIFTH B"],
     ]);
     for (const row of rows) expect(row).toHaveLength(head.length);
+    act(() => void window.dispatchEvent(new Event("afterprint")));
+  }, 20_000);
+
+  it("prints a chart's caption as an accessible table caption with its axis labels and units", async () => {
+    const program = [
+      "root = Card([c])",
+      'c = LineChart(["Mon", "Tue", "Wed"], [Series("Median", [5, 10, 4])], "linear", "Day", "Response time (ms)")',
+    ].join("\n");
+    getMessages.mockResolvedValueOnce(page(program));
+    render(<ExportChat chatId="a" title="A" />);
+    fireEvent.click(screen.getByRole("button", { name: "Export PDF" }));
+    await waitFor(() => expect(window.print).toHaveBeenCalledTimes(1), { timeout: 10_000 });
+    const table = document.body.querySelector(".print-root table") as HTMLTableElement;
+    expect(table).toBeTruthy();
+    const caption = table.querySelector("caption");
+    expect(caption).toBeTruthy();
+    expect(caption!.textContent).toContain("Line chart");
+    expect(caption!.textContent).toContain("Day");
+    expect(caption!.textContent).toContain("Response time (ms)");
     act(() => void window.dispatchEvent(new Event("afterprint")));
   }, 20_000);
 

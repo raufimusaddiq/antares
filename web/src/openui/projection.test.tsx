@@ -78,6 +78,69 @@ describe("R2 computed answers in every export", () => {
   });
 });
 
+describe("text props carry numbers and booleans exactly as the chat shows them", () => {
+  it("exports computed numbers and booleans, including zero and false", async () => {
+    const mix = 'root = Card([TextContent("Total due"), TextContent(4 * 7), TextContent("USD")])';
+    expect(await answerMarkdown(mix)).toBe("Total due\n\n28\n\nUSD");
+    expect(await answerBlocks(mix)).toEqual([
+      { kind: "para", runs: [{ text: "Total due" }] },
+      { kind: "para", runs: [{ text: "28" }] },
+      { kind: "para", runs: [{ text: "USD" }] },
+    ]);
+    for (const [expr, shown] of [["1 - 1", "0"], ["true && false", "false"], ["@Sum([12,23,34])", "69"], ["0 - 12", "-12"]]) {
+      const source = "root = Card([t])\nt = TextContent(" + expr + ")";
+      expect(await answerMarkdown(source), source).toBe(shown);
+    }
+  });
+
+  it("carries computed 0 and false through every component kind that shows text", async () => {
+    const shown: [string, string[]][] = [
+      ['root = Card([x])\nx = MarkDownRenderer(4 * 7)', ["28"]],
+      ['root = Card([x])\nx = Text("text", 1 - 1, true && false)', ["0", "false"]],
+      ['root = Card([x])\nx = BoldText("text", 4 * 7, true && false)', ["28", "false"]],
+      ['root = Card([x])\nx = IconText(i, "neutral", "m", 1 - 1, true && false)\ni = Icon("star", "shapes")', ["0", "false"]],
+      ['root = Card([x])\nx = Label(1 - 1)', ["0"]],
+      ['root = Card([x])\nx = Callout("info", "Count", 1 - 1)', ["Count", "0"]],
+      ['root = Card([x])\nx = CodeBlock("js", 1 - 1)', ["0"]],
+      ['root = Card([x])\nx = MetricIndicatorInline(1 - 1, true && false)', ["0", "false"]],
+      ['root = Card([x])\nx = MetricIndicatorWithStrikethrough(1 - 1, "sub", 4 * 7)', ["0", "sub", "28"]],
+      ['root = Card([x])\nx = EntityList([{left: "Count", right: 1 - 1}, {left: "Flag", right: true && false}])', ["Count", "0", "Flag", "false"]],
+      ['root = Card([x])\nx = Table([Col("Count", [1 - 1, 4 * 7]), Col("Flag", [true && false, true])])', ["0", "28", "false", "true"]],
+      ['root = Card([x])\nx = ContextCardBlock([c], "grid", true)\nc = ContextCardItem("a", "Title", 1 - 1, "gray")', ["Title", "0"]],
+      ['root = Card([x])\nx = TagBlock([1 - 1, true && false])', ["0", "false"]],
+    ];
+    for (const [source, values] of shown) {
+      const md = await answerMarkdown(source);
+      for (const value of values) expect(md, source + " :: " + md).toContain(value);
+    }
+  });
+
+  it("uses one shared text function for every prop and never turns objects into text", async () => {
+    const { propText } = await import("./inert");
+    expect(propText(" x ")).toBe("x");
+    expect(propText(0)).toBe("0");
+    expect(propText(false)).toBe("false");
+    expect(propText(true)).toBe("true");
+    expect(propText(Number.NaN)).toBe("");
+    expect(propText(Number.POSITIVE_INFINITY)).toBe("");
+    expect(propText({ a: 1 })).toBe("");
+    expect(propText([1, 2])).toBe("");
+    expect(propText(Symbol("openui-pending"))).toBe("");
+    expect(propText(null)).toBe("");
+    expect(propText(undefined)).toBe("");
+    const src = readFileSync("src/openui/shareBlocks.ts", "utf8");
+    expect(src).not.toMatch(/typeof\s+p\.[A-Za-z0-9_]+\s*===\s*"string"/);
+    expect(src).not.toMatch(/typeof\s+x\s*===\s*"string"/);
+    expect(src).toContain("propText");
+  });
+
+  it("keeps a computed number in a card, in the print tree and in the picture text", async () => {
+    const mix = 'root = Card([TextContent("Total due"), TextContent(4 * 7), TextContent("USD")])';
+    const blocks = await answerBlocks(mix);
+    expect(blocks.map((b) => (b.kind === "para" ? b.runs.map((r) => r.text).join("") : "")).join(" ")).toContain("28");
+  });
+});
+
 describe("R3 one column shape for chat and exports", () => {
   it("keeps unequal and scalar columns as labelled lists, never guessed rows", async () => {
     for (const source of [ASTRA.uneven, ASTRA.scalar]) {

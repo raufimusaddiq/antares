@@ -4,13 +4,14 @@ import type { Turn } from "./chatApi";
 import { fileName, loadAllTurns, saveText, toMarkdown } from "./chatExport";
 import { inline, Markdown } from "./Markdown";
 
-type PrintPart = { table: { head: string[]; rows: string[][] } } | { md: string };
+type PrintPart = { table: { head: string[]; rows: string[][]; caption?: string } } | { md: string };
 type PrintTurn = Turn & { parts?: PrintPart[] };
 
-function PrintTable({ head, rows }: { head: string[]; rows: string[][] }) {
+export function PrintTable({ head, rows, caption }: { head: string[]; rows: string[][]; caption?: string }) {
   return (
     <div className="tablewrap" tabIndex={0} role="region" aria-label="Table">
       <table>
+        {caption ? <caption>{inline(caption, "pt-caption")}</caption> : null}
         <thead>
           <tr>
             {head.map((c, j) => (
@@ -79,7 +80,7 @@ export function ExportChat({ chatId, title }: { chatId: string; title: string })
       const blocks = await projectAnswer(t.text);
       return {
         ...t,
-        parts: blocks.map((b): PrintPart => (b.kind === "table" ? { table: { head: b.head, rows: b.rows } } : { md: blockToMarkdown(b) })),
+        parts: blocks.map((b): PrintPart => (b.kind === "table" ? { table: { head: b.head, rows: b.rows, ...(b.caption ? { caption: b.caption } : {}) } } : { md: blockToMarkdown(b) })),
       };
     }));
     if (open.current !== id) return;
@@ -114,7 +115,7 @@ export function ExportChat({ chatId, title }: { chatId: string; title: string })
                 ) : (
                   <div className="md">
                     {(t as PrintTurn).parts?.map((part, i) =>
-                      "table" in part ? <PrintTable key={i} head={part.table.head} rows={part.table.rows} /> : <Markdown key={i} text={part.md} />,
+                      "table" in part ? <PrintTable key={i} head={part.table.head} rows={part.table.rows} caption={part.table.caption} /> : <Markdown key={i} text={part.md} />,
                     )}
                   </div>
                 )}
