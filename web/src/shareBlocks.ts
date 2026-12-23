@@ -192,6 +192,18 @@ function tableMarkdown(head: string[], rows: string[][], caption?: string): stri
   return (caption ? `**${caption}**\n\n` : "") + lines.join("\n");
 }
 
+/** A table block's shape, also for a bar chart's drawn bars: printed as an accessible table with its caption. */
+export function blockToTable(b: Block): { head: string[]; rows: string[][]; caption?: string } | null {
+  if (b.kind === "table") return { head: b.head, rows: b.rows, ...(b.caption ? { caption: b.caption } : {}) };
+  if (b.kind === "bars") {
+    const names = b.series.map((s, i) => s || (b.series.length === 1 ? "Value" : `Series ${i + 1}`));
+    const rows = b.bars.map(([label, values]) => [label, ...values.map((v) => formatNumber(v))]);
+    const caption = [b.category ? `Category: ${b.category}` : "", b.unit ? `Unit: ${b.unit}` : ""].filter(Boolean).join(" — ") || undefined;
+    return { head: ["Label", ...names], rows, ...(caption ? { caption } : {}) };
+  }
+  return null;
+}
+
 /** One block as readable Markdown, so Copy, export, PDF and the picture speak the same words. */
 export function blockToMarkdown(b: Block): string {
   switch (b.kind) {
@@ -219,19 +231,16 @@ export function blockToMarkdown(b: Block): string {
     case "rows":
       return b.rows.map(([k, v]) => `**${k}:** ${v}`).join("\n");
     case "table":
-      return tableMarkdown(b.head, b.rows, b.caption);
+    case "bars": {
+      const t = blockToTable(b)!;
+      return tableMarkdown(t.head, t.rows, t.caption);
+    }
     case "code":
       return codeFence(b.text, b.language);
     case "quote":
       return (b.title ? `> **${b.title}**\n` : "") + runsMarkdown(b.runs).split("\n").map((l) => `> ${l}`).join("\n");
     case "chips":
       return b.items.map((x) => `- ${x}`).join("\n");
-    case "bars": {
-      const names = b.series.map((s, i) => s || (b.series.length === 1 ? "Value" : `Series ${i + 1}`));
-      const rows = b.bars.map(([label, values]) => [label, ...values.map((v) => formatNumber(v))]);
-      const caption = [b.category ? `Category: ${b.category}` : "", b.unit ? `Unit: ${b.unit}` : ""].filter(Boolean).join(" — ") || undefined;
-      return tableMarkdown(["Label", ...names], rows, caption);
-    }
     case "sources":
       return "### Sources\n\n" + b.items.map((s, i) => {
         const title = s.title || s.sourceName || `Source ${i + 1}`;

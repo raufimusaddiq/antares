@@ -120,6 +120,25 @@ describe("ExportChat", () => {
     act(() => void window.dispatchEvent(new Event("afterprint")));
   }, 20_000);
 
+  it("prints a bar chart's caption and series as an accessible table caption", async () => {
+    const program = [
+      "root = Card([c])",
+      'c = BarChart(["Mon", "Tue"], [Series("Refunds", [1, 5])], "grouped", "Day", "USD")',
+    ].join("\n");
+    getMessages.mockResolvedValueOnce(page(program));
+    render(<ExportChat chatId="a" title="A" />);
+    fireEvent.click(screen.getByRole("button", { name: "Export PDF" }));
+    await waitFor(() => expect(window.print).toHaveBeenCalledTimes(1), { timeout: 10_000 });
+    const table = document.body.querySelector(".print-root table") as HTMLTableElement;
+    expect(table).toBeTruthy();
+    const caption = table.querySelector("caption");
+    expect(caption).toBeTruthy();
+    expect(caption!.textContent).toContain("Day");
+    expect(caption!.textContent).toContain("USD");
+    expect([...table.querySelectorAll("thead th")].map((c) => c.textContent)).toEqual(["Label", "Refunds"]);
+    act(() => void window.dispatchEvent(new Event("afterprint")));
+  }, 20_000);
+
   it("shows a failure, saves nothing and re-enables the buttons", async () => {
     getMessages.mockResolvedValueOnce({ ok: false, code: "NOT_FOUND", status: 404 });
     render(<ExportChat chatId="a" title="A" />);

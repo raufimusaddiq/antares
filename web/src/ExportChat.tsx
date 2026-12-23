@@ -74,13 +74,16 @@ export function ExportChat({ chatId, title }: { chatId: string; title: string })
       saveText(fileName(title, "md"), md);
       return;
     }
-    const [{ projectAnswer }, { blockToMarkdown }] = await Promise.all([import("./readable"), import("./shareBlocks")]);
+    const [{ projectAnswer }, { blockToMarkdown, blockToTable }] = await Promise.all([import("./readable"), import("./shareBlocks")]);
     const printable = await Promise.all(r.turns.map(async (t): Promise<PrintTurn> => {
       if (t.role !== "assistant") return t;
       const blocks = await projectAnswer(t.text);
       return {
         ...t,
-        parts: blocks.map((b): PrintPart => (b.kind === "table" ? { table: { head: b.head, rows: b.rows, ...(b.caption ? { caption: b.caption } : {}) } } : { md: blockToMarkdown(b) })),
+        parts: blocks.map((b): PrintPart => {
+          const table = blockToTable(b);
+          return table ? { table } : { md: blockToMarkdown(b) };
+        }),
       };
     }));
     if (open.current !== id) return;
