@@ -6,7 +6,11 @@ import type { ApiResult, HistoryPage } from "./chatApi";
 const getMessages = vi.fn<(chatId: string, cursor?: string) => Promise<ApiResult<HistoryPage>>>();
 vi.mock("./chatApi", async (orig) => ({ ...(await orig<typeof import("./chatApi")>()), getMessages: (c: string, cur?: string) => getMessages(c, cur) }));
 import { ExportChat } from "./ExportChat";
-beforeAll(() => import("./openui/Block"), 120_000);
+// Load the modules ExportChat imports on demand once here, outside any test's budget, so its waits measure behaviour.
+beforeAll(
+  () => Promise.all([import("./readable"), import("./shareBlocks"), import("./openui/shareBlocks"), import("./openui/Block")]),
+  120_000,
+);
 
 const page = (text: string, nextCursor = ""): ApiResult<HistoryPage> => ({ ok: true, value: { turns: [{ seq: 0, role: "assistant", text }], nextCursor, total: 1 } });
 let saved: string[]; // text of each Blob handed to createObjectURL
@@ -63,14 +67,16 @@ describe("ExportChat", () => {
     getMessages.mockResolvedValueOnce(page(program));
     render(<ExportChat chatId="a" title="A" />);
     fireEvent.click(screen.getByRole("button", { name: "Export Markdown" }));
-    await waitFor(() => expect(saved).toHaveLength(1), { timeout: 120_000 });
+    await waitFor(() => expect(saved).toHaveLength(1), { timeout: 30_000 });
     expect(saved[0]).toContain("# Report");
     expect(saved[0]).toContain("1. **One** — Do it");
     expect(saved[0]).toContain("1. [Doc](https://example.org/doc) — Example");
     expect(saved[0]).not.toContain("root = Card");
+    // The first export has finished saving; wait for React to re-enable the buttons before starting the next one.
+    await waitFor(() => expect((screen.getByRole("button", { name: "Export PDF" }) as HTMLButtonElement).disabled).toBe(false));
     getMessages.mockResolvedValueOnce(page(program));
     fireEvent.click(screen.getByRole("button", { name: "Export PDF" }));
-    await waitFor(() => expect(window.print).toHaveBeenCalledTimes(1), { timeout: 120_000 });
+    await waitFor(() => expect(window.print).toHaveBeenCalledTimes(1), { timeout: 30_000 });
     const printText = document.body.querySelector(".print-root")!.textContent!;
     expect(printText).toContain("Report");
     expect(printText).toContain("One");
@@ -168,7 +174,7 @@ describe("exporting a long history", () => {
     await waitFor(() => expect(saved).toHaveLength(1), { timeout: 10_000 }); // 20 pages: slow on a loaded host
     expect(getMessages).toHaveBeenCalledTimes(20);
     expect(order(saved[0])).toEqual(all.map((t) => t.seq));
-  });
+  }, 30_000);
 
   it("PDF: the button prints 1000 turns in order across pages", async () => {
     render(<ExportChat chatId="c1" title="Long" />);
@@ -179,5 +185,5 @@ describe("exporting a long history", () => {
     expect(order(turns.map((t) => t.textContent).join("\n"))).toEqual(all.map((t) => t.seq));
     expect(turns[0].className).toContain("user");
     expect(turns[999].className).toContain("assistant");
-  });
+  }, 30_000);
 });

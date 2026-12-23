@@ -1,7 +1,11 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { act } from "react";
+
+// Renders the whole Chat over several requests in turn: on a busy runner that can pass the 5 s default.
+vi.setConfig({ testTimeout: 30000 });
+configure({ asyncUtilTimeout: 30_000 });
 
 const api = vi.hoisted(() => ({ listChats: vi.fn(), getMessages: vi.fn(), createChat: vi.fn(), sendMessage: vi.fn(), getCapabilities: vi.fn(), getChatModel: vi.fn(), getModels: vi.fn(), getUsage: vi.fn(), putChatModel: vi.fn(), putBudget: vi.fn(), putSpending: vi.fn() }));
 vi.mock("./chatApi", async (orig) => ({ ...(await orig<typeof import("./chatApi")>()), ...api }));
