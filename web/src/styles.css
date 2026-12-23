@@ -447,13 +447,13 @@ button.danger:where(:not(.openui-root *)):hover:not(:disabled) { background: col
 .tablewrap { overflow-x: auto; margin: 0.5rem 0; border: 1px solid var(--hair); border-radius: var(--r-md); background: var(--card); }
 .turn table { width: 100%; border-collapse: collapse; border: 0; }
 .turn th, .turn td { padding: 0.5rem 0.75rem; border: 0; border-bottom: 1px solid var(--hair); text-align: left; white-space: normal; overflow-wrap: anywhere; }
-.turn tr:last-child td { border-bottom: 0; }
+.turn tr:last-child > :last-child { border-bottom: 0; }
 .tablewrap.stacked { overflow-x: hidden; }
 .tablewrap.stacked table, .tablewrap.stacked tbody { display: block; width: 100%; }
 .tablewrap.stacked thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .tablewrap.stacked tr { display: block; }
 .tablewrap.stacked td, .tablewrap.stacked th { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 12px; padding: 8px 12px; align-items: start; text-align: left; white-space: normal; border-bottom: 1px solid var(--hair); overflow-wrap: normal; }
-.tablewrap.stacked tr:last-child td { border-bottom: 0; }
+.tablewrap.stacked tr:last-child > :last-child { border-bottom: 0; }
 .tablewrap.stacked .cell-label { display: block; font-family: var(--font-ui); font-size: var(--fs-small); font-weight: 600; color: var(--ink-2); }
 .tablewrap.stacked .cell-label, .tablewrap.stacked .cell-label code { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
 .tablewrap.stacked .cell-value { display: block; min-width: 0; overflow-wrap: anywhere; }
@@ -1346,7 +1346,7 @@ details[open] > summary:where(:not(.openui-root *))::after { transform: none; }
 .ou-table-stack.stacked .openui-table-cell::before { content: attr(data-label); display: block; min-width: 0; font-family: var(--font-ui); font-size: var(--fs-small); font-weight: 600; color: var(--ink-2); overflow-wrap: anywhere; }
 .ou-table-stack.stacked .openui-table-cell.ou-cell-two-line { display: block; }
 .ou-table-stack.stacked .openui-table-cell.ou-cell-two-line::before { margin-bottom: 0.125rem; }
-.ou-table-stack.stacked .openui-table-row:last-child .openui-table-cell { border-bottom: 0; }
+.ou-table-stack.stacked .openui-table-row:last-child .openui-table-cell:last-child { border-bottom: 0; }
 .openui-root .openui-scrollable-table-wrapper, .openui-root .openui-scrollable-table-scroll-container, .openui-root .openui-table-container { max-width: 100%; overflow-x: visible !important; }
 .openui-root .openui-tabs-list { flex-wrap: wrap; overflow-x: visible; max-width: 100%; }
 .openui-root .openui-tabs-list-container { overflow: visible; max-width: 100%; }
@@ -1366,7 +1366,7 @@ details[open] > summary:where(:not(.openui-root *))::after { transform: none; }
   .openui-root .openui-small-card-block__carousel-item { width: 100% !important; min-width: 0 !important; flex: 1 1 auto; }
 }
 .openui-root .openui-carousel, .openui-root .openui-carousel-content { min-width: 0; max-width: 100%; width: 100%; }
-.openui-root .openui-chart-wrap, .openui-root .ou-chart-wrap, .openui-root .ou-chart { min-width: 0; max-width: 100%; }
+.openui-root .openui-chart-wrap, .openui-root .ou-chart-wrap, .openui-root .ou-chart { position: relative; min-width: 0; max-width: 100%; }
 .openui-root .ou-code-shell { min-width: 0; max-width: 100%; }
 .ou-chart-data { border-collapse: collapse; }
 .openui-root .openui-chart-wrap svg, .openui-root .openui-bar-chart-container, .openui-root .openui-line-chart-container,

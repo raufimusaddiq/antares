@@ -818,17 +818,19 @@ function propOf(v: any): Record<string, any> {
 function ChartDataTable({ kind, rows, columns, caption }: { kind: string; rows: string[][]; columns: string[]; caption: string }) {
   return (
     <div className="ou-chart" data-ou-chart={kind}>
-      <table className="sr ou-chart-data">
-        <caption>{caption}</caption>
-        <thead>
-          <tr>{columns.map((c, i) => <th key={i} scope="col">{c}</th>)}</tr>
-        </thead>
-        <tbody>
-          {rows.map((r, i) => (
-            <tr key={i}>{r.map((cell, j) => (j === 0 ? <th key={j} scope="row">{cell}</th> : <td key={j}>{cell}</td>))}</tr>
-          ))}
-        </tbody>
-      </table>
+      <div className="sr">
+        <table className="ou-chart-data">
+          <caption>{caption}</caption>
+          <thead>
+            <tr>{columns.map((c, i) => <th key={i} scope="col">{c}</th>)}</tr>
+          </thead>
+          <tbody>
+            {rows.map((r, i) => (
+              <tr key={i}>{r.map((cell, j) => (j === 0 ? <th key={j} scope="row">{cell}</th> : <td key={j}>{cell}</td>))}</tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }
